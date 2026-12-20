@@ -1,0 +1,15 @@
+[package]
+name = "nimbeam-git"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[package.metadata.source]
+repository = "https://github.com/DEEIX-AI/Winc"
+rev = "4e925d2d3b485be9db0362f7020f90342d1a25d0"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
