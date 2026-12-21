@@ -1,0 +1,23 @@
+use crate::*;
+
+pub(crate) const AGY_LOGO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M14.1452 14.6818C14.9937 15.3182 16.2664 14.894 15.0997 13.7273C11.5998 10.3333 12.3421 1 7.99366 1C3.64518 1 4.3876 10.3333 0.887603 13.7273C-0.385123 15 0.993664 15.3182 1.84215 14.6818C5.13002 12.4545 4.9179 8.5303 7.99366 8.5303C11.0694 8.5303 10.8573 12.4545 14.1452 14.6818Z"/></svg>"#;
+
+pub(crate) fn antigravity_profile() -> Profile {
+    Profile {
+        label: "Antigravity",
+        program: "agy",
+        logo: AGY_LOGO,
+        edit_modes: &["accept-edits"],
+        read_modes: &[],
+        sign_in: &["login"],
+        sign_in_word: "",
+        signed_in: &["login", "--status"],
+        sign_out: &[],
+        account_var: "",
+        token_vars: &[],
+        arguments: |_| vec!["acp".into()],
+        opening: acp_opening,
+        reply: acp_reply,
+        decode: decode_acp,
+    }
+}
