@@ -1,0 +1,623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nimbeam settings",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema location for the editor."
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/agent"
+      },
+      "default": [],
+      "description": "Agents enabled in Nimbeam."
+    },
+    "accounts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/account"
+      },
+      "default": [],
+      "description": "Extra accounts for installed agents."
+    },
+    "prefs": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": "string",
+          "pattern": "^([sS][yY][sS][tT][eE][mM]|[lL][iI][gG][hH][tT]|[dD][aA][rR][kK])$",
+          "examples": [
+            "system",
+            "light",
+            "dark"
+          ],
+          "default": "system",
+          "description": "Follow the system or choose light or dark windows."
+        },
+        "text_size": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 18,
+          "default": 14,
+          "description": "Set conversation text to 12 through 18 points."
+        },
+        "split_diff": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show changes side by side when the review is wide enough."
+        },
+        "folder": {
+          "type": "string",
+          "default": "",
+          "description": "Choose a folder for new threads. An empty string uses the last folder."
+        },
+        "mode": {
+          "type": "string",
+          "pattern": "^([rR][eE][aA][dD][oO][nN][lL][yY]|[aA][sS][kK]|[aA][uU][tT][oO])$",
+          "examples": [
+            "readonly",
+            "ask",
+            "auto"
+          ],
+          "default": "ask",
+          "description": "Choose the permission mode for new threads. Auto requires agent support."
+        },
+        "allow_bypass": {
+          "type": "boolean",
+          "default": false,
+          "description": "Offer Bypass for individual threads. It lets agents act without asking."
+        },
+        "send_with_cmd": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send with Command Return and use Return for a new line."
+        },
+        "editor": {
+          "type": "string",
+          "default": "",
+          "description": "Name the app for opening files and folders. An empty string uses the system default."
+        },
+        "folded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Keep these folder paths collapsed in the Timeline."
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask before deleting threads or discarding changes."
+        },
+        "confirm_quit": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask before quitting while agents are running."
+        },
+        "notify_asks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send a notification when an agent needs an answer."
+        },
+        "notify_ends": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send a notification when work finishes or stops with an error."
+        },
+        "badge": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the unread thread count on the Dock icon."
+        },
+        "edits": {
+          "type": "boolean",
+          "deprecated": true,
+          "description": "Legacy alternative to mode. True selects ask and false selects readonly."
+        }
+      },
+      "default": {},
+      "description": "Window, conversation and notification preferences."
+    },
+    "choices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/choice"
+      },
+      "default": [],
+      "description": "Default model and effort for each agent."
+    },
+    "favourites": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/choice"
+      },
+      "default": [],
+      "description": "Starred models."
+    },
+    "appearance": {
+      "type": "object",
+      "default": {},
+      "description": "Colours, fonts and measurements.",
+      "properties": {
+        "light_theme": {
+          "type": "string",
+          "default": "Nimbeam"
+        },
+        "dark_theme": {
+          "type": "string",
+          "default": "Nimbeam"
+        },
+        "colors": {
+          "type": "object",
+          "properties": {
+            "light": {
+              "type": "object",
+              "properties": {
+                "background": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "sidebar": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "hover": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "line": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "switch_off": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text_hover": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text_soft": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text_faint": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "accent": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "bypass": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "danger": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "success": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "warning": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "added": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "removed": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_type": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_call": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_keyword": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_literal": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_number": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "switch_knob": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_1": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_2": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_3": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_4": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_5": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_6": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_7": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_8": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              },
+              "additionalProperties": false
+            },
+            "dark": {
+              "type": "object",
+              "properties": {
+                "background": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "sidebar": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "hover": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "line": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "switch_off": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text_hover": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text_soft": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "text_faint": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "accent": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "bypass": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "danger": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "success": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "warning": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "added": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "removed": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_type": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_call": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_keyword": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_literal": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "syntax_number": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "switch_knob": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_1": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_2": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_3": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_4": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_5": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_6": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_7": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                },
+                "shade_8": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "interface_font": {
+          "type": "string"
+        },
+        "text_font": {
+          "type": "string"
+        },
+        "code_font": {
+          "type": "string"
+        },
+        "interface_size": {
+          "type": "integer",
+          "minimum": 11,
+          "maximum": 15,
+          "default": 13
+        },
+        "code_size": {
+          "type": "integer",
+          "minimum": 11,
+          "maximum": 17,
+          "default": 13
+        },
+        "line_height": {
+          "type": "number",
+          "minimum": 0.95,
+          "maximum": 1.4,
+          "default": 1.0
+        },
+        "sidebar_width": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 280,
+          "default": 232
+        },
+        "column_width": {
+          "type": "integer",
+          "minimum": 440,
+          "maximum": 1440,
+          "default": 720
+        },
+        "corner_radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5,
+          "default": 1.0
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "normal",
+            "roomy"
+          ],
+          "default": "normal"
+        },
+        "reduce_motion": {
+          "enum": [
+            true,
+            false,
+            "system"
+          ],
+          "default": "system"
+        }
+      }
+    },
+    "pictures": {
+      "type": "object",
+      "default": {},
+      "description": "Picture preferences.",
+      "properties": {
+        "background": {
+          "type": "string"
+        },
+        "background_dark": {
+          "type": "string"
+        },
+        "background_fit": {
+          "enum": [
+            "cover",
+            "contain",
+            "tile",
+            "center"
+          ],
+          "default": "cover"
+        },
+        "background_opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.12
+        },
+        "background_blur": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0
+        },
+        "background_area": {
+          "enum": [
+            "conversation",
+            "window"
+          ],
+          "default": "conversation"
+        },
+        "welcome": {
+          "type": "string"
+        },
+        "welcome_text": {
+          "type": "string"
+        },
+        "agents": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "shortcuts": {
+      "type": "object",
+      "default": {},
+      "description": "Keyboard shortcuts.",
+      "properties": {
+        "next_question": {
+          "description": "Next question in another thread, oldest first.",
+          "default": "mod+shift+j",
+          "$ref": "#/properties/shortcuts/additionalProperties"
+        }
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "agent": {
+      "type": "string",
+      "pattern": "^([cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[oO][pP][eE][nN][cC][oO][dD][eE]|[gG][eE][mM][iI][nN][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][rR][oO][kK]|[dD][eE][eE][pP][sS][eE][eE][kK]|[wW][oO][rR][kK][bB][uU][dD][dD][yY]|[kK][iI][mM][iI]|[qQ][wW][eE][nN]|[qQ][oO][dD][eE][rR]|[tT][rR][aA][eE]|[mM][iI][nN][iI][mM][aA][xX]|[pP][iI])$",
+      "examples": [
+        "claude",
+        "codex",
+        "antigravity",
+        "opencode",
+        "gemini",
+        "copilot",
+        "grok",
+        "deepseek",
+        "workbuddy",
+        "kimi",
+        "qwen",
+        "qoder",
+        "trae",
+        "minimax",
+        "pi"
+      ],
+      "description": "An agent name, in any letter case."
+    },
+    "account": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 72057594037927934,
+          "description": "Unique number for this extra account."
+        },
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name for this account."
+        }
+      },
+      "required": [
+        "id",
+        "agent",
+        "name"
+      ]
+    },
+    "choice": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "model": {
+          "type": "string",
+          "default": "",
+          "description": "Model identifier. Empty uses the agent default."
+        },
+        "effort": {
+          "type": "string",
+          "default": "",
+          "description": "Effort level. Empty uses the agent default."
+        }
+      },
+      "required": [
+        "agent"
+      ]
+    }
+  }
+}

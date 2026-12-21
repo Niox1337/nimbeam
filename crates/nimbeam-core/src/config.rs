@@ -1,0 +1,252 @@
+use crate::*;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+
+pub(crate) fn document<T: Serialize>(x: &T) -> serde_json::Result<Value> {
+    serde_json::to_value(x)
+}
+
+fn variant<T: Serialize>(value: &Value, variants: &[T], writing: bool) -> Value {
+    let Some(name) = value.as_str() else {
+        return Value::Null;
+    };
+    if writing {
+        return Value::String(name.to_ascii_lowercase());
+    }
+    variants
+        .iter()
+        .filter_map(|item| document(item).ok())
+        .find(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(name)))
+        .unwrap_or_default()
+}
+
+fn contains_word(value: &Value, words: &[&str]) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| words.iter().any(|w| s.eq_ignore_ascii_case(w)))
+}
+
+fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Value {
+    match (section, name) {
+        ("prefs", "theme") => {
+            return variant(value, &[Theme::System, Theme::Light, Theme::Dark], writing);
+        }
+        ("prefs", "mode") => {
+            return variant(value, &[Mode::ReadOnly, Mode::Ask, Mode::Auto], writing);
+        }
+        ("prefs", "text_size") if !matches!(value.as_u64(), Some(12..=18)) => return Value::Null,
+        ("appearance", "density")
+            if !writing && !contains_word(value, &["compact", "normal", "roomy"]) =>
+        {
+            return Value::Null;
+        }
+        ("pictures", _) if !writing => {
+            let good = match name {
+                "background_fit" => contains_word(value, &["cover", "contain", "tile", "center"]),
+                "background_area" => contains_word(value, &["conversation", "window"]),
+                "background_opacity" => value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
+                "background_blur" => value.as_f64().is_some_and(|v| (0.0..=100.0).contains(&v)),
+                _ => true,
+            };
+            if !good {
+                return Value::Null;
+            }
+            if matches!(name, "background_fit" | "background_area")
+                && let Some(word) = value.as_str()
+            {
+                return Value::String(word.to_ascii_lowercase());
+            }
+        }
+        ("", _) if value.is_array() => {
+            let mut rows = Vec::new();
+            for row in value.as_array().into_iter().flatten() {
+                if name == "agents" {
+                    rows.push(variant(row, &ENSEMBLE, writing));
+                    continue;
+                }
+                let Some(agent) = row.get("agent") else {
+                    return Value::Null;
+                };
+                if name == "accounts" && row.get("name").is_none() {
+                    return Value::Null;
+                }
+                let mut next = row.clone();
+                next["agent"] = variant(agent, &ENSEMBLE, writing);
+                rows.push(next);
+            }
+            return Value::Array(rows);
+        }
+        ("", "shortcuts") if !value.is_object() => return Value::Null,
+        _ => {}
+    }
+    value.clone()
+}
+
+/// Validate each setting separately so one bad value cannot discard the other changes.
+fn overlay<T: Default + Serialize + DeserializeOwned>(
+    input: &Value,
+    section: &str,
+    invalid: &mut Vec<String>,
+) -> serde_json::Result<T> {
+    let mut accepted = Map::new();
+    if let Value::Object(shape) = document(&T::default())? {
+        for (name, default) in shape {
+            let legacy;
+            let raw = if let Some(raw) = input.get(&name) {
+                raw
+            } else if section == "prefs"
+                && name == "mode"
+                && let Some(edits) = input.get("edits")
+            {
+                legacy = match edits.as_bool() {
+                    Some(true) => Value::from("Ask"),
+                    Some(false) => Value::from("ReadOnly"),
+                    None => edits.clone(),
+                };
+                &legacy
+            } else {
+                continue;
+            };
+            let field = if section.is_empty() && default.is_object() && raw.is_object() {
+                match name.as_str() {
+                    "prefs" => document(&overlay::<Prefs>(raw, &name, invalid)?)?,
+                    "appearance" => document(&overlay::<Appearance>(raw, &name, invalid)?)?,
+                    "pictures" => document(&overlay::<Pictures>(raw, &name, invalid)?)?,
+                    _ => raw.clone(),
+                }
+            } else {
+                config_value(section, &name, raw, false)
+            };
+            let trial = Value::Object(Map::from_iter([(name.clone(), field.clone())]));
+            if (section.is_empty() && default.is_object() && !field.is_object())
+                || serde_json::from_value::<T>(trial).is_err()
+            {
+                invalid.push(name);
+            } else {
+                accepted.insert(name, field);
+            }
+        }
+    }
+    serde_json::from_value(Value::Object(accepted))
+}
+
+pub(crate) fn read_config(raw: &Value, notice: &mut String) -> serde_json::Result<Settings> {
+    let mut invalid = Vec::new();
+    let mut settings = overlay::<Settings>(raw, "", &mut invalid)?;
+    let mut ids = HashSet::new();
+    if settings
+        .accounts
+        .iter()
+        .any(|a| a.id == 0 || a.id >= u64::MAX / 256 || !ids.insert(a.id))
+    {
+        invalid.push("accounts".into());
+        settings.accounts.clear();
+    }
+    if !invalid.is_empty() {
+        let verb = if invalid.len() == 1 { "is" } else { "are" };
+        *notice = format!("config.json: {} {verb} not valid", invalid.join(", "));
+    }
+    Ok(settings)
+}
+
+fn extras(out: &mut Map<String, Value>, known: &Value, base: &Value, raw: &Value, section: &str) {
+    if let Some(fields) = raw.as_object() {
+        for (k, v) in fields {
+            if section == "prefs" && k == "edits" {
+                continue;
+            }
+            if known.get(k).is_none() && base.get(k).is_none() {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+fn row_id(name: &str, row: &Value) -> String {
+    if name == "accounts" {
+        return row["id"].to_string();
+    }
+    let agent = text_at(row, "agent").to_ascii_lowercase();
+    if name == "choices" {
+        agent
+    } else {
+        format!("{agent}/{}", text_at(row, "model"))
+    }
+}
+
+fn keep_row_fields(name: &str, rows: &mut [Value], raw: &Value) {
+    let Some(old) = raw.as_array() else { return };
+    let previous: HashMap<_, _> = old.iter().map(|r| (row_id(name, r), r)).collect();
+    for (i, row) in rows.iter_mut().enumerate() {
+        let id = row_id(name, row);
+        let Some(prior) = old
+            .get(i)
+            .filter(|r| row_id(name, r) == id)
+            .or_else(|| previous.get(&id).copied())
+        else {
+            continue;
+        };
+        if let (Some(fields), Some(before)) = (row.as_object_mut(), prior.as_object()) {
+            for (k, v) in before {
+                if !fields.contains_key(k) {
+                    fields.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Only controls changed since the last displayed snapshot override the editor's values.
+pub(crate) fn merge_config(
+    base: &Value,
+    local: &Value,
+    disk: &Value,
+    raw: &Value,
+    section: &str,
+    notice: &mut String,
+) -> Value {
+    let mut out = Map::new();
+    if let Some(fields) = local.as_object() {
+        for (name, value) in fields {
+            let before = &base[name];
+            let remote = &disk[name];
+            let previous = &raw[name];
+            if section.is_empty() && value.is_object() {
+                out.insert(
+                    name.clone(),
+                    merge_config(before, value, remote, previous, name, notice),
+                );
+                continue;
+            }
+            let changed = value != before;
+            if !changed && disk.get(name).is_none() {
+                continue;
+            }
+            if changed && remote != before && remote != value {
+                *notice = format!("config.json: kept your Settings change to {name}");
+            }
+            let kept = !changed && raw.get(name).is_some();
+            let chosen = if changed {
+                value
+            } else if kept {
+                previous
+            } else {
+                remote
+            };
+            let mut field = config_value(section, name, chosen, true);
+            if kept && field.is_null() {
+                field = previous.clone();
+            }
+            if section.is_empty()
+                && matches!(name.as_str(), "accounts" | "choices" | "favourites")
+                && let Some(rows) = field.as_array_mut()
+            {
+                keep_row_fields(name, rows, previous);
+            }
+            out.insert(name.clone(), field);
+        }
+    }
+    extras(&mut out, local, base, raw, section);
+    Value::Object(out)
+}

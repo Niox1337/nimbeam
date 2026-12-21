@@ -1,0 +1,157 @@
+use crate::{config::read_config, test_dir::TempDir, *};
+use std::{fs, io};
+
+#[test]
+fn config_fields_fail_independently_and_enum_spelling_does_not_change_other_strings()
+-> serde_json::Result<()> {
+    let mut notice = String::new();
+    let s = read_config(
+        &serde_json::from_str(
+            r#"{"agents":["OpenCODE","Trae"],"prefs":{"theme":"no","mode":"rEaDoNLy","text_size":1234,"editor":"Zed","badge":false},"accounts":[{"agent":"pi","name":"Work","id":18446744073709551615}],"choices":[{"agent":"GEMINI","model":"ABC"}]}"#,
+        )?,
+        &mut notice,
+    )?;
+    assert_eq!(
+        notice,
+        "config.json: theme, text_size, accounts are not valid"
+    );
+    assert_eq!(s.agents, [Agent::OpenCode, Agent::TRAE]);
+    assert!(s.accounts.is_empty());
+    assert_eq!(s.prefs.theme, Theme::System);
+    assert_eq!(s.prefs.mode, Mode::ReadOnly);
+    assert_eq!(s.prefs.text_size, 14);
+    assert!(!s.prefs.badge);
+    assert_eq!(s.prefs.editor, "Zed");
+    assert_eq!(s.choices.len(), 1);
+    assert_eq!(s.choices[0].agent, Agent::Gemini);
+    assert_eq!(s.choices[0].model, "ABC");
+    let old = read_config(
+        &serde_json::from_str(
+            r#"{"agents":42,"prefs":{"edits":false,"theme":"lIGht"},"appearance":"invalid","shortcuts":5}"#,
+        )?,
+        &mut notice,
+    )?;
+    assert!(
+        old.agents.is_empty()
+            && old.prefs.mode == Mode::ReadOnly
+            && old.prefs.theme == Theme::Light
+    );
+    assert!(
+        notice.contains("agents") && notice.contains("appearance") && notice.contains("shortcuts")
+    );
+    let bad = read_config(
+        &serde_json::from_str(r#"{"prefs":{"mode":"wrong","confirm_quit":false}}"#)?,
+        &mut notice,
+    )?;
+    assert!(bad.prefs.mode == Mode::Ask && !bad.prefs.confirm_quit);
+    assert_eq!(notice, "config.json: mode is not valid");
+    Ok(())
+}
+
+#[test]
+fn a_simultaneous_editor_replacement_and_preference_change_preserve_unknown_fields()
+-> io::Result<()> {
+    let temp = TempDir::new()?;
+    let mut c = load_config(&temp.0, &[]);
+    assert!(!fs::read_to_string(&c.path)?.contains("schema"));
+    let base = c.settings.clone();
+    let mut local = base.clone();
+    local.prefs.text_size = 18;
+    fs::write(
+        &c.path,
+        r#"{"$schema":"schema","prefs":{"theme":"DaRK","extra":true},"accounts":[{"agent":"CODEX","name":"Me","id":7,"x":1}],"pictures":{"future":{"a":1}}}"#,
+    )?;
+    c.sync(&base, &local, ConfigAction::Save);
+    let text = fs::read_to_string(&c.path)?;
+    assert_eq!(c.notice, "");
+    assert_eq!(c.settings.prefs.theme, Theme::Dark);
+    assert_eq!(c.settings.prefs.text_size, 18);
+    for part in [
+        "\n  \"agents\"",
+        "\"theme\": \"dark\"",
+        "\"agent\": \"codex\"",
+        "\"extra\": true",
+        "\"x\": 1",
+        "future",
+        "schema",
+    ] {
+        assert!(text.contains(part));
+    }
+    c.sync(&base, &base, ConfigAction::Read);
+    assert!(!c.changed);
+    let mut next = local.clone();
+    next.prefs.badge = false;
+    c.sync(&local, &next, ConfigAction::Save);
+    assert!(
+        c.settings.prefs.theme == Theme::Dark
+            && !c.settings.prefs.badge
+            && c.settings.prefs.text_size == 18
+    );
+    fs::write(
+        &c.path,
+        r#"{"prefs":{"text_size":1234},"accounts":[{"agent":"codex","name":"Me","id":0}]}"#,
+    )?;
+    c.sync(&next, &next, ConfigAction::Read);
+    let read = c.settings.clone();
+    let mut quiet = read.clone();
+    quiet.prefs.badge = !read.prefs.badge;
+    c.sync(&read, &quiet, ConfigAction::Save);
+    let text = fs::read_to_string(&c.path)?;
+    assert!(text.contains("1234") && text.contains("\"Me\""));
+    let saved = c.settings.clone();
+    c.sync(&saved, &saved, ConfigAction::Save);
+    assert!(!c.changed);
+    Ok(())
+}
+
+#[test]
+fn invalid_json_blocks_saves_until_repair_or_explicit_restoration() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    fs::write(
+        format!("{}/config.json", temp.0),
+        r#"{"prefs":{"text_size":17},"future":123}"#,
+    )?;
+    let mut c = load_config(&temp.0, &[]);
+    let base = c.settings.clone();
+    let broken = "{\n  \"prefs\": !}";
+    fs::write(&c.path, broken)?;
+    c.sync(&base, &Settings::default(), ConfigAction::Save);
+    assert!(c.blocked && c.notice.contains("line 2") && c.settings.prefs.text_size == 17);
+    assert_eq!(fs::read_to_string(&c.path)?, broken);
+    c = load_config(&temp.0, &[]);
+    assert!(c.blocked && c.settings.prefs.text_size == 17);
+    c.sync(&base, &base, ConfigAction::Restore);
+    assert!(
+        !c.blocked
+            && c.settings.prefs.text_size == 17
+            && fs::read_to_string(&c.path)?.contains("future")
+    );
+    fs::write(&c.path, broken)?;
+    c.sync(&base, &base, ConfigAction::Read);
+    fs::write(&c.path, "{}")?;
+    c.sync(&base, &base, ConfigAction::Read);
+    assert!(!c.blocked && c.settings.prefs.text_size == 14);
+    assert_eq!(fs::read_to_string(&c.path)?, "{}");
+    Ok(())
+}
+
+#[test]
+fn restored_shortcuts_leave_the_file_and_other_keys_stay() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    fs::write(
+        format!("{}/config.json", temp.0),
+        r#"{"shortcuts":{"find":"mod+j","undo":"","later":"x"},"pictures":{"background_fit":"Tile","background_area":"desk"}}"#,
+    )?;
+    let mut c = load_config(&temp.0, &[]);
+    assert_eq!(c.settings.pictures.background_fit, "tile");
+    assert!(c.notice.contains("background_area"));
+    let base = c.settings.clone();
+    let mut local = base.clone();
+    let at = base.bindings().index["find"];
+    assert_eq!(base.bindings().rows[at].keys[0].text(), "mod+j");
+    local.rebind(at, &base.bindings().rows[at].defaults);
+    c.sync(&base, &local, ConfigAction::Save);
+    let text = fs::read_to_string(&c.path)?;
+    assert!(!text.contains("find") && text.contains("undo") && text.contains("later"));
+    Ok(())
+}

@@ -1,0 +1,98 @@
+{
+  "agents": [
+    "claude",
+    "codex",
+    "antigravity",
+    "opencode",
+    "gemini",
+    "copilot",
+    "grok",
+    "deepseek",
+    "workbuddy",
+    "kimi",
+    "qwen",
+    "qoder",
+    "trae",
+    "minimax",
+    "pi"
+  ],
+  "accounts": [
+    {
+      "id": 33,
+      "agent": "opencode",
+      "name": "Work"
+    }
+  ],
+  "prefs": {
+    "theme": "dark",
+    "text_size": 16,
+    "split_diff": true,
+    "folder": "/work",
+    "mode": "auto",
+    "allow_bypass": true,
+    "send_with_cmd": true,
+    "editor": "Zed",
+    "folded": [
+      "folder"
+    ],
+    "confirm_delete": false,
+    "confirm_quit": false,
+    "notify_asks": false,
+    "notify_ends": false,
+    "badge": false
+  },
+  "choices": [
+    {
+      "agent": "opencode",
+      "model": "Large",
+      "effort": "high"
+    }
+  ],
+  "favourites": [
+    {
+      "agent": "claude",
+      "model": "opus",
+      "effort": "low"
+    }
+  ],
+  "appearance": {
+    "light_theme": "Sky",
+    "dark_theme": "Night",
+    "colors": {
+      "light": {
+        "text": "#112233"
+      },
+      "dark": {
+        "text": "#aabbcc"
+      }
+    },
+    "interface_font": "Arial",
+    "text_font": "Georgia",
+    "code_font": "Menlo",
+    "interface_size": 15,
+    "code_size": 12,
+    "line_height": 1.25,
+    "sidebar_width": 225,
+    "column_width": 670,
+    "corner_radius": 0.75,
+    "density": "compact",
+    "reduce_motion": true
+  },
+  "pictures": {
+    "background": "day.png",
+    "background_dark": "night.png",
+    "background_fit": "tile",
+    "background_opacity": 0.35,
+    "background_blur": 1.5,
+    "background_area": "window",
+    "welcome": "welcome.png",
+    "welcome_text": "Hello",
+    "agents": {
+      "Claude": "claude.png"
+    }
+  },
+  "shortcuts": {
+    "find": "mod+j",
+    "undo": ""
+  }
+}
