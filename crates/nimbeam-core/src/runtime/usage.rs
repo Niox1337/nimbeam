@@ -1,0 +1,418 @@
+use crate::*;
+
+pub(crate) const USAGE_NS: u64 = 20000000000;
+
+/// A control exchange with no user input. Only a context read resumes a session.
+pub struct Probe {
+    pub(crate) member: Member,
+    pub(crate) seat: Option<Seat>,
+    pub(crate) session: String,
+    child: super::process::Process,
+    pub until_ns: u64,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) billing: Billing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Poll {
+    More,
+    Done(Box<Reading>),
+    Failed,
+}
+
+use super::{
+    locate::home_dir,
+    process::{Message, Output, Process},
+};
+use crate::agents::codex::CODEX_HELLO;
+use std::{io, process::Command};
+
+pub(super) fn read_after_turn(p: &mut Player, u: &mut Usage, now_ns: u64) -> bool {
+    if p.finished || p.failed || p.seat.agent != Agent::Claude || p.seat.part.is_some() {
+        return false;
+    }
+    p.finished = true;
+    u.missed = Some(p.seat);
+    if !p
+        .child
+        .write(claude_control("get_context_usage").into_bytes())
+    {
+        return false;
+    }
+    p.context_until = now_ns.saturating_add(USAGE_NS);
+    true
+}
+
+pub(super) fn session_cost(p: &mut Player, u: &mut Usage, line: String) {
+    let m = p.seat.member();
+    if u.reading.contains(&m)
+        || u.checking.iter().any(|s| s.member() == m)
+        || !p.child.write(line.into_bytes())
+    {
+        p.child.close_stdin();
+    } else {
+        u.checking.push(p.seat)
+    }
+}
+
+fn probe(
+    m: Member,
+    seat: Option<Seat>,
+    session: &str,
+    folder: &str,
+    now_ns: u64,
+    wake: &Wake,
+) -> io::Result<Probe> {
+    let args: &[&str] = match m.agent {
+        Agent::Claude => &[
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--setting-sources",
+            "",
+        ],
+        Agent::Codex => &["app-server"],
+        Agent::Antigravity => &["usage"],
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    let mut args: Vec<_> = args.iter().copied().map(String::from).collect();
+    if !session.is_empty() {
+        args.extend(["--resume".into(), session.into()])
+    }
+    let cmd = member_command(m, args, folder)?;
+    let capture = m.agent == Agent::Antigravity;
+    let output = if capture {
+        Output::Capture(TURN_BYTES as usize)
+    } else {
+        Output::Lines(TURN_BYTES as usize)
+    };
+    let mut child = Process::spawn(cmd, !capture, output, false, &[], wake)?;
+    let line = match m.agent {
+        Agent::Claude => claude_control(if seat.is_some() {
+            "get_context_usage"
+        } else {
+            "get_usage"
+        }),
+        Agent::Codex => CODEX_HELLO.into(),
+        _ => String::new(),
+    };
+    if !child.write(line.into_bytes()) {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    Ok(Probe {
+        member: m,
+        seat,
+        session: session.into(),
+        child,
+        until_ns: now_ns.saturating_add(USAGE_NS),
+        bytes: Vec::new(),
+        billing: Billing::Unknown,
+    })
+}
+
+impl Probe {
+    fn send(&mut self, line: &str) -> Poll {
+        if self.child.write(line.as_bytes().to_vec()) {
+            Poll::More
+        } else {
+            Poll::Failed
+        }
+    }
+
+    fn answer(&mut self, line: &str) -> Poll {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            return Poll::More;
+        };
+        if self.member.agent == Agent::Claude {
+            if text_at(&v, "type") != "control_response" {
+                return Poll::More;
+            }
+            let Some(reply) = v.get("response") else {
+                return Poll::More;
+            };
+            let context = self.seat.is_some();
+            let request = if context {
+                "get_context_usage"
+            } else {
+                "get_usage"
+            };
+            if text_at(reply, "request_id") != request {
+                return Poll::More;
+            }
+            let Some(body) = reply.get("response") else {
+                return Poll::Failed;
+            };
+            let answer = if context {
+                claude_context(body)
+            } else {
+                claude_usage(body)
+            };
+            return answer.map_or(Poll::Failed, |r| Poll::Done(Box::new(r)));
+        }
+        let Some(id) = v.get("id").and_then(|v| v.as_u64()) else {
+            return Poll::More;
+        };
+        if v.get("error").is_some() {
+            return if self.billing == Billing::Metered {
+                Poll::Done(Box::new(Reading {
+                    billing: Billing::Metered,
+                    ..Default::default()
+                }))
+            } else {
+                Poll::Failed
+            };
+        }
+        let Some(result) = v.get("result") else {
+            return Poll::More;
+        };
+        match id {
+            1 => self.send("{\"method\":\"initialized\"}\n{\"id\":3,\"method\":\"account/read\",\"params\":{}}\n"),
+            3 => {
+                let Some(account) = result.get("account") else { return Poll::Failed };
+                self.billing = match text_at(account,"type") {
+                    "apiKey" => Billing::Metered,
+                    "chatgpt" => Billing::Subscription,
+                    _ => return Poll::Failed
+                };
+                self.send("{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n")
+            }
+            2 => {
+                let mut r = codex_usage(result);
+                r.billing = self.billing;
+                if r.billing == Billing::Metered { r.limits.retain(|l| l.name == "Budget") }
+                if r.billing == Billing::Subscription && r.limits.is_empty() { return Poll::Failed }
+                Poll::Done(Box::new(r))
+            }
+            _ => Poll::More
+        }
+    }
+
+    fn poll(&mut self, now_ns: u64) -> Poll {
+        if now_ns >= self.until_ns {
+            return Poll::Failed;
+        }
+        let capture = matches!(self.member.agent, Agent::Antigravity | Agent::DeepSeek);
+        let mut used = 0;
+        while let Some(msg) = self.child.receive() {
+            match msg {
+                Message::Failed | Message::Written(Err(_)) => return Poll::Failed,
+                Message::Out(mut data) if capture => self.bytes = std::mem::take(&mut data.0),
+                Message::Out(data) => {
+                    for line in data.0.split_inclusive(|&b| b == b'\n') {
+                        if line.len() > TURN_BYTES as usize {
+                            return Poll::Failed;
+                        }
+                        let result = self.answer(std::str::from_utf8(line).unwrap_or_default());
+                        if result != Poll::More {
+                            return result;
+                        }
+                    }
+                    used += data.0.len();
+                    if used >= TURN_BYTES as usize {
+                        self.child.more();
+                        return Poll::More;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !self.child.eof || (capture && !self.child.exited) {
+            return Poll::More;
+        }
+        if !capture || self.child.code != Some(0) {
+            return Poll::Failed;
+        }
+        let text = std::str::from_utf8(&self.bytes).unwrap_or_default();
+        let data = if self.member.agent == Agent::DeepSeek {
+            deepseek_balance(text)
+        } else {
+            agy_usage(text)
+        };
+        data.map_or(Poll::Failed, |r| Poll::Done(Box::new(r)))
+    }
+}
+
+impl Usage {
+    fn failure(&mut self, m: Member, seat: Option<Seat>) {
+        if seat.is_some() {
+            self.missed = seat;
+            return;
+        }
+        self.accounts.entry(m.key()).or_default().failed = true;
+    }
+}
+
+fn available(g: &Stage, busy: &[Member], m: Member) -> bool {
+    !busy.contains(&m) && !g.usage.checking.iter().any(|s| s.member() == m)
+}
+
+/// A context probe applies only while the thread is idle and still in the same session.
+pub fn read_usage(
+    g: &mut Stage,
+    running: &mut Vec<Probe>,
+    now_ns: u64,
+    wake: &Wake,
+) -> Option<u64> {
+    let wanted = g.usage.deepseek.wanted;
+    for seat in std::mem::take(&mut g.usage.logs) {
+        read_deepseek(g, seat)
+    }
+    let mut busy = std::mem::take(&mut g.usage.reading);
+    busy.clear();
+    running.retain_mut(|p| {
+        let result = p.poll(now_ns);
+        if result == Poll::More {
+            busy.push(p.member);
+            return true;
+        }
+        if let Some(s) = p.seat {
+            if let Some(i) = g.find(s.thread)
+                && !g.busy(s.thread)
+                && g.threads[i].session(s.agent, s.account) == p.session
+                && g.threads[i].context(p.member).size == 0
+            {
+                if let Poll::Done(r) = result {
+                    measure_usage(g, s, *r.clone());
+                    g.saves.push(s.thread);
+                } else {
+                    g.usage.missed = Some(s)
+                }
+            }
+        } else if let Poll::Done(r) = result {
+            report_usage(&mut g.usage, p.member, *r)
+        } else {
+            g.usage.failure(p.member, None)
+        }
+        false
+    });
+    if let Some(s) = g.usage.resumed
+        && available(g, &busy, s.member())
+    {
+        g.usage.resumed = None;
+        if let Some(i) = g.find(s.thread)
+            && !g.busy(s.thread)
+            && g.threads[i].context(s.member()).size == 0
+        {
+            let t = &g.threads[i];
+            let session = t.session(s.agent, s.account);
+            if !session.is_empty() {
+                match probe(s.member(), Some(s), session, &t.folder, now_ns, wake) {
+                    Ok(p) => {
+                        busy.push(s.member());
+                        running.push(p);
+                    }
+                    Err(_) => g.usage.failure(s.member(), Some(s)),
+                }
+            }
+        }
+    }
+    for m in std::mem::take(&mut g.usage.waiting) {
+        if !available(g, &busy, m) {
+            g.usage.request(m);
+            continue;
+        }
+        let started = if m.agent == Agent::DeepSeek {
+            if !g.usage.deepseek.available() {
+                g.usage.request(m);
+                continue;
+            }
+            let value = g.usage.deepseek.value();
+            if value.is_empty() {
+                report_usage(
+                    &mut g.usage,
+                    m,
+                    Reading {
+                        balance: Balance {
+                            missing: true,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
+            balance_probe(m, value, now_ns, wake)
+        } else {
+            probe(
+                m,
+                None,
+                "",
+                home_dir().as_deref().unwrap_or("/"),
+                now_ns,
+                wake,
+            )
+        };
+        match started {
+            Ok(p) => {
+                busy.push(m);
+                running.push(p);
+            }
+            Err(_) => g.usage.failure(m, None),
+        }
+    }
+    g.usage.reading = busy;
+    if !wanted && g.usage.deepseek.wanted {
+        wake.request();
+    }
+    running.iter().map(|p| p.until_ns).min()
+}
+
+fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Result<Probe> {
+    if !valid_token(token) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(windows)]
+    let curl = {
+        let root = std::env::var("SystemRoot")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .ok_or(io::ErrorKind::NotFound)?;
+        let root = std::path::Path::new(&root);
+        if !root.is_absolute() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        root.join(r"System32\curl.exe")
+    };
+    #[cfg(not(windows))]
+    let curl = "/usr/bin/curl";
+    let mut cmd = Command::new(curl);
+    cmd.args([
+        "--disable",
+        "--silent",
+        "--fail",
+        "--max-time",
+        "20",
+        "--config",
+        "-",
+        "https://api.deepseek.com/user/balance",
+    ])
+    .env_clear();
+    let mut child = Process::spawn(
+        cmd,
+        true,
+        Output::Capture(TURN_BYTES as usize),
+        false,
+        token,
+        wake,
+    )?;
+    let mut header = Vec::with_capacity(token.len() + 48);
+    header.extend_from_slice(b"header = \"Authorization: Bearer ");
+    header.extend_from_slice(token);
+    header.extend_from_slice(b"\"\n");
+    if !child.write(header) {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    child.close_stdin();
+    Ok(Probe {
+        member: m,
+        seat: None,
+        session: String::new(),
+        child,
+        until_ns: now_ns.saturating_add(USAGE_NS),
+        bytes: Vec::new(),
+        billing: Billing::Unknown,
+    })
+}

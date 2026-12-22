@@ -1,0 +1,74 @@
+use crate::*;
+use serde_json::Value;
+
+fn codex_bucket(v: &Value, r: &mut Reading) {
+    let id = text_at(v, "limitId");
+    let mut group = text_at(v, "limitName");
+    if group.is_empty() && id != "codex" {
+        group = id
+    }
+    let model = if id == "codex" {
+        ""
+    } else {
+        text_at(v, "normalModelSlug")
+    };
+    for field in ["primary", "secondary"] {
+        let window = &v[field];
+        let Some(used) = count_at(window, "usedPercent") else {
+            continue;
+        };
+        let name = match count_at(window, "windowDurationMins") {
+            Some(300) => "5 hours".into(),
+            Some(10080) => "Week".into(),
+            Some(n) => format!("{n} min"),
+            None => field.into(),
+        };
+        r.limits.push(Limit {
+            group: group.into(),
+            name,
+            model: model.into(),
+            used: used.min(100),
+            reset: count_at(window, "resetsAt").unwrap_or_default() as i64,
+            ..Default::default()
+        });
+    }
+    let limit = &v["individualLimit"];
+    if text_at(limit, "limit") != "unlimited"
+        && let Some(left) = count_at(limit, "remainingPercent")
+    {
+        r.limits.push(Limit {
+            group: group.into(),
+            name: "Budget".into(),
+            used: 100 - left.min(100),
+            reset: count_at(limit, "resetsAt").unwrap_or_default() as i64,
+            ..Default::default()
+        })
+    }
+}
+
+pub(crate) fn codex_usage(v: &Value) -> Reading {
+    let mut r = Reading::default();
+    if let Some(all) = v["rateLimitsByLimitId"].as_object() {
+        for bucket in all.values() {
+            codex_bucket(bucket, &mut r)
+        }
+    }
+    if r.limits.is_empty() {
+        codex_bucket(&v["rateLimits"], &mut r)
+    }
+    r
+}
+
+pub(crate) fn codex_tokens(v: &Value) -> Option<Event> {
+    let u = v.get("tokenUsage")?;
+    let c = Context {
+        size: count_at(u, "modelContextWindow").unwrap_or_default(),
+        used: count_at(&u["last"], "totalTokens").unwrap_or_default(),
+        tokens: count_at(&u["total"], "totalTokens"),
+        ..Default::default()
+    };
+    Some(Event::Meter(Reading {
+        context: Some(c),
+        ..Default::default()
+    }))
+}

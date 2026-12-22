@@ -1,0 +1,330 @@
+use crate::*;
+use std::{collections::HashMap, fs};
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Allowance {
+    pub data: Reading,
+    pub at: u64,
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+pub(crate) struct Charge {
+    pub(crate) day: String,
+    pub(crate) agent: Agent,
+    pub(crate) account: u64,
+    pub(crate) thread: u64,
+    pub(crate) session: String,
+    pub(crate) micros: u64,
+}
+
+#[derive(Default)]
+pub struct Usage {
+    pub accounts: HashMap<u64, Allowance>,
+    pub now_ms: u64,
+    pub day: String,
+    pub deepseek: DeepSeekKey,
+    pub(crate) logs: Vec<Seat>,
+    pub waiting: Vec<Member>,
+    pub reading: Vec<Member>,
+    pub(crate) checking: Vec<Seat>,
+    pub windows: Vec<u64>,
+    pub resumed: Option<Seat>,
+    pub missed: Option<Seat>,
+    pub(crate) refreshed: Vec<Seat>,
+    pub compacting: Vec<Seat>,
+    pub(crate) ledger: Vec<Charge>,
+    pub(crate) pending: Vec<Charge>,
+    pub(crate) dirty: bool,
+    pub unreadable: bool,
+}
+
+impl Member {
+    pub fn can_read(self) -> bool {
+        matches!(
+            self.agent,
+            Agent::Claude | Agent::Codex | Agent::Antigravity | Agent::DeepSeek
+        )
+    }
+}
+
+pub(crate) fn report_usage(u: &mut Usage, m: Member, data: Reading) {
+    let failed = data.billing == Billing::Subscription && data.limits.is_empty();
+    for row in std::mem::take(&mut u.pending) {
+        if row.agent != m.agent || row.account != m.account {
+            u.pending.push(row)
+        } else if data.billing == Billing::Metered {
+            u.record(row)
+        }
+    }
+    u.accounts.insert(
+        m.key(),
+        Allowance {
+            data,
+            at: u.now_ms,
+            failed,
+        },
+    );
+}
+
+impl Usage {
+    pub fn request(&mut self, m: Member) {
+        if m.can_read() && !self.waiting.contains(&m) {
+            self.waiting.push(m)
+        }
+    }
+
+    pub fn allowance(&self, m: Member) -> Allowance {
+        self.accounts.get(&m.key()).cloned().unwrap_or_default()
+    }
+
+    fn record(&mut self, mut row: Charge) {
+        let mut today = None;
+        for (i, old) in self.ledger.iter().enumerate() {
+            if old.agent != row.agent
+                || old.account != row.account
+                || old.thread != row.thread
+                || old.session != row.session
+            {
+                continue;
+            }
+            row.micros = row.micros.saturating_sub(old.micros);
+            if old.day == row.day {
+                today = Some(i)
+            }
+        }
+        if let Some(i) = today {
+            if row.micros == 0 {
+                return;
+            }
+            self.ledger[i].micros += row.micros;
+        } else {
+            self.ledger.push(row)
+        }
+        self.dirty = true;
+    }
+
+    pub fn totals(&self, m: Member, thread: Option<u64>) -> Option<(u64, u64, u64)> {
+        if self.unreadable {
+            return None;
+        }
+        let (mut here, mut today, mut month) = (0u64, 0u64, 0u64);
+        let mut found = false;
+        for row in &self.ledger {
+            if row.agent != m.agent || row.account != m.account {
+                continue;
+            }
+            found = true;
+            if thread == Some(row.thread) {
+                here = here.saturating_add(row.micros)
+            }
+            if row.day == self.day {
+                today = today.saturating_add(row.micros)
+            }
+            if self.day.get(..7).is_some_and(|s| row.day.starts_with(s)) {
+                month = month.saturating_add(row.micros)
+            }
+        }
+        found.then_some((here, today, month))
+    }
+
+    pub fn restore(&mut self, dir: &str, threads: &[Thread]) {
+        for t in threads {
+            for c in &t.contexts {
+                if c.size > 0 && !self.windows.contains(&c.member) {
+                    self.windows.push(c.member)
+                }
+            }
+        }
+        let path = format!("{dir}/../usage.json");
+        if matches!(fs::symlink_metadata(&path),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+            return;
+        }
+        self.unreadable = true;
+        if let Ok(bytes) = fs::read(path)
+            && let Ok(rows) = serde_json::from_slice(&bytes)
+        {
+            self.ledger = rows;
+            self.unreadable = false;
+        }
+    }
+
+    pub fn save_costs(&mut self, dir: &str) -> bool {
+        if !self.dirty {
+            return true;
+        }
+        if self.unreadable || fs::create_dir_all(dir).is_err() {
+            return false;
+        }
+        let Ok(text) = serde_json::to_string(&self.ledger) else {
+            return false;
+        };
+        self.dirty = write_whole(&format!("{dir}/../usage.json"), &text).is_err();
+        !self.dirty
+    }
+}
+
+pub(crate) fn measure_usage(g: &mut Stage, seat: Seat, mut r: Reading) {
+    let Some(i) = g.find(seat.thread) else { return };
+    let m = seat.member();
+    let t = &mut g.threads[i];
+    let u = &mut g.usage;
+    if seat.part.is_none()
+        && let Some(mut c) = r.context.take()
+    {
+        if c.size > 0 && !u.windows.contains(&m.key()) {
+            u.windows.push(m.key())
+        }
+        if m.agent == Agent::Claude && r.billing != Billing::Unknown {
+            r.context = Some(c.clone())
+        }
+        c.member = m.key();
+        if let Some(k) = t.contexts.iter().position(|old| old.member == c.member) {
+            let saved = t.contexts.remove(k);
+            if c.model.is_empty() {
+                c.model = saved.model
+            }
+            if c.credits.is_empty() && c.session == saved.session {
+                c.credits = saved.credits
+            }
+            c.tokens = c.tokens.or(saved.tokens);
+            if c.size == 0 {
+                c.size = saved.size;
+                c.used = saved.used;
+                c.categories = saved.categories;
+            }
+            t.contexts.retain(|old| old.member != c.member);
+        } else if c.size == 0 {
+            c.used = 0;
+            c.categories.clear();
+        }
+        t.contexts.push(c);
+        if u.missed == Some(seat) {
+            u.missed = None
+        }
+    }
+    if m.agent == Agent::Claude && r.billing != Billing::Unknown {
+        let cost = r.money();
+        report_usage(u, m, r);
+        u.refreshed.push(seat);
+        let session = t.session(m.agent, m.account);
+        if !session.is_empty()
+            && let Some(micros) = cost
+        {
+            u.record(Charge {
+                day: u.day.clone(),
+                agent: m.agent,
+                account: m.account,
+                thread: seat.thread,
+                session: session.into(),
+                micros,
+            })
+        }
+        return;
+    }
+    let a = u.accounts.entry(m.key()).or_default();
+    if r.billing != Billing::Unknown && m.agent != Agent::Antigravity {
+        a.data.billing = r.billing
+    }
+    if !r.limits.is_empty() || !m.can_read() || a.data.billing == Billing::Metered {
+        a.at = u.now_ms;
+        a.failed = false;
+    }
+    for limit in r.limits {
+        if a.data.billing == Billing::Metered && limit.name != "Budget" {
+            continue;
+        }
+        let mut found = false;
+        for old in &mut a.data.limits {
+            if old.group != limit.group || old.name != limit.name {
+                continue;
+            }
+            old.used = limit.used;
+            if limit.reset > 0 {
+                old.reset = limit.reset
+            }
+            found = true;
+        }
+        if !found {
+            a.data.limits.push(limit)
+        }
+    }
+    if let Some(micros) = r.cost
+        && !r.session.is_empty()
+    {
+        let row = Charge {
+            day: u.day.clone(),
+            agent: m.agent,
+            account: m.account,
+            thread: seat.thread,
+            session: r.session,
+            micros,
+        };
+        if m.agent == Agent::Claude {
+            u.pending.push(row)
+        } else if r.billing == Billing::Metered {
+            u.record(row)
+        }
+    }
+}
+
+impl Stage {
+    pub fn compact(&mut self, i: usize, setup: &Setup) {
+        let m = setup.lead();
+        let Some(t) = self.threads.get(i) else { return };
+        let session = t.session(m.agent, m.account);
+        if t.away.is_some()
+            || session.is_empty()
+            || self.busy(t.id)
+            || !self.available.contains(&m)
+            || !self.commands.offers_compact(m.agent, &t.folder)
+        {
+            return;
+        }
+        let seat = Seat {
+            thread: t.id,
+            part: None,
+            agent: m.agent,
+            account: m.account,
+        };
+        self.jobs.push(Job {
+            seat,
+            session: session.into(),
+            folder: t.folder.clone(),
+            mode: Mode::ReadOnly,
+            compact: true,
+            model: setup.model.clone(),
+            effort: setup.effort.clone(),
+            prompt: if m.agent == Agent::Codex {
+                String::new()
+            } else {
+                "/compact".into()
+            },
+            ..Default::default()
+        });
+        self.usage.compacting.push(seat);
+    }
+}
+
+impl Thread {
+    pub fn continuation(&self, id: u64, setup: Setup) -> Thread {
+        let mut next = Thread::new(id, &self.title, setup);
+        next.worktree.clone_from(&self.worktree);
+        let mut size = 0;
+        for e in self.entries.iter().rev() {
+            if !matches!(e.kind, EntryKind::Prompt | EntryKind::Reply) {
+                continue;
+            }
+            size += e.text.len();
+            next.entries.push(Entry {
+                checkpoint: 0,
+                ..e.clone()
+            });
+            if size >= HISTORY_BYTES && e.kind == EntryKind::Prompt {
+                break;
+            }
+        }
+        next.entries.reverse();
+        next
+    }
+}
