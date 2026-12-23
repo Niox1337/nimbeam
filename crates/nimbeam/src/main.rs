@@ -1,0 +1,15 @@
+fn main() -> std::process::ExitCode {
+    if let Some(code) = nimbeam::terminal::run_if_helper() {
+        return code;
+    }
+    if std::env::args().nth(1).as_deref() == Some(nimbeam::KEY_HELPER) {
+        return nimbeam::key_helper().into();
+    }
+    match nimbeam::launch() {
+        Ok(()) => 0.into(),
+        Err(error) => {
+            eprintln!("{error}");
+            2.into()
+        }
+    }
+}

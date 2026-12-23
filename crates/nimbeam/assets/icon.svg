@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.88" y2="1">
+      <stop stop-color="#4686fa"/>
+      <stop offset="1" stop-color="#3949cd"/>
+    </linearGradient>
+    <linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="316" y1="651" x2="708" y2="373">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#a4ffeb"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <path fill="url(#beam)" d="
+    M320 324 Q320 280 364 280 H391 Q418 280 433 304
+    L616 596 V376 C616 306 681 252 756 252
+    C862 252 843 412 704 412 V700
+    Q704 744 660 744 H633 Q606 744 591 720
+    L408 428 V648 C408 718 343 772 268 772
+    C162 772 181 612 320 612 Z"/>
+</svg>

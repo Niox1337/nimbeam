@@ -1,0 +1,625 @@
+use crate::*;
+use nimbeam_core::{
+    Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Purpose, Wake, ask_signed,
+    conduct, installed, list_models, open_sign_in, poll_login, quit, sign_out, timeline_dir,
+    with_path,
+};
+use std::{
+    mem::take,
+    sync::{
+        OnceLock,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    time::{Duration, Instant},
+};
+
+/// Nanoseconds since the start, never zero.
+pub fn now_ns() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
+}
+
+/// Wakes the application at the nearest deadline, also while its window is hidden.
+struct Alarm(Option<Sender<Option<Instant>>>);
+impl Alarm {
+    fn new(notify: Notify) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let started = std::thread::Builder::new().spawn(move || {
+            let mut due: Option<Instant> = None;
+            loop {
+                let next = match due {
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+                };
+                match next {
+                    Ok(at) => due = at,
+                    Err(RecvTimeoutError::Timeout) => {
+                        due = None;
+                        notify()
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+        Self(started.is_ok().then_some(tx))
+    }
+    fn set(&self, left: Option<Duration>) {
+        if let Some(tx) = &self.0 {
+            let _ = tx.send(left.map(|d| Instant::now() + d));
+        }
+    }
+}
+
+/// The processes, threads and channels behind the window.
+pub struct Work {
+    pub dir: String,
+    pub notify: Notify,
+    wake: Wake,
+    alarm: Alarm,
+    pub path: Option<String>,
+    git: Option<GitThread>,
+    config: Option<ConfigJob>,
+    design: Option<Worker<Catalogue>>,
+    look: Option<AppearanceWatch>,
+    players: Vec<Player>,
+    images: (Sender<Encoded>, Receiver<Encoded>),
+    probes: Vec<Probe>,
+    errands: Vec<Errand>,
+    login: Option<Login>,
+    models: Option<(ModelSearch, Models)>,
+    listing: (Sender<Listing>, Receiver<Listing>),
+    tasks: Vec<Task>,
+    scans: Option<Worker<ReviewResult>>,
+    keys: Option<Worker<KeyWork>>,
+    settings: Option<Worker<SettingsResult>>,
+    pub file: FileWork,
+    pictures: PictureJob,
+    export: Option<(String, u64)>,
+    pub links: Vec<String>,
+    pub badge: Option<usize>,
+    background: bool,
+}
+
+/// A message for the notification centre.
+pub struct Note {
+    pub thread: u64,
+    pub title: String,
+    pub body: String,
+}
+
+impl Work {
+    pub fn new(dir: String, file: nimbeam_core::Config, notify: Notify) -> std::io::Result<Self> {
+        watch_notices(notify.clone());
+        Ok(Self {
+            wake: Wake::new(notify.clone(), 2_000_000_000),
+            alarm: Alarm::new(notify.clone()),
+            git: Some(GitThread::start(notify.clone())?),
+            config: Some(ConfigJob::new(file, notify.clone())),
+            look: watch_appearance(notify.clone()),
+            dir,
+            notify,
+            path: None,
+            design: None,
+            players: vec![],
+            images: mpsc::channel(),
+            probes: vec![],
+            errands: vec![],
+            login: None,
+            models: None,
+            listing: mpsc::channel(),
+            tasks: vec![],
+            scans: None,
+            keys: None,
+            settings: None,
+            file: FileWork::default(),
+            pictures: PictureJob::default(),
+            export: None,
+            links: vec![],
+            badge: None,
+            background: false,
+        })
+    }
+
+    /// Applies the queued messages in order.
+    pub fn messages(&mut self, s: &mut State) {
+        while let Some(msg) = s.next() {
+            if prepare_message(s, &self.dir, &msg) {
+                s.update(msg)
+            }
+        }
+    }
+
+    /// Takes in what threads and processes have sent, and starts what the state asks for.
+    pub fn tick(&mut self, s: &mut State) {
+        self.wake.begin_pass();
+        let now = now_ns();
+        clock(s);
+        if let Some(watch) = &self.look {
+            watch.refresh(s);
+        }
+        apply_design(s, &mut self.design, &self.notify);
+        self.messages(s);
+        if s.timeline.search.open {
+            search_status(s);
+            let notify = self.notify.clone();
+            if scan_files(s, &self.dir, move || notify()).is_err() {
+                s.notice = "Could not search the conversations.".into()
+            }
+        }
+        shortcut_notice(s);
+        self.agents(s, now);
+        self.search_models(s, now);
+        self.files(s);
+        let mut due = self.play(s, now);
+        let path = self.path.clone();
+        let path = path.as_deref();
+        let open = &mut self.links;
+        let probed = with_path(path, || {
+            poll_meters(
+                s,
+                &mut self.probes,
+                &self.dir,
+                now,
+                window_visible() && s.front,
+                &self.wake,
+                |url| {
+                    open.push(url.into());
+                    true
+                },
+            )
+        });
+        due = earlier(due, probed);
+        s.stage.usage.deepseek.finish();
+        with_path(path, || look(s, &mut self.scans, &self.notify));
+        if !s.finding {
+            s.stage.stops.clear()
+        }
+        for id in take(&mut s.stage.scored) {
+            if s.current == Some(id) {
+                s.to_end = true
+            }
+        }
+        if s.reading.refresh || !s.stage.live.is_empty() {
+            index_files(s, &mut self.tasks, &self.notify)
+        }
+        folder_tasks(s, &mut self.tasks, &self.notify);
+        run_cues(s, &self.dir, now);
+        inbox_work(s, &self.dir, now);
+        for id in clicked_notices() {
+            bring_forward();
+            let msg = Msg::Open(id);
+            if prepare_message(s, &self.dir, &msg) {
+                s.update(msg)
+            }
+        }
+        self.announce(s, now);
+        if self.background != working_in_background(s) {
+            self.background = !self.background;
+            keep_in_background(self.background)
+        }
+        s.guard.expiry_ns = menu_expiry(s, now);
+        if let Some(config) = &mut self.config {
+            poll_config(s, config, false)
+        }
+        self.messages(s);
+        keep(s, &self.dir);
+        if s.inbox.undo.is_some() && s.inbox.undo_ns == 0 {
+            s.inbox.undo_ns = now + 5_000_000_000
+        }
+        keep_drafts(s, &self.dir, now, false);
+        clock(s);
+        let left = s.due_ms(now).map(|at| at.saturating_sub(s.now_ms));
+        let after = due.map(|at| at.saturating_sub(now).div_ceil(1_000_000));
+        self.alarm.set(
+            left.into_iter()
+                .chain(after)
+                .min()
+                .map(|ms| Duration::from_millis(ms.max(1))),
+        )
+    }
+
+    /// Work that needs the window: dialogs, the clipboard and pictures at the scale of the display.
+    pub fn window(&mut self, s: &mut State, ui: &mut cpui::Ui<'_>) {
+        use cpui::{FileDialog, FileDialogOutcome};
+        poll_keys(s, &mut self.keys, ui, &self.notify);
+        settings_work(s, &self.dir, &mut self.settings, ui, &self.notify);
+        picture_work(s, &mut self.pictures, ui, &self.notify);
+        file_work(s, &mut self.file, ui, &self.notify);
+        if take(&mut s.choose_folder) {
+            let mut dialog = FileDialog::open_folder().title("Choose");
+            if !s.setup.folder.is_empty() {
+                dialog = dialog.directory(&s.setup.folder)
+            }
+            ui.show_file_dialog("folder", dialog)
+        }
+        if let Some(outcome) = ui.file_dialog_outcome("folder") {
+            match outcome {
+                FileDialogOutcome::Chosen(paths) => {
+                    if let Some(path) = paths.first().and_then(|p| p.to_str()) {
+                        s.page.last_folder = path.into();
+                        s.choose_draft(path)
+                    }
+                }
+                FileDialogOutcome::Unavailable => {
+                    s.notice = "Could not open the folder picker.".into()
+                }
+                _ => {}
+            }
+        }
+        self.attach(s, ui);
+        if let Some((name, id)) = self.export.take_if(|e| !e.0.is_empty()) {
+            ui.show_file_dialog("export", FileDialog::save_file().file_name(name));
+            self.export = Some((String::new(), id))
+        }
+        if let Some(outcome) = ui.file_dialog_outcome("export")
+            && let Some((_, id)) = self.export.take()
+        {
+            match outcome {
+                FileDialogOutcome::Chosen(paths) => {
+                    let path = paths.first().and_then(|p| p.to_str()).map(String::from);
+                    s.timeline.exporting = Some(id);
+                    timeline_files(s, &self.dir, |_, _| Ok(path));
+                }
+                FileDialogOutcome::Unavailable => {
+                    s.notice = "The save dialogue could not be opened.".into()
+                }
+                _ => {}
+            }
+        }
+        if let Some(text) = s.copy.take() {
+            ui.copy_text(&text);
+            file_cut(&mut s.file, &text, true)
+        }
+        for url in take(&mut self.links) {
+            s.reading.open = Some(Destination::Link(url));
+            folder_tasks(s, &mut self.tasks, &self.notify)
+        }
+    }
+
+    fn attach(&mut self, s: &mut State, ui: &mut cpui::Ui<'_>) {
+        use cpui::{FileDialog, FileDialogOutcome};
+        if s.composer.paste {
+            let input = match ui.clipboard_image() {
+                Some(image) => Attachment::Png(image.png().to_vec()),
+                None => ui
+                    .clipboard_text()
+                    .map_or(Attachment::Cancel, Attachment::Text),
+            };
+            attach_files(s, &self.dir, input)
+        }
+        if take(&mut s.composer.attach) {
+            let mut dialog = FileDialog::open_files().title("Attach");
+            if !s.setup.folder.is_empty() {
+                dialog = dialog.directory(&s.setup.folder)
+            }
+            ui.show_file_dialog("attach", dialog)
+        }
+        if let Some(outcome) = ui.file_dialog_outcome("attach") {
+            let input = match outcome {
+                FileDialogOutcome::Chosen(paths) => Attachment::Files(
+                    paths
+                        .iter()
+                        .filter_map(|p| p.to_str().map(String::from))
+                        .collect(),
+                ),
+                FileDialogOutcome::Unavailable => Attachment::FilesFailed,
+                _ => Attachment::Cancel,
+            };
+            attach_files(s, &self.dir, input)
+        }
+    }
+
+    fn agents(&mut self, s: &mut State, now: u64) {
+        if s.finding {
+            self.login = poll_login(
+                self.login.take(),
+                now,
+                &mut self.path,
+                &mut s.stage.usage,
+                &self.wake,
+            );
+            s.finding = self.login.is_some();
+            if !s.finding {
+                s.find = true
+            }
+        }
+        prepare_account(s);
+        let path = self.path.clone();
+        with_path(path.as_deref(), || {
+            if s.find {
+                let ask = s.in_settings && s.page.section == Section::Agents && !s.finding;
+                find_agents(s);
+                if s.guard.play.is_some() && !s.finding {
+                    check_members(s, &mut self.errands, now, &self.wake)
+                } else if ask {
+                    self.errands.retain(|e| e.purpose != Purpose::Ask);
+                    for m in s.installed.iter().flat_map(|&a| s.settings.members(a)) {
+                        self.errands.extend(ask_signed(m, now, &self.wake))
+                    }
+                }
+                s.asking = !self.errands.is_empty()
+            }
+            if s.sign_in.is_some() || !s.removed.is_empty() || s.asking {
+                self.run_errands(s, now)
+            }
+        });
+        if s.guard.play.is_some() && !s.finding && !s.asking {
+            finish_check(s)
+        }
+    }
+
+    fn run_errands(&mut self, s: &mut State, now: u64) {
+        for mut e in take(&mut self.errands) {
+            if !e.over(now) {
+                self.errands.push(e);
+                continue;
+            }
+            let (member, purpose) = (e.member, e.purpose);
+            let answer = e.finish();
+            match purpose {
+                Purpose::SignIn if answer != Some(true) => sign_in_by_hand(s, member),
+                Purpose::SignOut if answer != Some(true) => sign_out_failed(s, member),
+                Purpose::Ask => {
+                    if let Some(signed) = answer {
+                        s.stage.signed.insert(member.key(), signed);
+                    } else if s.guard.play.is_some() {
+                        check_failed(s, member)
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(m) = s.sign_in.take() {
+            match open_sign_in(m, &self.dir, now, &self.wake) {
+                Some(e) => self.errands.push(e),
+                None => sign_in_by_hand(s, m),
+            }
+        }
+        for m in take(&mut s.removed) {
+            match sign_out(m, now, &self.wake) {
+                Some(e) => self.errands.push(e),
+                None => sign_out_failed(s, m),
+            }
+        }
+        s.asking = !self.errands.is_empty()
+    }
+
+    fn search_models(&mut self, s: &mut State, now: u64) {
+        if s.finding || s.models.wanted.is_none() && !s.models.searching {
+            return;
+        }
+        let mut done = None;
+        if let Some((search, mut list)) = self.models.take() {
+            match search.poll(now, &mut list) {
+                Some(search) => {
+                    self.models = Some((search, list));
+                    return;
+                }
+                None => done = Some(list),
+            }
+        }
+        if let Some(agent) = find_models(s, done) {
+            let list = Models {
+                agent,
+                ..Models::default()
+            };
+            let path = self.path.as_deref();
+            match with_path(path, || list_models(agent, now)) {
+                Some(search) => self.models = Some((search, list)),
+                None => {
+                    find_models(s, Some(list));
+                }
+            }
+        }
+    }
+
+    fn files(&mut self, s: &mut State) {
+        let export = &mut self.export;
+        let id = s.timeline.exporting;
+        timeline_files(s, &self.dir, |name, _| {
+            *export = id.map(|id| (name.into(), id));
+            Ok(None)
+        });
+        let notify = self.notify.clone();
+        let found = self.listing.1.try_iter().last();
+        listings(s, found, self.listing.0.clone(), move || notify());
+        while let Some(git) = &self.git {
+            if !git_tick(s, &git.requests, &git.replies, self.path.as_deref()) {
+                break;
+            }
+        }
+        cue_work(s, &self.dir);
+    }
+
+    /// Runs the agents once the login shell's PATH is known.
+    fn play(&mut self, s: &mut State, now: u64) -> Option<u64> {
+        if s.finding || s.stage.live.is_empty() && s.stage.jobs.is_empty() {
+            return None;
+        }
+        let running = s.stage.live.len();
+        let saves = s.stage.saves.len();
+        let notify = self.notify.clone();
+        image_work(
+            &mut self.players,
+            &mut s.stage,
+            self.images.1.try_iter().collect::<Vec<_>>(),
+            &self.images.0,
+            move || notify(),
+        );
+        let path = self.path.as_deref();
+        let due = with_path(path, || {
+            conduct(&mut s.stage, &mut self.players, now, &self.wake)
+        });
+        if s.stage.saves[saves.min(s.stage.saves.len())..]
+            .iter()
+            .any(|&id| s.current == Some(id))
+        {
+            s.reading.refresh = true
+        }
+        if let Some(git) = &self.git {
+            checkpoint_ends(s, &git.requests, path)
+        }
+        if s.review.open && s.stage.live.len() < running {
+            s.review.wanted = true
+        }
+        due
+    }
+
+    /// Tells the user about threads they are not looking at.
+    fn announce(&mut self, s: &mut State, now: u64) {
+        for (id, news) in take(&mut s.stage.news) {
+            let Some(i) = s.stage.find(id) else { continue };
+            if !receive_news(s, i, news) {
+                continue;
+            }
+            let prefs = &s.settings.prefs;
+            let wanted = match news {
+                News::Asks | News::Failed => prefs.notify_asks,
+                _ => prefs.notify_ends,
+            };
+            if !wanted {
+                continue;
+            }
+            let body = match news {
+                News::Asks => match s.stage.question(id).map(|k| &s.stage.questions[k]) {
+                    Some(q) => {
+                        format!("{} waits for you: {}", q.seat.agent.label(), q.ask.tool)
+                    }
+                    None => "An agent waits for you".into(),
+                },
+                News::Ready => "The score is ready to play".into(),
+                News::Finished => "Finished".into(),
+                News::Failed => "Stopped with an error".into(),
+                News::Unread => continue,
+            };
+            send_notice(&Note {
+                thread: id,
+                title: s.stage.threads[i].title.clone(),
+                body,
+            })
+        }
+        wake_threads(s, now);
+        let badge = s.settings.prefs.badge;
+        if s.page.badged == badge
+            && s.unread.len() == s.told.len()
+            && s.told.iter().all(|id| s.unread.contains_key(id))
+        {
+            return;
+        }
+        for id in s.told.iter().filter(|id| !s.unread.contains_key(id)) {
+            forget_notice(*id)
+        }
+        s.told = s.unread.keys().copied().collect();
+        s.page.badged = badge;
+        self.badge = Some(if badge { s.told.len() } else { 0 })
+    }
+
+    /// Runs cut off by closing the window are stored as stopped.
+    pub fn close(&mut self, s: &mut State) {
+        clock(s);
+        self.messages(s);
+        if let Some(config) = &mut self.config {
+            poll_config(s, config, true)
+        }
+        self.config = None;
+        s.keys.input.fill(0);
+        s.stage.usage.deepseek.environment.fill(0);
+        self.models = None;
+        keep_drafts(s, &self.dir, now_ns(), true);
+        self.login = None;
+        self.probes.clear();
+        for p in self.players.drain(..) {
+            quit(p)
+        }
+        self.errands.clear();
+        self.tasks.clear();
+        s.stage.cut();
+        if let Some(git) = self.git.take() {
+            finish_history(s, &git.requests, &git.replies, self.path.as_deref());
+            git.finish()
+        }
+        keep(s, &self.dir);
+        if let Some(mut work) = self.keys.take().and_then(Worker::finish) {
+            work.bytes.fill(0)
+        }
+    }
+
+    /// Whether something is polled by the clock while the window is on screen.
+    pub fn polling(&self) -> bool {
+        self.models.is_some()
+    }
+}
+
+fn earlier(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.into_iter().chain(b).min()
+}
+fn clock(s: &mut State) {
+    s.now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    s.stage.usage.now_ms = s.now_ms;
+    s.stage.usage.day = local_date(s.now_ms)
+}
+pub fn find_agents(s: &mut State) {
+    s.find = false;
+    s.installed = installed();
+    s.offer()
+}
+fn sign_out_failed(s: &mut State, m: Member) {
+    if s.stage.signed.get(&m.key()) != Some(&false) {
+        s.notice = format!(
+            "The removed {} account could not be signed out.",
+            m.agent.label()
+        )
+    }
+}
+fn sign_in_by_hand(s: &mut State, m: Member) {
+    s.notice = format!("To sign in, run \"{}\" in a terminal.", m.sign_in_line())
+}
+/// The state at the start, and the settings file it was read with.
+pub fn start(
+    folder: Option<String>,
+    environment: Vec<u8>,
+) -> (State, String, nimbeam_core::Config) {
+    let dir = timeline_dir();
+    let private = nimbeam_core::protect_threads(&dir).is_ok();
+    let (threads, skipped) = nimbeam_core::load_with_report(&dir);
+    let data = nimbeam_core::data_dir();
+    let file = nimbeam_core::load_config(&data, &threads);
+    nimbeam_core::load_trusted(&data);
+    let mut s = State {
+        skipped,
+        settings: file.settings.clone(),
+        finding: cfg!(unix),
+        ..State::default()
+    };
+    s.stage.threads = threads;
+    s.stage.usage.deepseek.environment = environment;
+    s.stage.commands = nimbeam_core::load_commands(&dir);
+    s.models.cached = nimbeam_core::load_models(&dir);
+    for list in &s.models.cached {
+        s.stage.note_modes(list)
+    }
+    find_agents(&mut s);
+    s.page.data = data;
+    if file.blocked {
+        s.page.config.problem.clone_from(&file.notice)
+    }
+    if let Some(t) = s.stage.threads.first() {
+        s.page.last_folder = t.home().into()
+    }
+    read_drafts(&mut s, &dir);
+    for t in &s.stage.threads {
+        restore_mark(&mut s.unread, t)
+    }
+    s.page.launch = folder;
+    system_appearance(&mut s);
+    s.stage.usage.restore(&dir, &s.stage.threads);
+    clock(&mut s);
+    s.update(Msg::New);
+    let notice = startup_notice(&s.skipped, !private, &file.notice);
+    if !notice.is_empty() {
+        s.notice = notice
+    }
+    (s, dir, file)
+}

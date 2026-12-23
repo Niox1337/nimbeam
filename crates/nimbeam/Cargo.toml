@@ -1,0 +1,40 @@
+[package]
+name = "nimbeam"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+nimbeam-core.workspace = true
+cpui.workspace = true
+cpui-render.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+winc-pty.workspace = true
+winc-emoji.workspace = true
+winc-core.workspace = true
+winc-preview.workspace = true
+winc-typeset.workspace = true
+ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+plinth-markdown.workspace = true
+zeno = "0.3.3"
+unicode-segmentation = "1.14"
+limn-hl = { version = "0.10.2", default-features = false, features = ["all-langs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+cpui-test.workspace = true
