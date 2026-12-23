@@ -1,0 +1,194 @@
+use super::*;
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Meter {
+    Context,
+    Usage,
+    Plan,
+    Retry,
+}
+pub enum MeterMsg {
+    Open(Meter),
+    Refresh,
+    Credits,
+    Compact,
+    Continue,
+}
+#[derive(Default)]
+pub struct Meters {
+    pub resets: HashMap<i64, String>,
+    pub open: Option<Meter>,
+    pub credits: bool,
+    pub check_age: bool,
+    pub quiet: u64,
+    pub thread: Option<u64>,
+    pub retry_ms: u64,
+    pub retry_time: String,
+}
+impl State {
+    pub fn window_usage(&self) -> Context {
+        self.at()
+            .map(|i| self.stage.threads[i].context(self.setup.lead()))
+            .unwrap_or_default()
+    }
+    pub fn can_compact(&self) -> bool {
+        let Some(i) = self.at() else { return false };
+        let m = self.setup.lead();
+        let t = &self.stage.threads[i];
+        self.stage
+            .commands
+            .offers_compact(m.agent, &self.setup.folder)
+            && !self.stage.busy(t.id)
+            && !t.session(m.agent, m.account).is_empty()
+    }
+}
+pub fn meter_update(s: &mut State, msg: MeterMsg) {
+    let m = s.setup.lead();
+    match msg {
+        MeterMsg::Open(which) => {
+            s.meters.open = Some(which);
+            s.focus(Focus::Clear);
+            if which == Meter::Usage {
+                s.meters.check_age = true;
+                return;
+            }
+            if which == Meter::Context
+                && m.agent == Agent::Claude
+                && s.can_compact()
+                && s.window_usage().size == 0
+                && let Some(thread) = s.current
+            {
+                s.stage.usage.missed = None;
+                s.stage.usage.resumed = Some(Seat {
+                    thread,
+                    part: None,
+                    agent: m.agent,
+                    account: m.account,
+                })
+            }
+            return;
+        }
+        MeterMsg::Refresh => {
+            if !s.stage.usage.reading.contains(&m) {
+                s.stage.usage.request(m)
+            }
+            return;
+        }
+        MeterMsg::Credits => s.meters.credits = true,
+        MeterMsg::Compact => {
+            if let Some(i) = s.at()
+                && s.can_compact()
+            {
+                s.stage.compact(i, &s.setup);
+                s.to_end = true
+            }
+        }
+        MeterMsg::Continue => {
+            if let Some(i) = s.at()
+                && !s.stage.busy(s.stage.threads[i].id)
+            {
+                let Some(id) = s.next_thread_id() else { return };
+                let t = s.stage.threads[i].continuation(id, s.setup.clone());
+                s.stage.restore(t);
+                s.stage.saves.push(id);
+                s.switch_draft(Some(id));
+                s.current = Some(id);
+                s.review.close();
+                s.open_part = None;
+                s.to_end = true
+            }
+        }
+    }
+    s.meters.open = None;
+    s.focus(Focus::Composer)
+}
+pub fn local_date(ms: u64) -> String {
+    let Some(t) = civil(ms, true).or_else(|| civil(ms, false)) else {
+        return String::new();
+    };
+    format!(
+        "{:04}-{:02}-{:02}",
+        i64::from(t.tm_year) + 1900,
+        t.tm_mon + 1,
+        t.tm_mday
+    )
+}
+pub fn reset_label(seconds: i64, day: &str) -> String {
+    if !(1..=9223372036).contains(&seconds) {
+        return String::new();
+    }
+    let ms = seconds as u64 * 1000;
+    let Some(t) = civil(ms, true).or_else(|| civil(ms, false)) else {
+        return String::new();
+    };
+    if local_date(ms) == day {
+        format!("{:02}:{:02}", t.tm_hour, t.tm_min)
+    } else {
+        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            .get(t.tm_wday as usize)
+            .copied()
+            .unwrap_or_default()
+            .into()
+    }
+}
+pub fn usage_share(s: &State, data: &nimbeam_core::Reading, c: &Context) -> Option<u64> {
+    let mut model = &s.setup.model;
+    if s.setup.conductor == Agent::Antigravity
+        && let Some(i) = s.at()
+        && s.stage.threads[i].lead() == s.setup.lead()
+    {
+        model = &s.stage.threads[i].model
+    }
+    data.tightest(if model.is_empty() { &c.model } else { model })
+}
+pub const CREDITS_URL: &str = "https://www.codebuddy.ai/profile/plans-usage";
+pub fn poll_meters(
+    s: &mut State,
+    probes: &mut Vec<Probe>,
+    dir: &str,
+    now_ns: u64,
+    visible: bool,
+    wake: &Wake,
+    open_url: impl FnOnce(&str) -> bool,
+) -> Option<u64> {
+    poll_status(s, now_ns, visible);
+    if take(&mut s.meters.credits) && !open_url(CREDITS_URL) {
+        s.notice = "The credits page could not be opened.".into()
+    }
+    if s.finding {
+        return None;
+    }
+    let m = s.setup.lead();
+    let u = &mut s.stage.usage;
+    if !s.in_settings
+        && s.stage.available.contains(&m)
+        && m.can_read()
+        && !u.reading.contains(&m)
+        && (!u.accounts.contains_key(&m.key())
+            || s.meters.check_age && s.now_ms.saturating_sub(u.allowance(m).at) > 60000)
+    {
+        u.request(m)
+    }
+    let next = if !probes.is_empty() || !u.waiting.is_empty() || u.resumed.is_some() {
+        read_usage(&mut s.stage, probes, now_ns, wake)
+    } else {
+        None
+    };
+    let u = &mut s.stage.usage;
+    if s.meters.open == Some(Meter::Usage) {
+        s.meters.resets.clear();
+        for l in u.allowance(m).data.limits {
+            s.meters
+                .resets
+                .insert(l.reset, reset_label(l.reset, &u.day));
+        }
+    }
+    s.meters.check_age = false;
+    if u.unreadable {
+        if s.notice.is_empty() {
+            s.notice = "Usage costs could not be read.".into()
+        }
+    } else if !u.save_costs(dir) {
+        s.notice = "Usage costs could not be saved.".into()
+    }
+    next
+}
