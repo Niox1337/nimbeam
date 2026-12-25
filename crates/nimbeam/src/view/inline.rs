@@ -1,0 +1,510 @@
+use super::{
+    palettes::{ACCENT, Tone},
+    typeset,
+};
+use cpui::{Font, FontKind, FontSystem, FontWeight};
+use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc};
+use unicode_segmentation::UnicodeSegmentation;
+
+pub use crate::{Files, local_file, web};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Address {
+    pub start: usize,
+    pub end: usize,
+    pub label: usize,
+    pub to: usize,
+    pub name: usize,
+    pub stop: usize,
+}
+impl Address {
+    fn plain(start: usize, end: usize) -> Self {
+        Self {
+            start,
+            end,
+            label: start,
+            to: end,
+            name: start,
+            stop: end,
+        }
+    }
+}
+pub fn address_end(text: &str, start: usize) -> usize {
+    let mut depth = 0usize;
+    let mut bracket = false;
+    for (offset, b) in text.as_bytes()[start..].iter().copied().enumerate() {
+        let i = start + offset;
+        match b {
+            b'[' if offset >= 3 && &text.as_bytes()[i - 3..i] == b"://" => bracket = true,
+            b']' if bracket => bracket = false,
+            b'(' => depth += 1,
+            b')' if depth > 0 => depth -= 1,
+            27 | b'<' | b'>' | b'"' | b'\'' | b'`' | b']' | b')' => return i,
+            _ if b.is_ascii_whitespace() => return i,
+            _ => {}
+        }
+    }
+    text.len()
+}
+pub fn address_trim(text: &str, start: usize, stop: usize) -> usize {
+    start
+        + text[start..stop]
+            .trim_end_matches(['.', ',', ':', '!', '?', ';'])
+            .len()
+}
+pub fn address_name(text: &str, a: Address) -> Cow<'_, str> {
+    let name = text.get(a.name..a.stop).unwrap_or_default();
+    if a.name != a.start {
+        return name.into();
+    }
+    if let Some(s) = name.strip_prefix("@\"").and_then(|s| s.strip_suffix('"')) {
+        return Cow::Owned(s.replace("\\\"", "\"").replace("\\\\", "\\"));
+    }
+    name.strip_prefix('@').unwrap_or(name).into()
+}
+
+pub fn addresses(text: &str, md: bool) -> Vec<Address> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut invalid_until = 0;
+    let bytes = text.as_bytes();
+    while let Some(&b) = bytes.get(i) {
+        if md && b == b'[' && i >= invalid_until {
+            let mid = text[i..].find("](").map_or(text.len(), |j| i + j);
+            invalid_until = mid;
+            if mid < text.len() {
+                let end = address_end(text, mid + 2);
+                if bytes.get(end) == Some(&b')') {
+                    out.push(Address {
+                        start: i,
+                        end: end + 1,
+                        label: i + 1,
+                        to: mid,
+                        name: mid + 2,
+                        stop: end,
+                    });
+                    i = end + 1;
+                    continue;
+                }
+            }
+        }
+        if b == b'(' || b == b'[' || b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if text[i..].starts_with("@\"") {
+            let mut j = i + 2;
+            while let Some(&c) = bytes.get(j) {
+                if c == b'"' {
+                    break;
+                }
+                j += if c == b'\\' { 2 } else { 1 };
+            }
+            if j < text.len() {
+                out.push(Address::plain(i, j + 1));
+                i = j + 1;
+                continue;
+            }
+        }
+        let stop = address_end(text, i);
+        if stop == i {
+            i += 1;
+            continue;
+        }
+        let end = address_trim(text, i, stop);
+        if end > i {
+            out.push(Address::plain(i, end))
+        }
+        i = stop;
+    }
+    out
+}
+
+pub fn web_addresses(text: &str) -> Vec<Address> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    let bytes = text.as_bytes();
+    while let Some(at) = text[from..].find("://") {
+        let colon = from + at;
+        let mut start = colon;
+        while start > 0 && bytes[start - 1].is_ascii_alphabetic() {
+            start -= 1
+        }
+        from = colon + 3;
+        if start > 0
+            && (bytes[start - 1].is_ascii_alphanumeric() || b"_/.-".contains(&bytes[start - 1]))
+        {
+            continue;
+        }
+        if !["http", "https"]
+            .iter()
+            .any(|s| text[start..colon].eq_ignore_ascii_case(s))
+        {
+            continue;
+        }
+        from = address_end(text, start);
+        let mut end = address_trim(text, start, from);
+        if text[..start].ends_with("**") && text[..end].ends_with("**") {
+            end -= 2
+        }
+        out.push(Address::plain(start, end));
+    }
+    out
+}
+
+/// How a part of a line differs from the text around it, besides its colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    pub strong: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    /// The text is a formula between dollar signs.
+    pub math: bool,
+}
+impl Marks {
+    fn font_like_base(self) -> bool {
+        !(self.strong || self.italic || self.code || self.math)
+    }
+    pub fn font(self, base: Font) -> Font {
+        let mut font = if self.code {
+            Font::new(FontKind::Mono, base.size).weight(base.weight)
+        } else {
+            base
+        };
+        if self.strong {
+            font = font.weight(FontWeight::SEMIBOLD)
+        }
+        font.italic |= self.italic;
+        font
+    }
+}
+pub struct Run {
+    pub range: Range<usize>,
+    pub style: Tone,
+    pub link: String,
+    pub marks: Marks,
+}
+
+/// A part of a line with one font. A formula is never divided between two lines.
+pub struct Part<'a> {
+    pub range: Range<usize>,
+    pub font: Font,
+    pub formula: Option<&'a Run>,
+}
+impl Part<'_> {
+    /// The width of the part. That of a formula counts at its first byte.
+    pub fn width(&self, fonts: &FontSystem, text: &str) -> f32 {
+        match self.formula {
+            Some(run) if self.range.start > run.range.start || self.range.is_empty() => 0.,
+            Some(run) => run.formula(fonts, text, self.font).width,
+            None => fonts.measure(self.font, text.get(self.range.clone()).unwrap_or_default()),
+        }
+    }
+}
+impl Run {
+    pub fn formula(&self, fonts: &FontSystem, text: &str, font: Font) -> Rc<typeset::Drawing> {
+        let source = text.get(self.range.clone()).unwrap_or_default();
+        let tex = source.strip_prefix('$').and_then(|s| s.strip_suffix('$'));
+        typeset::formula(fonts, tex.unwrap_or(source), font)
+    }
+}
+
+/// The parts of `range`. Without runs it is one part.
+pub fn spans(runs: &[Run], range: Range<usize>, font: Font) -> impl Iterator<Item = Part<'_>> + '_ {
+    let whole = runs.is_empty().then(|| Part {
+        range: range.clone(),
+        font,
+        formula: None,
+    });
+    let start = runs.partition_point(|r| r.range.end <= range.start);
+    whole.into_iter().chain(
+        runs[start..]
+            .iter()
+            .take_while(move |r| r.range.start < range.end)
+            .map({
+                let range = range.clone();
+                move |r| Part {
+                    range: r.range.start.max(range.start)..r.range.end.min(range.end),
+                    font: r.marks.font(font),
+                    formula: r.marks.math.then_some(r),
+                }
+            }),
+    )
+}
+
+#[derive(Default)]
+pub struct Inline {
+    pub text: String,
+    pub runs: Vec<Run>,
+    layout: RefCell<Option<Layout>>,
+}
+struct Layout {
+    width: f32,
+    font: Font,
+    revision: u64,
+    rows: Vec<Range<usize>>,
+}
+impl Inline {
+    pub fn plain(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            ..Self::default()
+        }
+    }
+    pub fn new(text: String, runs: Vec<Run>) -> Self {
+        Self {
+            text,
+            runs,
+            ..Self::default()
+        }
+    }
+    /// The runs, unless every one has the font of the line.
+    pub(super) fn styled(&self) -> &[Run] {
+        if self.runs.iter().all(|r| r.marks.font_like_base()) {
+            &[]
+        } else {
+            &self.runs
+        }
+    }
+    pub(super) fn push(&mut self, text: &str, style: Tone, link: &str, marks: Marks) {
+        if text.is_empty() {
+            return;
+        }
+        let at = self.text.len();
+        self.text.push_str(text);
+        match self.runs.last_mut() {
+            Some(last)
+                if last.style == style
+                    && last.link == link
+                    && last.marks == marks
+                    && !marks.math =>
+            {
+                last.range.end = self.text.len()
+            }
+            _ => self.runs.push(Run {
+                range: at..self.text.len(),
+                style,
+                link: link.to_owned(),
+                marks,
+            }),
+        }
+    }
+    fn formulas(&self, end: usize) -> impl Iterator<Item = &Range<usize>> {
+        let runs = self.runs.iter().map(|r| (&r.range, r.marks.math));
+        runs.filter_map(move |(range, math)| (math && range.start < end).then_some(range))
+    }
+    /// The text with a letter for each byte of a formula, which keeps a formula in one line.
+    fn solid(&self) -> Cow<'_, str> {
+        let mut text = Cow::Borrowed(self.text.as_str());
+        for range in self.formulas(usize::MAX) {
+            text.to_mut()
+                .replace_range(range.clone(), &"x".repeat(range.len()))
+        }
+        text
+    }
+    pub(super) fn resume(&mut self, old: Self) {
+        if self.text.starts_with(&old.text)
+            && self.formulas(old.text.len()).eq(old.formulas(usize::MAX))
+            && let Some(mut layout) = old.layout.into_inner()
+        {
+            // Rewrap the final word and any punctuation that can join it.
+            if self.text.len() != old.text.len() {
+                layout.rows.pop();
+                while let Some(row) = layout.rows.last() {
+                    let Some(before) = old.text.get(..row.end) else {
+                        layout.rows.clear();
+                        break;
+                    };
+                    if before.ends_with(' ')
+                        || (breaks_anywhere(&old.text[row.end..])
+                            && piece_end(&old.text, row.end) < old.text.len())
+                    {
+                        break;
+                    }
+                    layout.rows.pop();
+                }
+            }
+            self.layout = RefCell::new(Some(layout));
+        }
+    }
+    pub(super) fn layout(
+        &self,
+        fonts: &FontSystem,
+        font: Font,
+        width: f32,
+        revision: u64,
+    ) -> std::cell::Ref<'_, [Range<usize>]> {
+        let runs = self.styled();
+        let measure = |range: Range<usize>| -> f32 {
+            spans(runs, range, font)
+                .map(|part| part.width(fonts, &self.text))
+                .sum()
+        };
+        let mut cache = self.layout.borrow_mut();
+        if !cache
+            .as_ref()
+            .is_some_and(|l| l.font == font && l.width == width && l.revision == revision)
+        {
+            let rows = flow(&self.solid(), 0, width, measure);
+            *cache = Some(Layout {
+                width,
+                font,
+                revision,
+                rows,
+            });
+        }
+        if let Some(l) = cache.as_mut() {
+            let start = l.rows.last().map_or(0, |r| r.end);
+            if start < self.text.len() {
+                l.rows.extend(flow(&self.solid(), start, width, measure));
+            }
+        }
+        drop(cache);
+        std::cell::Ref::map(self.layout.borrow(), |cache| {
+            cache.as_ref().map_or(&[][..], |l| l.rows.as_slice())
+        })
+    }
+}
+pub fn inline_runs(text: &str, files: &Files, base: Tone, ranges: Vec<Address>) -> Inline {
+    let mut out = Inline::default();
+    add_text(&mut out, text, files, base, Marks::default(), ranges);
+    if out.runs.iter().all(|r| r.link.is_empty()) {
+        return Inline::plain(text);
+    }
+    out
+}
+/// Adds text and makes the addresses in it that can be opened links.
+pub(super) fn add_text(
+    out: &mut Inline,
+    text: &str,
+    files: &Files,
+    base: Tone,
+    marks: Marks,
+    ranges: Vec<Address>,
+) {
+    let mut from = 0;
+    for a in ranges {
+        let link = address_name(text, a);
+        if !files.links.contains(link.as_ref()) && !web(&link) {
+            continue;
+        }
+        let (Some(before), Some(label)) = (text.get(from..a.start), text.get(a.label..a.to)) else {
+            continue;
+        };
+        out.push(before, base, "", marks);
+        out.push(
+            if label.is_empty() { &link } else { label },
+            ACCENT,
+            &link,
+            marks,
+        );
+        from = a.end;
+    }
+    out.push(text.get(from..).unwrap_or_default(), base, "", marks)
+}
+pub fn inline_text(text: &str, files: &Files, style: Tone) -> Inline {
+    if files.links.is_empty() && !text.contains("://") {
+        return Inline::plain(text);
+    }
+    inline_runs(text, files, style, addresses(text, false))
+}
+
+const CLOSERS: &str = "，。、；：！？）》」』】〉〕”’…,.;:!?)]";
+const OPENERS: &str = "（《「『【〈〔“‘";
+fn breaks_anywhere(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c >= '\u{2e80}')
+}
+fn piece_end(text: &str, from: usize) -> usize {
+    let mut gs = text[from..].graphemes(true).peekable();
+    let Some(first) = gs.next() else { return from };
+    let mut end = from + first.len();
+    if OPENERS.contains(first) {
+        if let Some(g) = gs.next() {
+            end += g.len()
+        }
+    } else if !breaks_anywhere(first) && first != " " {
+        while let Some(g) =
+            gs.next_if(|g| *g != " " && *g != "\n" && !breaks_anywhere(g) && !OPENERS.contains(*g))
+        {
+            end += g.len()
+        }
+    }
+    while let Some(g) = gs.next_if(|g| CLOSERS.contains(*g)) {
+        end += g.len()
+    }
+    while let Some(g) = gs.next_if_eq(&" ") {
+        end += g.len()
+    }
+    end
+}
+pub(crate) fn flow(
+    text: &str,
+    start: usize,
+    width: f32,
+    measure: impl Fn(Range<usize>) -> f32,
+) -> Vec<Range<usize>> {
+    let limit = (width - 2.).max(24.);
+    let mut rows = Vec::new();
+    let (mut start, mut from, mut x) = (start, start, 0.);
+    while from < text.len() {
+        if text[from..].starts_with('\n') {
+            rows.push(start..from);
+            from += 1;
+            start = from;
+            x = 0.;
+            continue;
+        }
+        let end = piece_end(text, from);
+        let piece = &text[from..end];
+        let w = measure(from..end);
+        if x + w > limit && from > start {
+            rows.push(start..from);
+            start = from;
+            x = 0.
+        }
+        if w > limit {
+            for (i, g) in piece.grapheme_indices(true) {
+                let advance = measure(from + i..from + i + g.len());
+                if x + advance > limit && start < from + i {
+                    rows.push(start..from + i);
+                    start = from + i;
+                    x = 0.
+                }
+                x += advance;
+            }
+        } else {
+            x += w
+        }
+        from = end;
+    }
+    rows.push(start..text.len());
+    rows
+}
+
+#[cfg(test)]
+#[test]
+fn chinese_text_beside_a_link_breaks_between_characters_and_keeps_its_punctuation() {
+    let text = "看（文件），再改 a.py，good. 完";
+    let mut parts = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let end = piece_end(text, from);
+        assert!(end > from);
+        parts.push(&text[from..end]);
+        from = end
+    }
+    assert_eq!(
+        parts,
+        [
+            "看",
+            "（文",
+            "件），",
+            "再",
+            "改 ",
+            "a.py，",
+            "good. ",
+            "完"
+        ]
+    );
+}
