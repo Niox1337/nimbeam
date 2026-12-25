@@ -1,0 +1,179 @@
+use super::{
+    settings_sections::{setting_row, value_row},
+    theme::{Face, caption},
+    widgets::*,
+};
+use crate::*;
+use cpui::{Sizing, Ui};
+
+/// Opens the background picture dialog from the appearance section.
+pub fn background_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let path = s.settings.pictures.backdrop(s.is_dark());
+    let label = if path.is_empty() {
+        "None"
+    } else {
+        folder_name(path)
+    };
+    let r = value_row(ui, look, "Background", label, s.pictures.edit.is_some());
+    on(s, r, || Msg::Picture(PictureAction::Open));
+}
+
+fn picture_choice(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    label: &str,
+    chosen: bool,
+    msg: impl FnOnce() -> PictureAction,
+) {
+    let r = menu_item(ui, look, chosen, 8.)
+        .w(Sizing::Fit)
+        .h(26)
+        .children(|ui| {
+            caption(
+                ui,
+                look,
+                label,
+                12.,
+                Face::Medium,
+                if chosen { INK } else { SOFT },
+            );
+            action(ui, label, chosen, 26.)
+        });
+    on(s, r, || Msg::Picture(msg()));
+}
+
+/// Dialog for configuring default and dark window background pictures.
+pub fn picture_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let Some(dark) = s.pictures.edit else {
+        return;
+    };
+    let p = &s.settings.pictures;
+    let image = s.background(dark);
+    let empty = if dark {
+        p.background_dark.is_empty()
+    } else {
+        p.background.is_empty()
+    };
+    beside(ui, s);
+    let (w, h) = ui.window_size();
+    popup(
+        ui,
+        look,
+        (w - 368.) / 2.,
+        (h - 344.) / 2.,
+        368.,
+        false,
+        |ui| {
+            ui.row()
+                .w_fill()
+                .h(40)
+                .gap(4)
+                .items_center()
+                .px(8)
+                .children(|ui| {
+                    picture_choice(ui, s, look, "Default", !dark, || PictureAction::Edit(false));
+                    picture_choice(ui, s, look, "Dark", dark, || PictureAction::Edit(true));
+                    ui.row().w_fill().h(1).children(|_| {});
+                    let choose = chip(ui, look, "Choose…", |_| {});
+                    on(s, choose, || Msg::Picture(PictureAction::Choose));
+                    if !empty {
+                        let remove = icon_button(ui, look, "trash", "Remove background");
+                        on(s, remove, || Msg::Picture(PictureAction::Remove));
+                    }
+                });
+            ui.row()
+                .w_fill()
+                .h(132)
+                .bg(look.color(PAPER))
+                .center()
+                .overflow_hidden()
+                .children(|ui| {
+                    if let Some(bitmap) = image {
+                        let (sw, sh) = if s.pictures.size.0 > 0. && s.pictures.size.1 > 0. {
+                            s.pictures.size
+                        } else {
+                            let (bw, bh) = bitmap.size();
+                            (bw as f32, bh as f32)
+                        };
+                        let scale = (360. / sw.max(1.)).min(132. / sh.max(1.));
+                        ui.row().opacity(p.opacity() as f32).children(|ui| {
+                            ui.image(bitmap)
+                                .size((sw * scale).max(1.), (sh * scale).max(1.))
+                                .alt("Background preview");
+                        });
+                    } else {
+                        let text = if empty {
+                            "No picture"
+                        } else {
+                            folder_name(p.backdrop(dark))
+                        };
+                        caption(ui, look, text, 12., Face::Regular, FAINT);
+                    }
+                });
+            setting_row(ui, look, "Fit", |ui| {
+                for (kind, name) in [
+                    ("cover", "Cover"),
+                    ("contain", "Contain"),
+                    ("tile", "Tile"),
+                    ("center", "Center"),
+                ] {
+                    picture_choice(ui, s, look, name, kind == p.fit(), || {
+                        PictureAction::Fit(kind.into())
+                    });
+                }
+            });
+            setting_row(ui, look, "Opacity", |ui| {
+                let percent = (p.opacity() * 100.).round();
+                let less = icon_button(ui, look, "minus", "Decrease opacity");
+                on(s, less, || {
+                    Msg::Picture(PictureAction::Opacity((percent - 5.) / 100.))
+                });
+                caption(
+                    ui,
+                    look,
+                    &format!("{}%", percent as u64),
+                    13.,
+                    Face::Medium,
+                    SOFT,
+                )
+                .w(42)
+                .line_height(18);
+                let more = icon_button(ui, look, "plus", "Increase opacity");
+                on(s, more, || {
+                    Msg::Picture(PictureAction::Opacity((percent + 5.) / 100.))
+                });
+            });
+            setting_row(ui, look, "Blur", |ui| {
+                let blur = p.blur().round();
+                let less = icon_button(ui, look, "minus", "Decrease blur");
+                on(s, less, || Msg::Picture(PictureAction::Blur(blur - 4.)));
+                caption(
+                    ui,
+                    look,
+                    &format!("{} pt", blur as u64),
+                    13.,
+                    Face::Medium,
+                    SOFT,
+                )
+                .w(42)
+                .line_height(18);
+                let more = icon_button(ui, look, "plus", "Increase blur");
+                on(s, more, || Msg::Picture(PictureAction::Blur(blur + 4.)));
+            });
+            setting_row(ui, look, "Area", |ui| {
+                picture_choice(
+                    ui,
+                    s,
+                    look,
+                    "Conversation",
+                    p.background_area != "window",
+                    || PictureAction::Area("conversation".into()),
+                );
+                picture_choice(ui, s, look, "Window", p.background_area == "window", || {
+                    PictureAction::Area("window".into())
+                });
+            });
+        },
+    );
+}

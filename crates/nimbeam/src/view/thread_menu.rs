@@ -1,0 +1,398 @@
+use super::{
+    theme::{Face, caption},
+    widgets::*,
+};
+use crate::*;
+use cpui::{Key, Rect, Response, Ui};
+use nimbeam_core::{DAY_MS, HOUR_MS, News, Place};
+
+const EVENING_MS: u64 = 18 * HOUR_MS;
+
+/// Inline rename field for a thread row in the sidebar.
+pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
+    ui.row()
+        .w_fill()
+        .h(26)
+        .px(6)
+        .items_center()
+        .rounded(look.radius(6.))
+        .bg(look.color(PAPER))
+        .border(1, look.color(LINE))
+        .children(|ui| {
+            let r = field(ui, look, "Thread title", &s.timeline.field, |text| {
+                s.send(Msg::Timeline(TimelineMsg::Edit(text)));
+            });
+            claim(ui, s, &r, Focus::Thread(id, true));
+            if r.focused() {
+                if r.submitted() || pressed(ui, s, "field_confirm") {
+                    s.send(Msg::Timeline(TimelineMsg::Save));
+                } else if ui.take_key(Key::Escape) {
+                    s.send(Msg::Dismiss);
+                }
+            }
+        });
+}
+
+/// Context menu for a thread, including snooze times and deletion confirmation.
+pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Option<Rect>) {
+    let Some(i) = s.stage.find(id) else { return };
+    let (win_w, win_h) = ui.window_size();
+    let width = if s.timeline.confirm { 236. } else { 188. };
+    let (left, edge, up) = match anchor {
+        Some(r) => {
+            let up = r.y > win_h / 2.;
+            let height = 8. * MENU_H + 2. * MENU_PAD;
+            let edge = if up {
+                (r.y + r.h).max(MENU_TOP + height)
+            } else {
+                r.y.min(win_h - height - 12.)
+            };
+            (r.x + r.w + 8., edge, up)
+        }
+        None => ((win_w - width) / 2., MENU_TOP, false),
+    };
+    beside(ui, s);
+    popup(ui, look, left, edge, width, up, |ui| {
+        let busy = s.stage.busy(id) || s.git.thread == Some(id);
+        if s.timeline.times {
+            snooze_choices(ui, s, look);
+            return;
+        }
+        if s.timeline.confirm {
+            confirm_delete(ui, s, look, &s.stage.threads[i].title, busy);
+            return;
+        }
+        let pin = s.stage.threads[i].pinned;
+        let r = thread_action(
+            ui,
+            s,
+            look,
+            ActionRow::new(
+                if pin { "pin.slash" } else { "pin" },
+                if pin { "Unpin" } else { "Pin" },
+            ),
+            || Msg::Timeline(TimelineMsg::Pin),
+        );
+        if let Some(r) = r {
+            claim(ui, s, &r, Focus::Menu("pin"));
+        }
+        let place = s.stage.threads[i].inbox.place;
+        if matches!(place, Place::Snoozed(_)) {
+            thread_action(ui, s, look, ActionRow::new("clock", "Wake"), || {
+                Msg::Inbox(InboxMsg::Wake(id))
+            });
+        } else {
+            if matches!(place, Place::Settled(_)) {
+                thread_action(
+                    ui,
+                    s,
+                    look,
+                    ActionRow::new("arrow.uturn.backward", "Reopen"),
+                    || Msg::Inbox(InboxMsg::Reopen(id)),
+                );
+            } else {
+                let keys = shortcut(s, "Settle");
+                let row = ActionRow::new("checkmark", "Settle")
+                    .disabled(!can_settle(s, id))
+                    .hint(&keys);
+                thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Settle(id)));
+            }
+            let keys = shortcut(s, "Snooze");
+            let row = ActionRow::new("clock", "Snooze")
+                .disabled(s.stage.question(id).is_some())
+                .hint(&keys);
+            let snooze_r = thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Times));
+            if snooze_r.is_some_and(|r| r.focused()) && pressed(ui, s, "menu_expand") {
+                s.send(Msg::Inbox(InboxMsg::Times));
+            }
+        }
+        thread_action(
+            ui,
+            s,
+            look,
+            ActionRow::new("circle", "Mark as unread"),
+            || Msg::Inbox(InboxMsg::Unread(id)),
+        );
+        thread_action(ui, s, look, ActionRow::new("pencil", "Rename"), || {
+            Msg::Timeline(TimelineMsg::Rename)
+        });
+        thread_action(
+            ui,
+            s,
+            look,
+            ActionRow::new("square.and.arrow.up", "Export"),
+            || Msg::Timeline(TimelineMsg::Export),
+        );
+        let keys = shortcut(s, "Archive thread");
+        let archive = ActionRow::new("archivebox", "Archive")
+            .disabled(busy)
+            .hint(&keys);
+        thread_action(ui, s, look, archive, || Msg::Archive(id));
+        thread_action(
+            ui,
+            s,
+            look,
+            ActionRow::new("trash", "Delete").disabled(busy),
+            || Msg::Timeline(TimelineMsg::Delete),
+        );
+    });
+}
+
+fn snooze_choices(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let r = thread_action(ui, s, look, ActionRow::new("clock", "In 1 hour"), || {
+        Msg::Inbox(InboxMsg::Snooze(Snooze::Hour))
+    });
+    if let Some(r) = r {
+        claim(ui, s, &r, Focus::Menu("hour"));
+    }
+    let evening =
+        ActionRow::new("clock", "This evening").disabled(s.cue.local % DAY_MS >= EVENING_MS);
+    thread_action(ui, s, look, evening, || {
+        Msg::Inbox(InboxMsg::Snooze(Snooze::Evening))
+    });
+    thread_action(ui, s, look, ActionRow::new("clock", "Tomorrow"), || {
+        Msg::Inbox(InboxMsg::Snooze(Snooze::Tomorrow))
+    });
+    thread_action(ui, s, look, ActionRow::new("clock", "Next week"), || {
+        Msg::Inbox(InboxMsg::Snooze(Snooze::Week))
+    });
+}
+
+fn confirm_delete(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, busy: bool) {
+    let title = format!("Delete “{name}”?");
+    ui.row().w_fill().h(32).px(8).items_center().children(|ui| {
+        caption(ui, look, &title, 13., Face::Medium, INK).w_fill();
+    });
+    let r = thread_action(ui, s, look, ActionRow::new("xmark", "Cancel"), || {
+        Msg::Dismiss
+    });
+    if let Some(r) = r {
+        claim(ui, s, &r, Focus::Menu("cancel"));
+    }
+    thread_action(
+        ui,
+        s,
+        look,
+        ActionRow::new("trash", "Delete permanently").disabled(busy),
+        || Msg::Timeline(TimelineMsg::Confirm),
+    );
+}
+
+struct ActionRow<'a> {
+    mark: &'a str,
+    label: &'a str,
+    disabled: bool,
+    hint: &'a str,
+}
+
+impl<'a> ActionRow<'a> {
+    fn new(mark: &'a str, label: &'a str) -> Self {
+        Self {
+            mark,
+            label,
+            disabled: false,
+            hint: "",
+        }
+    }
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = hint;
+        self
+    }
+}
+
+fn thread_action(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    row: ActionRow<'_>,
+    msg: impl FnOnce() -> Msg,
+) -> Option<Response> {
+    let tone = if row.disabled {
+        FAINT
+    } else if row.mark == "trash" {
+        FAULT
+    } else {
+        INK
+    };
+    let mark_tone = if row.mark == "trash" { tone } else { SOFT };
+    if row.disabled {
+        ui.row()
+            .w_fill()
+            .h(MENU_H)
+            .px(8)
+            .gap(8)
+            .items_center()
+            .children(|ui| {
+                menu_mark(ui, look, row.mark, mark_tone);
+                menu_text(ui, look, row.label, tone, Face::Regular);
+                if !row.hint.is_empty() {
+                    caption(ui, look, row.hint, 12., Face::Regular, FAINT);
+                }
+            });
+        return None;
+    }
+    let r = menu_row(ui, look, false).children(|ui| {
+        menu_mark(ui, look, row.mark, mark_tone);
+        menu_text(ui, look, row.label, tone, Face::Regular);
+        if !row.hint.is_empty() {
+            caption(ui, look, row.hint, 12., Face::Regular, FAINT);
+        }
+        action(ui, row.label, false, MENU_H)
+    });
+    on(s, r, msg);
+    Some(r)
+}
+
+/// Draws the status mark (unread, asking, failed, busy, or cued) on a thread row.
+pub(super) fn thread_mark(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    id: u64,
+    busy: bool,
+    has_cues: bool,
+) {
+    if let Some(news) = news_for(s, id) {
+        let tone = match news {
+            News::Unread => ACCENT,
+            News::Asks => WAIT,
+            News::Failed => FAULT,
+            News::Finished | News::Ready => DONE,
+        };
+        ui.row().w(6).items_center().children(|ui| {
+            if news == News::Asks {
+                pulse(ui, look, tone, 6.);
+            } else {
+                dot(ui, look, tone, 6.);
+            }
+        });
+    } else if busy {
+        pulse(ui, look, ACCENT, 6.);
+    } else if has_cues {
+        symbol(ui, look, "clock", 10., FAINT);
+    }
+}
+
+/// Draws hover and focus action buttons at the end of a thread row.
+pub(super) fn thread_buttons(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    i: usize,
+    show: bool,
+    two: bool,
+) -> bool {
+    let t = &s.stage.threads[i];
+    let id = t.id;
+    let more = t.inbox.place == Place::Active && !can_settle(s, id);
+    if !show {
+        ui.row().size(if two { 64 } else { 28 }, 1).children(|_| {});
+        return false;
+    }
+    let mut focused = false;
+    if two {
+        if more {
+            ui.row().size(28, 1).children(|_| {});
+        } else {
+            let r = icon_button(ui, look, "ellipsis", "More");
+            focused |= r.focused();
+            on(s, r, || Msg::Timeline(TimelineMsg::More(id)));
+        }
+    }
+    let (icon, label, msg) = match t.inbox.place {
+        Place::Settled(_) => (
+            "arrow.uturn.backward",
+            "Reopen",
+            Msg::Inbox(InboxMsg::Reopen(id)),
+        ),
+        Place::Snoozed(_) => ("clock", "Wake", Msg::Inbox(InboxMsg::Wake(id))),
+        Place::Active if more => ("ellipsis", "More", Msg::Timeline(TimelineMsg::More(id))),
+        Place::Active => ("checkmark", "Settle", Msg::Inbox(InboxMsg::Settle(id))),
+    };
+    let r = icon_button(ui, look, icon, label);
+    on(s, r, || msg);
+    focused || r.focused()
+}
+
+/// Draws a collapsible Snoozed or Settled group row in the sidebar.
+pub(super) fn away_group(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    snoozed: bool,
+    count: usize,
+    height: f32,
+) -> (Option<Response>, Rect) {
+    let expanded = if snoozed {
+        s.inbox.snoozed
+    } else {
+        s.inbox.settled
+    };
+    let name = if snoozed { "Snoozed" } else { "Settled" };
+    let click_label = if expanded {
+        format!("Collapse {name}, {count}")
+    } else {
+        format!("Expand {name}, {count}")
+    };
+    let mut main_r = None;
+    let (_, row_r) = menu_item(ui, look, false, 4.)
+        .w_fill()
+        .h(height)
+        .gap(5)
+        .children_with_response(|ui| {
+            let r = action(ui, &click_label, false, height);
+            on(s, r, || {
+                Msg::Inbox(if snoozed {
+                    InboxMsg::Snoozed
+                } else {
+                    InboxMsg::Settled
+                })
+            });
+            main_r = Some(r);
+            let arrow = if expanded {
+                "chevron.down"
+            } else {
+                "chevron.right"
+            };
+            ui.row()
+                .w(16)
+                .center()
+                .children(|ui| symbol(ui, look, arrow, 9., FAINT));
+            caption(ui, look, name, 12., Face::Medium, SOFT).w_fill();
+            caption(ui, look, &count.to_string(), 12., Face::Regular, FAINT);
+        });
+    (main_r, row_r.rect())
+}
+
+/// Draws the timed undo pill in the sidebar footer.
+pub(super) fn undo_pill(ui: &mut Ui<'_>, s: &State, look: &Look, item: Undo) {
+    let label = match item.action {
+        PutAway::Settled => "Settled",
+        PutAway::Snoozed => "Snoozed",
+        PutAway::Archived => "Archived",
+        PutAway::Unpinned => "Unpinned",
+    };
+    let alpha = arriving(ui);
+    ui.row()
+        .h(26)
+        .pl(10)
+        .pr(4)
+        .gap(6)
+        .items_center()
+        .rounded(look.radius(13.))
+        .bg(look.color(PAPER))
+        .border(1, look.color(LINE))
+        .opacity(alpha)
+        .children(|ui| {
+            caption(ui, look, label, 12., Face::Regular, SOFT);
+            let r = menu_item(ui, look, false, 6.).h(22).children(|ui| {
+                caption(ui, look, "Undo", 12., Face::Medium, ACCENT);
+                action(ui, "Undo", false, 22.)
+            });
+            on(s, r, || Msg::Inbox(InboxMsg::Undo));
+        });
+}
