@@ -1,0 +1,367 @@
+use crate::view::{
+    theme::{Face, caption, ink},
+    widgets::*,
+};
+use crate::*;
+use cpui::{Key, Rect, Sizing, Ui, accesskit::Role};
+use nimbeam_core::{Agent, ENSEMBLE, Member};
+
+/// Installed and missing agents with switches and account management popups.
+pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    for a in ENSEMBLE {
+        if s.usable(a) {
+            agent_row(ui, s, look, a, true);
+        }
+    }
+    let missing: Vec<Agent> = ENSEMBLE.into_iter().filter(|&a| !s.usable(a)).collect();
+    if missing.is_empty() {
+        return;
+    }
+    menu_rule(ui, look);
+    ui.row()
+        .w_fill()
+        .h(MENU_H)
+        .px(8)
+        .gap(8)
+        .items_center()
+        .children(|ui| {
+            caption(ui, look, "Not installed", 12., Face::Medium, FAINT).aria_role(Role::Heading);
+        });
+    let mut names = Vec::new();
+    for a in missing {
+        if a == Agent::DeepSeek || s.settings.uses(a) || s.settings.several(a) {
+            agent_row(ui, s, look, a, false);
+        } else {
+            names.push(a.label());
+        }
+    }
+    if !names.is_empty() {
+        ui.column().w_fill().px(8).children(|ui| {
+            ink(
+                ui,
+                look,
+                &names.join(", "),
+                12.,
+                Face::Regular,
+                FAINT,
+                false,
+            )
+            .w_fill();
+        });
+    }
+}
+
+fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
+    let members = s.settings.members(a);
+    let enabled = s.settings.uses(a);
+    let signed = members
+        .first()
+        .and_then(|m| s.stage.signed.get(&m.key()).copied());
+    let more = a == Agent::DeepSeek
+        || members.len() > 1
+        || (here && (!a.profile().account_var.is_empty() || signed != Some(true)));
+    let open = s.popup == Some(a);
+    let row = ui.key(a.program(), |ui| {
+        let container = if more {
+            menu_item(ui, look, open, 8.)
+        } else {
+            ui.row().items_center().px(8)
+        };
+        let (_, row_r) = container
+            .w_fill()
+            .h(40)
+            .gap(10)
+            .children_with_response(|ui| {
+                if more {
+                    let trigger = action(ui, &format!("{} accounts", a.label()), open, 40.);
+                    claim(ui, s, &trigger, Focus::Menu(a.program()));
+                    on(s, trigger, || Msg::Accounts(a));
+                }
+                ui.row()
+                    .w(LOGO)
+                    .opacity(if here { 1. } else { 0.5 })
+                    .children(|ui| {
+                        face(ui, s, look, a, LOGO);
+                    });
+                caption(
+                    ui,
+                    look,
+                    a.label(),
+                    13.,
+                    Face::Regular,
+                    if here { INK } else { SOFT },
+                )
+                .w_fill();
+                if members.len() > 1 {
+                    caption(
+                        ui,
+                        look,
+                        &format!("{} accounts", members.len()),
+                        12.,
+                        Face::Regular,
+                        FAINT,
+                    );
+                    if here
+                        && members
+                            .iter()
+                            .all(|m| s.stage.signed.get(&m.key()) == Some(&false))
+                    {
+                        sign_state(ui, look, Some(false));
+                    }
+                } else if here {
+                    sign_state(ui, look, signed);
+                }
+                if more {
+                    symbol(ui, look, "chevron.down", 10., FAINT);
+                } else {
+                    ui.row()
+                        .size(symbol_box("chevron.down", 10.), 1)
+                        .children(|_| {});
+                }
+                if here || enabled {
+                    let switch = on_off(ui, look, &format!("Use {}", a.label()), enabled);
+                    if switch.changed() {
+                        s.send(Msg::Use(a, !enabled));
+                    }
+                }
+            });
+        row_r
+    });
+    if open {
+        manage_accounts(ui, s, look, a, row.rect());
+    }
+}
+
+fn sign_state(ui: &mut Ui<'_>, look: &Look, signed: Option<bool>) {
+    if let Some(yes) = signed {
+        caption(
+            ui,
+            look,
+            if yes { "Signed in" } else { "Not signed in" },
+            12.,
+            Face::Regular,
+            if yes { FAINT } else { WAIT },
+        );
+    }
+}
+
+fn manage_accounts(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, at: Rect) {
+    let multiple = !a.profile().account_var.is_empty();
+    let width = if multiple || a == Agent::DeepSeek {
+        368.
+    } else {
+        260.
+    };
+    let anchor = Rect::new(at.x + at.w - width, at.y, width, at.h);
+    menu_at(ui, s, look, anchor, width, |ui| {
+        let several = s.settings.several(a);
+        for m in s.settings.members(a) {
+            account_row(ui, s, look, m, several);
+        }
+        if a == Agent::DeepSeek {
+            key_row(ui, s, look);
+        }
+        if multiple && s.usable(a) {
+            menu_rule(ui, look);
+            let add = add_item(ui, look, "Add account");
+            on(s, add, || Msg::AddAccount(a));
+        }
+    });
+}
+
+fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member, several: bool) {
+    let editing = m.account != 0 && s.naming == Some(m.account);
+    ui.key(member_key(m), |ui| {
+        ui.row()
+            .w_fill()
+            .h(MENU_H)
+            .gap(4)
+            .items_center()
+            .px(8)
+            .children(|ui| {
+                if editing {
+                    name_field(ui, s, look, m);
+                } else {
+                    caption(ui, look, s.settings.label(m), 13., Face::Regular, INK).w_fill();
+                }
+                if s.usable(m.agent) {
+                    let signed = s.stage.signed.get(&m.key()).copied();
+                    sign_state(ui, look, signed);
+                    if signed != Some(true) {
+                        let word = m.agent.profile().sign_in_word;
+                        let label = if word.is_empty() {
+                            String::from("Sign in")
+                        } else {
+                            format!("Sign in with {word}")
+                        };
+                        let sign = icon_button(ui, look, "person.crop.circle", &label);
+                        claim(ui, s, &sign, Focus::Menu("sign"));
+                        on(s, sign, || Msg::SignIn(m));
+                        if m.agent == Agent::DeepSeek
+                            && s.keys.status != KeyStatus::Unknown
+                            && !s.keys.busy
+                            && sign.focused()
+                            && pressed(ui, s, "menu_next")
+                        {
+                            s.send(Msg::MoveFocus(Focus::Menu(key_target(s))));
+                        }
+                    } else if several {
+                        ui.row().size(28, 1).children(|_| {});
+                    }
+                }
+                if m.account != 0 {
+                    let rename = icon_button(ui, look, "pencil", "Rename");
+                    on(s, rename, || {
+                        Msg::Rename(if editing { None } else { Some(m.account) })
+                    });
+                    let remove = icon_button(ui, look, "trash", "Remove account");
+                    on(s, remove, || Msg::RemoveAccount(m));
+                } else if several {
+                    ui.row().size(60, 1).children(|_| {});
+                }
+            });
+    });
+}
+
+fn name_field(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member) {
+    let r = ui
+        .row()
+        .w_fill()
+        .h(26)
+        .rounded(look.radius(6.))
+        .bg(look.color(MIST))
+        .border(1, look.color(LINE))
+        .px(6)
+        .items_center()
+        .children(|ui| {
+            field(ui, look, "Account name", &s.name, |text| {
+                s.send(Msg::EditName(text))
+            })
+        });
+    claim(ui, s, &r, Focus::Account(m));
+    if r.submitted() || (r.focused() && pressed(ui, s, "field_confirm")) {
+        s.send(Msg::Rename(None));
+    }
+}
+
+fn key_place() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "In Keychain"
+    } else if cfg!(target_os = "windows") {
+        "In Credential Manager"
+    } else {
+        "In Secret Service"
+    }
+}
+
+fn key_target(s: &State) -> &'static str {
+    match s.keys.status {
+        KeyStatus::Unavailable => "sign",
+        _ if s.keys.confirming => "cancel",
+        KeyStatus::Stored => "remove",
+        _ if !s.keys.editing && !s.stage.usage.deepseek.environment.is_empty() => "edit",
+        _ => "field",
+    }
+}
+
+fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let ready = s.keys.status != KeyStatus::Unknown && !s.keys.busy;
+    ui.row()
+        .w_fill()
+        .h(MENU_H)
+        .gap(8)
+        .items_center()
+        .px(8)
+        .children(|ui| {
+            menu_mark(ui, look, "key", SOFT);
+            caption(ui, look, "API key", 13., Face::Regular, INK);
+            if !ready {
+                ui.row().w_fill().h(1).children(|_| {});
+                caption(ui, look, "…", 12., Face::Regular, FAINT);
+            } else if s.keys.status == KeyStatus::Unavailable {
+                ui.row().w_fill().h(1).children(|_| {});
+                let source = if s.stage.usage.deepseek.environment.is_empty() {
+                    "Unavailable"
+                } else {
+                    "From the environment"
+                };
+                caption(ui, look, source, 12., Face::Regular, SOFT);
+            } else if s.keys.confirming {
+                ui.row().w_fill().h(1).children(|_| {});
+                caption(ui, look, "Delete?", 12., Face::Regular, INK);
+                let cancel = chip(ui, look, "Cancel", |_| {});
+                claim(ui, s, &cancel, Focus::Menu("cancel"));
+                on(s, cancel, || Msg::Keys(KeyMsg::Cancel));
+                if cancel.focused() && pressed(ui, s, "menu_next") {
+                    s.send(Msg::MoveFocus(Focus::Menu("delete")));
+                }
+                let del = chip(ui, look, "Delete", |_| {});
+                claim(ui, s, &del, Focus::Menu("delete"));
+                on(s, del, || Msg::Keys(KeyMsg::Delete));
+            } else if s.keys.status == KeyStatus::Stored {
+                ui.row().w_fill().h(1).children(|_| {});
+                caption(ui, look, key_place(), 12., Face::Regular, SOFT);
+                let rem = icon_button(ui, look, "trash", "Delete API key");
+                claim(ui, s, &rem, Focus::Menu("remove"));
+                on(s, rem, || Msg::Keys(KeyMsg::Ask));
+            } else if !s.keys.editing && !s.stage.usage.deepseek.environment.is_empty() {
+                ui.row().w_fill().h(1).children(|_| {});
+                caption(ui, look, "From the environment", 12., Face::Regular, SOFT);
+                let edit = icon_button(ui, look, "pencil", "Add API key");
+                claim(ui, s, &edit, Focus::Menu("edit"));
+                on(s, edit, || Msg::Keys(KeyMsg::Edit));
+            } else {
+                key_field(ui, s, look);
+                let save = chip(ui, look, "Save", |_| {});
+                claim(ui, s, &save, Focus::Menu("save"));
+                on(s, save, || Msg::Keys(KeyMsg::Save));
+            }
+        });
+}
+
+fn key_field(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let length = s.keys.input_len();
+    let font = look.font(12., Face::Regular, false);
+    let metrics = ui.font_system().metrics(font);
+    let ink_color = look.color(INK);
+    let r = ui
+        .row()
+        .w_fill()
+        .h(26)
+        .rounded(look.radius(6.))
+        .bg(look.color(MIST))
+        .border(1, look.color(LINE))
+        .focus_within(|st| st.border(1, look.color(ACCENT)))
+        .px(6)
+        .items_center()
+        .children(|ui| {
+            ui.canvas(Sizing::FILL, 24)
+                .ime()
+                .rounded(look.radius(6.))
+                .aria_role(Role::PasswordInput)
+                .aria_label("API key, secure entry")
+                .paint(|p| {
+                    let dots = "•".repeat(length.min(16));
+                    let (_, h) = p.size();
+                    let y = ((h - (metrics.ascent + metrics.descent)) * 0.5).max(0.);
+                    p.text(font, (0., y), &dots, ink_color);
+                })
+        });
+    claim(ui, s, &r, Focus::Menu("field"));
+    if let Some(ime) = ui.ime_on(&r) {
+        if ime.pasted() {
+            s.send(Msg::Keys(KeyMsg::Paste));
+        } else if !ime.text().is_empty() {
+            s.send(Msg::Keys(KeyMsg::Type(ime.text().as_bytes().to_vec())));
+        }
+    }
+    if ui.key_pressed_on(&r, Key::Enter) {
+        s.send(Msg::Keys(KeyMsg::Save));
+    }
+    if ui.key_pressed_on(&r, Key::Backspace) {
+        s.send(Msg::Keys(KeyMsg::Backspace));
+    }
+    if r.focused() && (pressed(ui, s, "menu_next") || pressed(ui, s, "menu_previous")) {
+        s.send(Msg::MoveFocus(Focus::Menu("save")));
+    }
+}
