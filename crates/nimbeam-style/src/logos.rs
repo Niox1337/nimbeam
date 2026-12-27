@@ -11,6 +11,69 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         .map(|(value, _)| value)
 }
 
+fn hex(rgb: &str) -> Option<[f32; 3]> {
+    let [_, r, g, b] = u32::from_str_radix(rgb.strip_prefix('#')?, 16)
+        .ok()?
+        .to_be_bytes();
+    Some([r, g, b].map(f32::from))
+}
+
+/// The colour of a path, plain or along the line of a gradient in the units of the view box.
+enum Paint {
+    Plain([f32; 3]),
+    Line([f32; 4], Vec<(f32, [f32; 4])>),
+}
+impl Paint {
+    fn read(svg: &str, fill: &str, dark: bool) -> Option<Self> {
+        if fill == "currentColor" {
+            let [_, r, g, b] = logo_ink(dark).to_be_bytes();
+            return Some(Self::Plain([r, g, b].map(f32::from)));
+        }
+        let Some(id) = fill.strip_prefix("url(#").and_then(|f| f.strip_suffix(')')) else {
+            return hex(fill).map(Self::Plain);
+        };
+        let line = svg.split("<linearGradient ").skip(1).find_map(|part| {
+            let tag = part.split_once('>')?.0;
+            (attribute(tag, "id")? == id).then(|| part.split("</linearGradient").next())?
+        })?;
+        let number = |tag, name| attribute(tag, name)?.parse::<f32>().ok();
+        let mut ends = [0.; 4];
+        for (end, name) in ends.iter_mut().zip(["x1", "y1", "x2", "y2"]) {
+            *end = number(line, name)?
+        }
+        let mut stops = Vec::new();
+        for tag in line.split("<stop ").skip(1) {
+            let [r, g, b] = hex(attribute(tag, "stop-color")?)?;
+            let a = number(tag, "stop-opacity").unwrap_or(1.);
+            stops.push((number(tag, "offset").unwrap_or(0.), [r, g, b, a]));
+        }
+        stops.first()?;
+        Some(Self::Line(ends, stops))
+    }
+
+    /// The colour at a point and how much of it covers what is below.
+    fn at(&self, x: f32, y: f32) -> [f32; 4] {
+        let ([x1, y1, x2, y2], stops) = match self {
+            Self::Plain([r, g, b]) => return [*r, *g, *b, 1.],
+            Self::Line(ends, stops) => (ends, stops),
+        };
+        let (dx, dy) = (x2 - x1, y2 - y1);
+        let t = ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy).max(f32::EPSILON);
+        let next = stops.partition_point(|(at, _)| *at <= t);
+        if next == 0 || next == stops.len() {
+            return stops[next.saturating_sub(1)].1;
+        }
+        let ((from, a), (to, b)) = (stops[next - 1], stops[next]);
+        let part = (t - from) / (to - from);
+        std::array::from_fn(|c| a[c] + (b[c] - a[c]) * part)
+    }
+}
+
+/// The colour of logos that take the one of the text.
+pub fn logo_ink(dark: bool) -> u32 {
+    if dark { 0xe6e8ec } else { 0x15171c }
+}
+
 pub fn logo_pixels(svg: &str, dark: bool, side: u32) -> Option<Vec<u8>> {
     if !(1..=512).contains(&side) {
         return None;
@@ -28,10 +91,9 @@ pub fn logo_pixels(svg: &str, dark: bool, side: u32) -> Option<Vec<u8>> {
         return None;
     }
     let scale = side as f32 / w.max(h);
-    let transform = Transform::scale(scale, scale).then_translate(
-        (side as f32 - w * scale) * 0.5 - x * scale,
-        (side as f32 - h * scale) * 0.5 - y * scale,
-    );
+    let left = (side as f32 - w * scale) * 0.5 - x * scale;
+    let top = (side as f32 - h * scale) * 0.5 - y * scale;
+    let transform = Transform::scale(scale, scale).then_translate(left, top);
     let mut pixels = vec![0; side as usize * side as usize * 4];
     let mut paths = svg.split("<path ").skip(1).peekable();
     paths.peek()?;
@@ -41,16 +103,7 @@ pub fn logo_pixels(svg: &str, dark: bool, side: u32) -> Option<Vec<u8>> {
         let expanded = explicit_path(d)?;
         let d = expanded.as_str();
         zeno::validate_svg(d).ok()?;
-        let fill = match attribute(tag, "fill")? {
-            "currentColor" => {
-                if dark {
-                    0xe6e8ec
-                } else {
-                    0x15171c
-                }
-            }
-            rgb => u32::from_str_radix(rgb.strip_prefix('#')?, 16).ok()?,
-        };
+        let paint = Paint::read(svg, attribute(tag, "fill")?, dark)?;
         let rule = if attribute(tag, "fill-rule") == Some("evenodd") {
             Fill::EvenOdd
         } else {
@@ -61,14 +114,26 @@ pub fn logo_pixels(svg: &str, dark: bool, side: u32) -> Option<Vec<u8>> {
             .size(side, side)
             .transform(Some(transform))
             .render();
-        let [_, r, g, b] = fill.to_be_bytes();
-        for (px, a) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
-            *px = [
-                r,
-                g,
-                b,
-                a + ((255 - u16::from(a)) * u16::from(px[3]) / 255) as u8,
-            ];
+        for (i, (px, mask)) in pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(mask)
+            .enumerate()
+        {
+            let at = |n: usize, start: f32| (n as f32 + 0.5 - start) / scale;
+            let color = paint.at(at(i % side as usize, left), at(i / side as usize, top));
+            let over = color[3] * f32::from(mask) / 255.;
+            let under = f32::from(px[3]) / 255. * (1. - over);
+            let part = if over + under > 0. {
+                over / (over + under)
+            } else {
+                1.
+            };
+            for c in 0..3 {
+                px[c] = (color[c] * part + f32::from(px[c]) * (1. - part)).round() as u8
+            }
+            px[3] = ((over + under) * 255.).round() as u8;
         }
     }
     Some(pixels)
@@ -91,8 +156,9 @@ impl Logos {
             .collect();
         Self { images }
     }
+    /// The logo at a place. The last one stands for every added agent.
     pub fn logo<'a>(&'a self, index: usize, custom: Option<&'a Bitmap>) -> Option<&'a Bitmap> {
-        custom.or_else(|| self.images.get(index)?.as_ref())
+        custom.or_else(|| self.images.get(index).or(self.images.last())?.as_ref())
     }
 }
 pub fn agent_mark(ui: &mut Ui<'_>, image: Option<&Bitmap>, label: &str, size: f32) -> Response {
@@ -108,7 +174,7 @@ pub fn agent_mark(ui: &mut Ui<'_>, image: Option<&Bitmap>, label: &str, size: f3
 
 #[cfg(test)]
 #[test]
-fn every_agent_has_a_logo_in_one_clean_color() {
+fn every_agent_has_a_logo_in_its_colors() {
     for (label, svg) in PROFILE_LOGOS {
         let pixels = logo_pixels(svg, true, 36).expect(label);
         let mut solid = 0;
@@ -116,7 +182,7 @@ fn every_agent_has_a_logo_in_one_clean_color() {
             if px[3] == 255 {
                 solid += 1
             }
-            if px[3] >= 32 {
+            if px[3] >= 32 && !svg.contains("<linearGradient ") {
                 for c in 0..3 {
                     assert!(px[c].abs_diff(pixels[c]) <= 8, "{label}")
                 }

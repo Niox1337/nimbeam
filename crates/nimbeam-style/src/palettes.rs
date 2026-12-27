@@ -2,7 +2,7 @@ use cpui::Color;
 use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tone {
-    pub slot: usize,
+    pub slot: u8,
 }
 pub const PAPER: Tone = Tone { slot: 0 };
 pub const MIST: Tone = Tone { slot: 1 };

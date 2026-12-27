@@ -31,7 +31,7 @@ impl Default for Appearance {
             interface_size: 13,
             code_size: 13,
             line_height: 1.0,
-            sidebar_width: 232,
+            sidebar_width: 248,
             column_width: 720,
             corner_radius: 1.0,
             density: "normal".into(),

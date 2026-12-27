@@ -6,6 +6,15 @@ use cpui::{
 use nimbeam_core::{Appearance, ReduceMotion};
 use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
 
+pub(super) const QUICK: f32 = 0.12;
+pub(super) const PANEL: f32 = 0.20;
+pub(super) const CLOSE: f32 = 0.15;
+
+// Normalise the exponential curve to land exactly on both endpoints.
+pub(super) fn ease_out(t: f32) -> f32 {
+    (1. - (-7. * t.clamp(0., 1.)).exp2()) * (128. / 127.)
+}
+
 pub trait AppearanceExt {
     fn reduced(&self, still: bool) -> bool;
     fn palette(&self, dark: bool, own: &[Swatch]) -> Palette;
@@ -33,7 +42,7 @@ impl AppearanceExt for Appearance {
         p
     }
     fn sidebar_width(&self) -> f32 {
-        self.sidebar_width.clamp(200, 280) as f32
+        self.sidebar_width.clamp(200, 360) as f32
     }
     fn line_factor(&self) -> f32 {
         self.line_height.clamp(0.95, 1.4) as f32
@@ -59,6 +68,10 @@ pub struct Look {
     pub revision: u64,
     pub reduced: bool,
     pub side: f32,
+    /// The width of the content.
+    pub page: f32,
+    /// The radius of the corners the window draws, 0 where the system draws them.
+    pub corner: f32,
     pub column: f32,
     pub size: f32,
     pub fonts: FontSet,
@@ -178,6 +191,8 @@ impl Look {
             revision: 0,
             reduced: a.reduced(false),
             side: a.sidebar_width() + 1.,
+            page: 0.,
+            corner: 0.,
             column: a.column_width.clamp(440, 1440) as f32,
             size: text_size.clamp(12, 18) as f32,
             fonts,
@@ -201,7 +216,7 @@ impl Look {
         }
     }
     pub fn accent_hex(&self) -> String {
-        let value = self.palette.rgba[ACCENT.slot];
+        let value = self.palette.rgba[ACCENT.slot as usize];
         if value & 255 == 255 {
             format!("#{:06x}", value >> 8)
         } else {
@@ -219,7 +234,7 @@ impl Look {
         points * self.corner_radius
     }
     pub fn color(&self, tone: Tone) -> Color {
-        colour(self.palette.rgba[tone.slot])
+        colour(self.palette.rgba[tone.slot as usize])
     }
     pub fn font(&self, points: f32, face: Face, conversation: bool) -> Font {
         let (kind, size, file) = if face == Face::Mono {
@@ -313,7 +328,7 @@ impl Look {
             control_height_lg: self.spacing(40.),
             row_height: 30.,
             spacing: self.spacing(6.),
-            motion: if self.reduced { 0. } else { base.motion },
+            motion: if self.reduced { 0. } else { QUICK },
             ..base
         }
     }
