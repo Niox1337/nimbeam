@@ -3,6 +3,7 @@ impl State {
     pub fn match_commands(&mut self) {
         let c = &mut self.composer;
         c.mentions.commands.clear();
+        c.mentions.templates.clear();
         if c.mentions.start.is_some() || !c.selection.is_empty() || !c.field.starts_with('/') {
             return;
         }
@@ -30,15 +31,26 @@ impl State {
                 c.mentions.commands.push(item.clone())
             }
         }
+        let commands = c.mentions.commands.len();
+        let named = c.mentions.commands.iter().any(|item| item.name == raw);
+        for t in &self.settings.templates {
+            if !query.is_empty() && match_at(&t.name, &query).is_none() {
+                continue;
+            }
+            if t.name == raw && !named {
+                c.mentions.selected = commands + c.mentions.templates.len()
+            }
+            c.mentions.templates.push(t.clone())
+        }
     }
     pub fn mentioning(&self) -> bool {
-        !self.composer.mentions.commands.is_empty()
+        self.composer.mentions.slash()
             || self.composer.mentions.start.is_some() && !self.setup.folder.is_empty()
     }
 }
 pub fn keep_commands(s: &mut State, dir: &str) {
     let updates = take(&mut s.stage.command_lists);
-    let refresh = !s.composer.mentions.commands.is_empty()
+    let refresh = s.composer.mentions.slash()
         && updates
             .iter()
             .any(|l| l.matches(s.setup.conductor, &s.setup.folder));

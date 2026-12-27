@@ -16,6 +16,14 @@
     "minimax",
     "pi"
   ],
+  "custom_agents": [
+    {
+      "id": 9,
+      "name": "Goose",
+      "command": "goose acp",
+      "icon": "pictures/goose.png"
+    }
+  ],
   "accounts": [
     {
       "id": 33,
@@ -30,16 +38,29 @@
     "folder": "/work",
     "mode": "auto",
     "allow_bypass": true,
+    "computer": true,
     "send_with_cmd": true,
     "editor": "Zed",
+    "proxy": "http://127.0.0.1:7890",
     "folded": [
       "folder"
+    ],
+    "folded_threads": [
+      77
+    ],
+    "pins": [
+      77
     ],
     "confirm_delete": false,
     "confirm_quit": false,
     "notify_asks": false,
     "notify_ends": false,
-    "badge": false
+    "badge": false,
+    "phones": true,
+    "archive_after": 30,
+    "delete_after": 90,
+    "orchestra": "best",
+    "orchestra_auto": true
   },
   "choices": [
     {
@@ -53,6 +74,94 @@
       "agent": "claude",
       "model": "opus",
       "effort": "low"
+    }
+  ],
+  "instructions": "Be brief.\nRun the tests.",
+  "projects": [
+    {
+      "folder": "/work",
+      "name": "Work",
+      "instructions": "Use tabs.",
+      "commands": [
+        {
+          "name": "Test",
+          "command": "cargo test"
+        }
+      ],
+      "setup": "cp .env",
+      "agent": "codex",
+      "mode": "auto"
+    }
+  ],
+  "templates": [
+    {
+      "name": "explain",
+      "text": "Explain {input}"
+    }
+  ],
+  "workflows": [
+    {
+      "name": "Build and review",
+      "steps": [
+        {
+          "id": 1,
+          "name": "Build",
+          "agent": "codex",
+          "model": "",
+          "effort": "",
+          "skills": [],
+          "instructions": "",
+          "chat": true,
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": 2,
+          "name": "Review",
+          "agent": "claude",
+          "model": "opus",
+          "effort": "",
+          "skills": [
+            "code-review"
+          ],
+          "instructions": "",
+          "x": 264,
+          "y": 0
+        }
+      ],
+      "links": [
+        {
+          "from": 1,
+          "to": 2
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "rounds": 3,
+          "exact": true,
+          "session": true
+        }
+      ]
+    }
+  ],
+  "servers": [
+    {
+      "name": "files",
+      "command": "npx files",
+      "url": "",
+      "env": [
+        "TOKEN"
+      ],
+      "token": "",
+      "off": true
+    },
+    {
+      "name": "web",
+      "command": "",
+      "url": "https://example.com/mcp",
+      "env": [],
+      "token": "TOKEN",
+      "off": false
     }
   ],
   "appearance": {

@@ -39,7 +39,12 @@ fn saved_files_round_trip() -> io::Result<()> {
         "drafts.json",
         "config.json",
     ] {
-        let expected: Value = serde_json::from_slice(&fs::read(format!("{fixtures}/{path}"))?)?;
+        let mut expected: Value = serde_json::from_slice(&fs::read(format!("{fixtures}/{path}"))?)?;
+        let entries = expected.get_mut("entries").and_then(Value::as_array_mut);
+        for entry in entries.into_iter().flatten() {
+            let fields = entry.as_object_mut().expect("entry");
+            fields.retain(|k, v| !(v.is_null() || *v == 0 && k != "parent" || *v == false))
+        }
         let actual: Value = serde_json::from_slice(&fs::read(format!("{}/{path}", temp.0))?)?;
         assert_eq!(actual, expected, "{path}");
         if path == "config.json" {

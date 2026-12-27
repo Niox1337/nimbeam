@@ -21,6 +21,13 @@ fn variant<T: Serialize>(value: &Value, variants: &[T], writing: bool) -> Value 
         .unwrap_or_default()
 }
 
+fn agent_name(value: &Value, writing: bool) -> Value {
+    if value.as_str().and_then(custom_name::number).is_some() {
+        return variant::<Agent>(value, &[], true);
+    }
+    variant(value, &ENSEMBLE, writing)
+}
+
 fn contains_word(value: &Value, words: &[&str]) -> bool {
     value
         .as_str()
@@ -32,8 +39,19 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
         ("prefs", "theme") => {
             return variant(value, &[Theme::System, Theme::Light, Theme::Dark], writing);
         }
+        ("prefs", "orchestra") => return variant(value, &Policy::ALL, writing),
         ("prefs", "mode") => {
             return variant(value, &[Mode::ReadOnly, Mode::Ask, Mode::Auto], writing);
+        }
+        ("prefs", "proxy") => {
+            let text = value.as_str().unwrap_or_default().trim();
+            return if text.is_empty() {
+                String::new().into()
+            } else if text.eq_ignore_ascii_case(PROXY_OFF) {
+                PROXY_OFF.into()
+            } else {
+                proxy_address(text).into()
+            };
         }
         ("prefs", "text_size") if !matches!(value.as_u64(), Some(12..=18)) => return Value::Null,
         ("appearance", "density")
@@ -62,7 +80,28 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
             let mut rows = Vec::new();
             for row in value.as_array().into_iter().flatten() {
                 if name == "agents" {
-                    rows.push(variant(row, &ENSEMBLE, writing));
+                    rows.push(agent_name(row, writing));
+                    continue;
+                }
+                if matches!(
+                    name,
+                    "projects" | "templates" | "servers" | "workflows" | "custom_agents"
+                ) {
+                    if !row.is_object() {
+                        return Value::Null;
+                    }
+                    let mut next = row.clone();
+                    if name == "projects" {
+                        let modes = [Mode::ReadOnly, Mode::Ask, Mode::Auto];
+                        next["agent"] = agent_name(&row["agent"], writing);
+                        next["mode"] = variant(&row["mode"], &modes, writing);
+                    }
+                    if let Some(steps) = next.get_mut("steps").and_then(Value::as_array_mut) {
+                        for step in steps.iter_mut().filter(|step| step.is_object()) {
+                            step["agent"] = agent_name(&step["agent"], writing)
+                        }
+                    }
+                    rows.push(next);
                     continue;
                 }
                 let Some(agent) = row.get("agent") else {
@@ -72,7 +111,7 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
                     return Value::Null;
                 }
                 let mut next = row.clone();
-                next["agent"] = variant(agent, &ENSEMBLE, writing);
+                next["agent"] = agent_name(agent, writing);
                 rows.push(next);
             }
             return Value::Array(rows);
@@ -143,6 +182,10 @@ pub(crate) fn read_config(raw: &Value, notice: &mut String) -> serde_json::Resul
         invalid.push("accounts".into());
         settings.accounts.clear();
     }
+    if !sound(&settings.custom_agents, &settings.accounts) {
+        invalid.push("custom_agents".into());
+        settings.custom_agents.clear();
+    }
     if !invalid.is_empty() {
         let verb = if invalid.len() == 1 { "is" } else { "are" };
         *notice = format!("config.json: {} {verb} not valid", invalid.join(", "));
@@ -163,9 +206,14 @@ fn extras(out: &mut Map<String, Value>, known: &Value, base: &Value, raw: &Value
     }
 }
 
-fn row_id(name: &str, row: &Value) -> String {
-    if name == "accounts" {
+pub(crate) fn row_id(name: &str, row: &Value) -> String {
+    if matches!(name, "accounts" | "custom_agents") {
         return row["id"].to_string();
+    }
+    match name {
+        "projects" => return text_at(row, "folder").into(),
+        "templates" | "servers" | "workflows" => return text_at(row, "name").into(),
+        _ => {}
     }
     let agent = text_at(row, "agent").to_ascii_lowercase();
     if name == "choices" {
@@ -239,7 +287,17 @@ pub(crate) fn merge_config(
                 field = previous.clone();
             }
             if section.is_empty()
-                && matches!(name.as_str(), "accounts" | "choices" | "favourites")
+                && matches!(
+                    name.as_str(),
+                    "accounts"
+                        | "custom_agents"
+                        | "choices"
+                        | "favourites"
+                        | "projects"
+                        | "templates"
+                        | "servers"
+                        | "workflows"
+                )
                 && let Some(rows) = field.as_array_mut()
             {
                 keep_row_fields(name, rows, previous);

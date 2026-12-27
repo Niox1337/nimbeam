@@ -21,7 +21,7 @@ fn slash_completion_skips_terminal_commands_and_inserts_without_sending() -> Res
             },
         ],
     });
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     s.stage.commands = load_commands(dir);
     s.composer.show("existing draft");
     s.composer.selection = 0..0;

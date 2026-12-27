@@ -155,3 +155,63 @@ fn restored_shortcuts_leave_the_file_and_other_keys_stay() -> io::Result<()> {
     assert!(!text.contains("find") && text.contains("undo") && text.contains("later"));
     Ok(())
 }
+
+#[test]
+fn projects_keep_their_settings_and_unknown_fields_when_another_setting_changes() -> io::Result<()>
+{
+    let temp = TempDir::new()?;
+    let mut c = load_config(&temp.0, &[]);
+    fs::write(
+        &c.path,
+        r#"{"instructions":"Be brief.","projects":[{"folder":"/work/a","agent":"CODEX","mode":"auto","instructions":"Use tabs.","icon":"x"},{"folder":"/work/b","agent":"no"}],"servers":[{"name":"docs","url":"https://example.com/mcp"}],"templates":[7]}"#,
+    )?;
+    let base = c.settings.clone();
+    c.sync(&base, &base, ConfigAction::Read);
+    assert_eq!(c.notice, "config.json: templates is not valid");
+    let base = c.settings.clone();
+    assert_eq!(base.projects[0].agent, Some(Agent::Codex));
+    assert_eq!(base.projects[0].mode, Some(Mode::Auto));
+    assert_eq!(base.projects[1].agent, None);
+    assert_eq!(base.instructions_for("/work/a"), "Be brief.\n\nUse tabs.");
+    assert_eq!(base.instructions_for("/work"), "Be brief.");
+    let mut local = base.clone();
+    local.set_project(Project {
+        name: "Parser".into(),
+        ..base.projects[0].clone()
+    });
+    local.set_project(Project {
+        folder: "/work/b".into(),
+        ..Project::default()
+    });
+    c.sync(&base, &local, ConfigAction::Save);
+    let text = fs::read_to_string(&c.path)?;
+    assert!(text.contains(r#""icon": "x""#) && text.contains(r#""agent": "codex""#));
+    assert!(text.contains("https://example.com/mcp") && !text.contains("/work/b"));
+    assert_eq!(c.settings, local);
+    Ok(())
+}
+
+#[test]
+fn added_agents_are_read_only_when_nothing_mistakes_them_for_another() -> serde_json::Result<()> {
+    let mut notice = String::new();
+    let mut read = |rows: &str| {
+        let text = format!(
+            r#"{{"agents":["claude","Custom7"],"accounts":[{{"id":5,"agent":"codex","name":"Work"}}],"custom_agents":{rows}}}"#
+        );
+        read_config(&serde_json::from_str(&text)?, &mut notice)
+    };
+    let s = read(r#"[{"id":7,"name":"Goose","command":"goose acp"}]"#)?;
+    assert_eq!(s.agents, [Agent::Claude, Agent::Custom(7)]);
+    assert_eq!(s.custom_agents[0].command, "goose acp");
+    assert_eq!(serde_json::to_value(&s)?["agents"][1], "custom7");
+    for row in [
+        r#"{"id":5,"name":"Goose","command":"goose"}"#,
+        r#"{"id":7,"name":"claude","command":"goose"}"#,
+        r#"{"id":7,"name":"Goose","command":"'goose"}"#,
+        r#"{"id":7,"name":"Goose","command":"goose"},{"id":7,"name":"Two","command":"two"}"#,
+    ] {
+        assert!(read(&format!("[{row}]"))?.custom_agents.is_empty(), "{row}");
+    }
+    assert_eq!(notice, "config.json: custom_agents is not valid");
+    Ok(())
+}

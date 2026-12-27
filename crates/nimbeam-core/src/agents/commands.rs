@@ -176,6 +176,12 @@ pub(crate) fn codex_skills(v: &Value, job: &mut Job) -> Vec<Event> {
     out
 }
 
+/// Whether an agent runs this prompt as a command. A path is not one.
+pub(crate) fn is_command(prompt: &str) -> bool {
+    let name = slash_name(prompt);
+    !name.is_empty() && !name.contains('/')
+}
+
 pub(crate) fn slash_name(text: &str) -> &str {
     text.strip_prefix('/')
         .and_then(|s| s.split(char::is_whitespace).next())

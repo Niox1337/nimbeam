@@ -1,0 +1,89 @@
+use crate::{Agent, Mode, Settings};
+use serde::{Deserialize, Serialize};
+
+/// What the user has set up for one folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Project {
+    pub folder: String,
+    /// An empty name shows the name of the folder.
+    pub name: String,
+    pub instructions: String,
+    pub commands: Vec<ProjectCommand>,
+    /// Runs in a new copy of the repository before the first prompt is sent.
+    pub setup: String,
+    /// What new threads start with. Nothing leaves the usual choice.
+    pub agent: Option<Agent>,
+    pub mode: Option<Mode>,
+}
+
+/// A command line the user runs from the window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProjectCommand {
+    pub name: String,
+    pub command: String,
+}
+
+/// A prompt the user has saved under a name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Template {
+    pub name: String,
+    pub text: String,
+}
+
+/// An MCP server for every agent that supports them. It has either a command or an address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Server {
+    pub name: String,
+    pub command: String,
+    pub url: String,
+    /// The names of environment variables the command receives. Values are never stored.
+    pub env: Vec<String>,
+    /// The environment variable with the bearer token for the address.
+    pub token: String,
+    pub off: bool,
+}
+
+impl Project {
+    /// Whether nothing but the folder is set.
+    pub fn is_empty(&self) -> bool {
+        *self
+            == Self {
+                folder: self.folder.clone(),
+                ..Self::default()
+            }
+    }
+}
+
+impl Settings {
+    pub fn project(&self, folder: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| p.folder == folder)
+    }
+
+    /// Replaces the project of the same folder. An empty one is removed.
+    pub fn set_project(&mut self, project: Project) {
+        let at = self
+            .projects
+            .iter()
+            .position(|p| p.folder == project.folder);
+        match (at, project.is_empty()) {
+            (Some(i), true) => drop(self.projects.remove(i)),
+            (Some(i), false) => self.projects[i] = project,
+            (None, true) => {}
+            (None, false) => self.projects.push(project),
+        }
+    }
+
+    /// What every agent is told in a folder, the general part first.
+    pub fn instructions_for(&self, folder: &str) -> String {
+        let own = self.project(folder).map_or("", |p| p.instructions.trim());
+        [self.instructions.trim(), own]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}

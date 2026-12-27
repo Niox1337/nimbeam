@@ -19,7 +19,7 @@ fn codex_sends_the_enabled_skill_from_this_folder_and_keeps_the_earlier_conversa
         Agent::Codex,
         false,
         0,
-        &conductor_brief("/read now", &[Agent::Codex]),
+        &conductor_brief("/read now", &[Agent::Codex], false),
     );
     assert!(send(&decode(&mut j, r#"{"id":1,"result":{}}"#)[0]).contains("skills/list"));
     let skills = decode(

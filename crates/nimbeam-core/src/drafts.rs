@@ -11,7 +11,6 @@ pub struct SavedPrompt {
     pub mode: Option<Mode>,
     pub setup: Option<Setup>,
     pub own: bool,
-    pub edit: Option<u64>,
     pub revision: Option<Revision>,
 }
 
@@ -19,8 +18,6 @@ pub struct SavedPrompt {
 pub struct Revision {
     pub ticket: u64,
     pub draft: Prompt,
-    #[serde(default)]
-    pub edit: Option<u64>,
 }
 
 pub fn load_drafts(dir: &str) -> io::Result<Vec<SavedPrompt>> {

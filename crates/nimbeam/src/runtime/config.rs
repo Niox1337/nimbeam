@@ -72,10 +72,15 @@ pub fn apply_config(s: &mut State, file: &Config) {
     if file.blocked || file.failed || s.save_settings {
         return;
     }
-    let folder = s.settings.prefs.folder != file.settings.prefs.folder;
-    let mode = s.settings.prefs.mode != file.settings.prefs.mode;
+    adopt(s, &file.settings)
+}
+/// Puts settings that were changed outside of the settings page into use.
+pub fn adopt(s: &mut State, settings: &Settings) {
+    let folder = s.settings.prefs.folder != settings.prefs.folder;
+    let mode = s.settings.prefs.mode != settings.prefs.mode;
     let choice = s.stage.default_choice(s.setup.conductor);
-    s.settings.clone_from(&file.settings);
+    s.find |= s.settings.custom_agents != settings.custom_agents;
+    s.settings.clone_from(settings);
     s.design.refresh = true;
     s.offer();
     if s.current.is_none() {

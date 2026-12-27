@@ -1,0 +1,331 @@
+use super::{
+    menus::{CHOICE_W as MENU_W, mode_label, mode_symbol, option},
+    settings_sections::setting_row,
+    theme::{Face, caption, ink},
+    widgets::*,
+};
+use crate::*;
+use cpui::{Key, Response, Sizing, Ui, accesskit::Role};
+use nimbeam_core::{Agent, Mode, Project};
+
+/// What the user can set for one folder. It edits a draft until it is saved.
+pub fn project_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let Some(draft) = &s.project.draft else {
+        return;
+    };
+    let scrim = veil(ui, look, "Close project settings");
+    let escape = s.project.menu.is_none() && ui.take_key(Key::Escape);
+    if escape || scrim.clicked() && !s.project_changed() {
+        s.send(Msg::Project(ProjectMsg::Cancel))
+    }
+    let (w, h) = ui.window_size();
+    let width = 520f32.min(w - 24.);
+    let top = ((h - 520.) / 2.).round().max(MENU_TOP);
+    let mut p = draft.clone();
+    popup(ui, look, (w - width) / 2., top, width, false, |ui| {
+        ui.row()
+            .w_fill()
+            .h(40)
+            .px(12)
+            .gap(8)
+            .items_center()
+            .children(|ui| {
+                caption(ui, look, "Project settings", 14., Face::Semibold, INK)
+                    .aria_role(Role::Heading);
+                let folder = nimbeam_core::shown_folder(&p.folder);
+                caption(ui, look, &folder, 12., Face::Regular, FAINT).w_fill();
+            });
+        ui.scroll()
+            .w_fill()
+            .h(Sizing::Fit)
+            .max_h((h - top - 128.).max(60.))
+            .children(|ui| {
+                ui.column()
+                    .w_fill()
+                    .px(12)
+                    .pb(8)
+                    .gap(look.spacing(14.))
+                    .children(|ui| fields(ui, s, look, &mut p))
+            });
+        menu_rule(ui, look);
+        ui.row()
+            .w_fill()
+            .px(12)
+            .py(8)
+            .gap(8)
+            .justify_end()
+            .children(|ui| {
+                let cancel = chip(ui, look, "Cancel", |_| {});
+                on(s, cancel, || Msg::Project(ProjectMsg::Cancel));
+                let save = main_button(ui, look, "Save", INK);
+                on(s, save, || Msg::Project(ProjectMsg::Save))
+            })
+    });
+    if p != *draft {
+        s.send(Msg::Project(ProjectMsg::Edit(p)))
+    }
+}
+
+fn section(ui: &mut Ui<'_>, look: &Look, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
+    ui.column().w_fill().gap(5).children(|ui| {
+        caption(ui, look, title, 12., Face::Medium, SOFT);
+        body(ui)
+    })
+}
+
+fn entry(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    label: &str,
+    hint: &str,
+    text: &mut String,
+    rows: u32,
+) -> Response {
+    let old = text.clone();
+    named_box(ui, look, label, hint, &old, rows, |new| *text = new)
+}
+
+fn fields(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
+    section(ui, look, "Name", |ui| {
+        let hint = folder_name(&p.folder);
+        let r = entry(ui, look, "Name", hint, &mut p.name, 1);
+        claim(ui, s, &r, Focus::Menu("project"))
+    });
+    section(ui, look, "Instructions", |ui| {
+        let hint = "What every agent should know in this project";
+        entry(ui, look, "Instructions", hint, &mut p.instructions, 3);
+    });
+    section(ui, look, "Commands", |ui| commands(ui, s, look, p));
+    section(ui, look, "Setup command for new copies", |ui| {
+        let hint = if cfg!(windows) {
+            r#"copy "%NIMBEAM_ORIGIN%\.env" ."#
+        } else {
+            r#"cp "$NIMBEAM_ORIGIN/.env" ."#
+        };
+        entry(ui, look, "Setup command", hint, &mut p.setup, 1);
+    });
+    section(ui, look, "New threads", |ui| {
+        ui.column().w_fill().children(|ui| {
+            agent_row(ui, s, look, p);
+            mode_row(ui, s, look, p)
+        })
+    })
+}
+
+fn commands(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
+    let mut removed = None;
+    for (i, c) in p.commands.iter_mut().enumerate() {
+        ui.key(("command", i), |ui| {
+            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                let n = i + 1;
+                ui.row().w(130).children(|ui| {
+                    let label = format!("Name of command {n}");
+                    let r = entry(ui, look, &label, "Name", &mut c.name, 1);
+                    claim(ui, s, &r, Focus::Row("command", i))
+                });
+                ui.row().w(Sizing::FILL).children(|ui| {
+                    let label = format!("Command {n}");
+                    entry(ui, look, &label, "Command", &mut c.command, 1);
+                });
+                let r = icon_button(ui, look, "xmark", &format!("Remove command {n}"));
+                if r.clicked() {
+                    removed = Some(i)
+                }
+            })
+        })
+    }
+    if let Some(i) = removed {
+        p.commands.remove(i);
+    }
+    let add = chip(ui, look, "Add command", |ui| {
+        symbol(ui, look, "plus", 11., SOFT)
+    });
+    on(s, add, || Msg::Project(ProjectMsg::Add))
+}
+
+/// A row with the current choice, which opens a menu.
+fn choice(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    label: &str,
+    value: &str,
+    open: bool,
+    lead: impl FnOnce(&mut Ui<'_>),
+) -> Response {
+    setting_row(ui, look, label, |ui| {
+        menu_item(ui, look, open, 8.)
+            .size(176, MENU_H)
+            .gap(6)
+            .children(|ui| {
+                lead(ui);
+                menu_text(ui, look, value, SOFT, Face::Regular);
+                symbol(ui, look, "chevron.down", 10., FAINT);
+                action(ui, &format!("{label}, {value}"), open, MENU_H)
+            })
+    })
+}
+
+fn choice_menu(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    r: Response,
+    menu: ProjectMenu,
+    body: impl FnOnce(&mut Ui<'_>),
+) {
+    on(s, r, || Msg::Project(ProjectMsg::Menu(menu)));
+    if s.project.menu == Some(menu) {
+        let at = super::usage::right_aligned(r.rect(), MENU_W);
+        menu_at(ui, s, look, at, MENU_W, body)
+    }
+}
+
+fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
+    let open = s.project.menu == Some(ProjectMenu::Agent);
+    let value = p.agent.map_or("Usual", Agent::label);
+    let r = choice(ui, look, "Agent", value, open, |ui| {
+        if let Some(agent) = p.agent {
+            face(ui, s, look, agent, 16.);
+        }
+    });
+    choice_menu(ui, s, look, r, ProjectMenu::Agent, |ui| {
+        if option(ui, look, "Usual", p.agent.is_none(), |_| {}).clicked() {
+            p.agent = None;
+            s.send(Msg::Dismiss)
+        }
+        for m in s.stage.available.iter().filter(|m| m.account == 0) {
+            let chosen = p.agent == Some(m.agent);
+            let name = m.agent.label();
+            let r = ui.key(name, |ui| {
+                option(ui, look, name, chosen, |ui| {
+                    face(ui, s, look, m.agent, 18.);
+                })
+            });
+            if r.clicked() {
+                p.agent = Some(m.agent);
+                s.send(Msg::Dismiss)
+            }
+        }
+    })
+}
+
+fn mode_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
+    let open = s.project.menu == Some(ProjectMenu::Mode);
+    let value = p.mode.map_or("Usual", mode_label);
+    let r = choice(ui, look, "Permissions", value, open, |_| {});
+    choice_menu(ui, s, look, r, ProjectMenu::Mode, |ui| {
+        let modes = [Mode::ReadOnly, Mode::Ask, Mode::Auto].map(Some);
+        for mode in [None].into_iter().chain(modes) {
+            let label = mode.map_or("Usual", mode_label);
+            if ui
+                .key(label, |ui| {
+                    option(ui, look, label, p.mode == mode, |ui| {
+                        if let Some(mode) = mode {
+                            let (mark, tone) = mode_symbol(mode);
+                            symbol(ui, look, mark, 12., tone)
+                        }
+                    })
+                })
+                .clicked()
+            {
+                p.mode = mode;
+                s.send(Msg::Dismiss)
+            }
+        }
+    })
+}
+
+/// Runs the commands of the project. Several of them open a menu.
+pub fn command_button(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize) {
+    let t = &s.stage.threads[i];
+    let Some(p) = s.settings.project(t.home()) else {
+        return;
+    };
+    let Some(first) = p.commands.first() else {
+        return;
+    };
+    let running = |command: &str| {
+        let mut rows = s.services.iter();
+        rows.any(|row| row.runs(t.id, command) && row.end.is_none())
+    };
+    let run = |c: &nimbeam_core::ProjectCommand| Msg::Project(ProjectMsg::Run(t.id, c.clone()));
+    let tone = if p.commands.iter().any(|c| running(&c.command)) {
+        ACCENT
+    } else {
+        SOFT
+    };
+    if p.commands.len() == 1 {
+        let label = format!("Run {}", command_name(first));
+        let r = toggle(ui, look, "play.fill", &label, false, tone);
+        return on(s, r, || run(first));
+    }
+    let open = s.project.menu == Some(ProjectMenu::Commands);
+    let r = toggle(ui, look, "play.fill", "Run a command", open, tone);
+    on(s, r, || {
+        Msg::Project(ProjectMsg::Menu(ProjectMenu::Commands))
+    });
+    if open {
+        let at = r.rect();
+        let at = cpui::Rect::new(super::window::bar_menu(s, at, MENU_W), at.y, MENU_W, at.h);
+        menu_at(ui, s, look, at, MENU_W, |ui| {
+            for (k, c) in p.commands.iter().enumerate() {
+                let hint = if running(&c.command) { "Running" } else { "" };
+                let r = ui.key(k, |ui| {
+                    menu_line(ui, look, "play.fill", command_name(c), hint)
+                });
+                on(s, r, || run(c))
+            }
+        })
+    }
+}
+
+/// The end of a failed setup over the transcript. Returns the height of its card.
+pub fn setup_card(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look) -> f32 {
+    let copies = &s.project.copies;
+    let Some((c, error)) = copies.iter().find_map(|c| match &c.step {
+        SetupStep::Failed(error) if c.thread == thread => Some((c, error)),
+        _ => None,
+    }) else {
+        return 0.;
+    };
+    let alpha = arriving(ui);
+    let (_, card) = surface(ui.column(), look, 14., alpha)
+        .w_fill()
+        .max_w(look.column)
+        .p(12)
+        .gap(10)
+        .children_with_response(|ui| {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                caption(ui, look, "Setup did not finish", 13., Face::Medium, INK);
+                caption(ui, look, &error.reason, 12., Face::Regular, FAULT).w_fill();
+            });
+            ui.scroll()
+                .w_fill()
+                .max_h(150)
+                .rounded(look.radius(8.))
+                .bg(look.color(MIST))
+                .px(10)
+                .py(8)
+                .children(|ui| {
+                    let mut text = format!("$ {}", c.command);
+                    if !error.output.is_empty() {
+                        text += "\n";
+                        text += &error.output
+                    }
+                    ink(ui, look, &text, 12., Face::Mono, INK, false).selectable();
+                });
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                let (note, label) = if c.cue.is_some() {
+                    ("The cue waits.", "Schedule anyway")
+                } else {
+                    ("Your prompt was not sent.", "Send anyway")
+                };
+                caption(ui, look, note, 12., Face::Regular, SOFT).w_fill();
+                let r = chip(ui, look, label, |ui| {
+                    symbol(ui, look, "arrow.up", 11., SOFT)
+                });
+                on(s, r, || Msg::Project(ProjectMsg::Send(thread)))
+            });
+        });
+    card.rect().h
+}
