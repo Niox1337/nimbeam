@@ -1,0 +1,78 @@
+use super::test_helper::*;
+use super::*;
+#[test]
+fn a_line_comment_survives_a_fresh_diff_and_joins_the_draft_without_sending() {
+    let mut s = sample();
+    s.composer.show("Draft");
+    s.review.open = true;
+    s.review.open_file = Some("file".into());
+    s.review.grid.lines.push(DiffText {
+        raw: "+new".into(),
+        kind: LineKind::Added,
+        run: 0,
+        index: 0,
+        old: 0,
+        new: 8,
+        mate: None,
+        spans: vec![],
+    });
+    let write = || {
+        Msg::Review(ReviewMsg::Write {
+            thread: 7,
+            ix: 0,
+            part: 2,
+        })
+    };
+    s.update(write());
+    assert_eq!(s.focus, Some(Focus::Menu("comment")));
+    s.update(Msg::Review(ReviewMsg::Cancel));
+    assert!(s.review.writing.is_none() && s.stage.stops.is_empty());
+    s.update(write());
+    s.update(Msg::Review(ReviewMsg::Edit("Why?".into())));
+    s.update(Msg::Review(ReviewMsg::Keep));
+    s.review.grid.lines[0].new = 9;
+    relocate(&mut s.history.comments, 7, "file", &s.review.grid);
+    assert!(
+        s.history.comments[0]
+            .line
+            .matches(7, "file", &s.review.grid.lines[0])
+    );
+    s.update(Msg::Review(ReviewMsg::Collect));
+    assert_eq!(s.composer.text(), "Draft\n\nfile:9\n> new\nWhy?");
+    assert!(s.history.comments.is_empty() && s.stage.jobs.is_empty());
+}
+#[test]
+fn late_checkpoints_are_discarded_and_a_busy_folder_blocks_restore_across_threads() {
+    let mut s = sample();
+    let (requests, _rx) = std::sync::mpsc::channel();
+    assert_eq!(
+        s.stage.request(s.current, "Change", &s.setup, 8, false),
+        s.current
+    );
+    checkpoint_jobs(&mut s, &requests, None, 1);
+    assert!(!s.stage.jobs[0].checked);
+    checkpoint_jobs(&mut s, &requests, None, 10000000001);
+    captured(&mut s, 7, 10000000001, 8, String::new());
+    assert!(s.stage.jobs[0].checked && s.stage.threads[0].entries[1].checkpoint == 0);
+    s.stage.restore(Thread::new(9, "Other", s.setup.clone()));
+    s.current = Some(9);
+    assert!(!s.can_restore(&s.stage.threads[0].folder));
+    s.stage.jobs.clear();
+    s.current = Some(7);
+    s.stage.threads[1].entries[1].checkpoint = 7;
+    s.update(Msg::Review(ReviewMsg::Ask(1)));
+    assert_eq!(s.focus, Some(Focus::Menu("cancel")));
+    assert!(
+        s.history.preview.is_none()
+            && s.history.asking
+            && matches!(
+                s.git.pending,
+                Some(GitWork::Preview {
+                    thread: 7,
+                    number: 7
+                })
+            )
+    );
+    s.update(Msg::Dismiss);
+    assert!(!s.history.asking && s.stage.stops.is_empty());
+}
