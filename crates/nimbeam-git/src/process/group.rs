@@ -1,8 +1,10 @@
-//! 命令启动、取消和回收。等待期间保留组长的进程号，直到所有可能发送信号的操作结束。
+//! 命令启动、终止和回收。等待期间保留组长的进程号，直到所有可能发送信号的操作结束。
 
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, mpsc};
+#[cfg(unix)]
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,19 +16,7 @@ const GRACE: Duration = Duration::from_millis(200);
 #[cfg(unix)]
 const SPAWN_TRIES: u32 = 5;
 
-/// 用于取消同一任务下所有运行中程序的句柄。
-///
-/// 取消在程序启动之前也有效：已经取消时不再启动程序，启动途中取消的立即被终止。
-#[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<Mutex<CancelState>>);
-
-#[derive(Debug, Default)]
-struct CancelState {
-    cancelled: bool,
-    groups: Vec<Arc<Group>>,
-}
-
-/// 取消、超时、输出超过上限时共用同一组进程。
+/// 超时、输出超过上限时终止的一组进程。
 #[derive(Debug)]
 pub(super) struct Group {
     pub(super) pipes: pipe::PipeStop,
@@ -49,45 +39,13 @@ impl Group {
     }
 }
 
-impl Cancel {
-    /// 请求取消：标记为已取消，并终止正在运行的进程组。
-    pub fn cancel(&self) {
-        let mut state = self.lock();
-        state.cancelled = true;
-        for group in &state.groups {
-            group.pipes.stop();
-            group.kill();
-        }
-    }
-
-    /// 是否已经请求取消。
-    pub fn is_cancelled(&self) -> bool {
-        self.lock().cancelled
-    }
-
-    #[cfg(all(test, unix))]
-    pub(super) fn is_idle(&self) -> bool {
-        self.lock().groups.is_empty()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, CancelState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// 运行结束时只注销当前命令，同一任务的其他命令仍可取消。
 pub(super) struct Registration {
-    pub(super) cancel: Cancel,
     pub(super) group: Arc<Group>,
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
         self.group.pipes.stop();
-        self.cancel
-            .lock()
-            .groups
-            .retain(|group| !Arc::ptr_eq(group, &self.group));
         // 管道线程可能晚于命令返回，回收组长前先禁止它们再向进程组发信号。
         #[cfg(unix)]
         self.group
@@ -98,18 +56,10 @@ impl Drop for Registration {
     }
 }
 
-/// 启动后立即登记，避免在设置管道和启动读取线程期间遗漏取消请求。
-pub(super) fn spawn(
-    command: &mut Command,
-    cancel: &Cancel,
-) -> Result<(Child, Registration), RunError> {
-    // 已取消的任务不启动命令；启动期间的取消由登记时的检查处理。
-    if cancel.is_cancelled() {
-        return Err(RunError::Cancelled);
-    }
+pub(super) fn spawn(command: &mut Command) -> Result<(Child, Registration), RunError> {
     let pipes = pipe::PipeStop::new().map_err(RunError::Spawn)?;
     #[cfg(unix)]
-    let mut child = {
+    let child = {
         const TEXT_BUSY: i32 = 26;
         std::os::unix::process::CommandExt::process_group(command, 0);
         let mut tries = 1;
@@ -124,8 +74,7 @@ pub(super) fn spawn(
         }
     };
     #[cfg(windows)]
-    let (mut child, job) =
-        crate::local::job::ProcessJob::spawn(command).map_err(RunError::Spawn)?;
+    let (child, job) = crate::local::job::ProcessJob::spawn(command).map_err(RunError::Spawn)?;
     let group = Arc::new(Group {
         #[cfg(unix)]
         pid: Mutex::new(Some(child.id())),
@@ -134,21 +83,7 @@ pub(super) fn spawn(
         pipes,
         too_large: AtomicBool::new(false),
     });
-    let mut state = cancel.lock();
-    if state.cancelled {
-        drop(state);
-        group.kill();
-        let _ = child.wait();
-        return Err(RunError::Cancelled);
-    }
-    state.groups.push(group.clone());
-    Ok((
-        child,
-        Registration {
-            cancel: cancel.clone(),
-            group,
-        },
-    ))
+    Ok((child, Registration { group }))
 }
 
 impl Registration {
@@ -197,16 +132,13 @@ impl Registration {
             stderr.recv_timeout(GRACE).unwrap_or_default()
         });
         // 先注销，再回收或断开与等待线程的通道，保证它也不会提前回收组长。
-        let cancel = self.cancel.clone();
         let too_large = self.group.too_large.load(Ordering::Relaxed);
         drop(self);
         let result = match child {
             Some(mut child) => status.and(child.wait().map_err(RunError::Spawn)),
             None => Err(RunError::Timeout),
         };
-        let result = if cancel.is_cancelled() {
-            Err(RunError::Cancelled)
-        } else if too_large {
+        let result = if too_large {
             Err(RunError::TooLarge)
         } else {
             result

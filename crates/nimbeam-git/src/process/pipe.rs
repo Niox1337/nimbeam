@@ -4,7 +4,6 @@ use std::io::{self, Read};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Instant;
 
 #[cfg(windows)]
 pub(super) use crate::local::pipe::PipeStop;
@@ -38,23 +37,16 @@ impl PipeStop {
             .take();
     }
 
-    fn read(
-        &self,
-        reader: &mut (impl Read + PipeHandle),
-        buf: &mut [u8],
-        wait: Option<u32>,
-    ) -> io::Result<usize> {
+    fn read(&self, reader: &mut (impl Read + PipeHandle), buf: &mut [u8]) -> io::Result<usize> {
         let pollfd = |fd| libc::pollfd {
             fd,
             events: libc::POLLIN,
             revents: 0,
         };
         let mut fds = [pollfd(reader.as_raw_fd()), pollfd(self.reader.as_raw_fd())];
-        let timeout = wait.map_or(-1, |ms| ms as i32);
         // SAFETY: 数组包含两个有效的 pollfd，调用期间两个读端一直有效。
-        match unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) } {
+        match unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } {
             -1 => Err(io::Error::last_os_error()),
-            0 => Err(io::ErrorKind::TimedOut.into()),
             _ if fds[1].revents != 0 => Ok(0),
             _ => reader.read(buf),
         }
@@ -64,7 +56,6 @@ impl PipeStop {
 pub(super) struct Pipe<R> {
     reader: R,
     group: Arc<super::Group>,
-    pub(super) deadline: Option<Instant>,
 }
 
 impl<R> Pipe<R> {
@@ -72,27 +63,16 @@ impl<R> Pipe<R> {
         Self {
             reader,
             group: group.clone(),
-            deadline: None,
         }
     }
 }
 
 impl<R: Read + PipeHandle> Read for Pipe<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let wait = match self.deadline {
-            Some(deadline) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(io::ErrorKind::TimedOut.into());
-                }
-                Some(left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as u32)
-            }
-            None => None,
-        };
         #[cfg(unix)]
-        return self.group.pipes.read(&mut self.reader, buf, wait);
+        return self.group.pipes.read(&mut self.reader, buf);
         #[cfg(windows)]
-        return self.group.pipes.read(self.reader.as_handle(), buf, wait);
+        return self.group.pipes.read(self.reader.as_handle(), buf);
     }
 }
 
@@ -122,12 +102,11 @@ impl<R: Read + PipeHandle> Pipe<R> {
     }
 }
 
-/// 两路输出分别在后台读取。未指定上限时只交给回调，不在内存中保留副本。
+/// 两路输出分别在后台读取，超过 `limit` 字节时终止命令。
 pub(super) fn capture(
     reader: Option<impl Read + PipeHandle + Send + 'static>,
     group: &Arc<super::Group>,
-    watch: Option<super::Watch>,
-    limit: Option<usize>,
+    limit: usize,
 ) -> mpsc::Receiver<Vec<u8>> {
     let (sender, receiver) = mpsc::channel();
     if let Some(reader) = reader {
@@ -135,17 +114,12 @@ pub(super) fn capture(
         thread::spawn(move || {
             let mut out = Vec::new();
             let _ = pipe.consume(|data| {
-                if let Some(limit) = limit {
-                    let remaining = limit - out.len();
-                    if data.len() > remaining {
-                        out.extend_from_slice(&data[..remaining]);
-                        return Err(io::ErrorKind::FileTooLarge.into());
-                    }
-                    out.extend_from_slice(data);
+                let remaining = limit - out.len();
+                if data.len() > remaining {
+                    out.extend_from_slice(&data[..remaining]);
+                    return Err(io::ErrorKind::FileTooLarge.into());
                 }
-                if let Some(watch) = &watch {
-                    watch(data);
-                }
+                out.extend_from_slice(data);
                 Ok(())
             });
             let _ = sender.send(out);

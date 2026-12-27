@@ -1,100 +1,14 @@
-//! `git` 模块的测试：解析各条命令的输出、在真实仓库里提交与回滚、只提交一部分、信任检查。
+//! `git` 模块的测试：信任检查，以及不受环境变量和配置影响的命令。
 
 use super::*;
 use fixtures::{fixture_command, init_repo, remove_repo, set_identity};
+use std::ffi::OsString;
 
-mod commit;
 mod discover;
 pub(super) mod fixtures;
-mod pathspec;
 
-fn root() -> PathBuf {
-    PathBuf::from("/repo")
-}
-
-#[test]
-fn parses_branch_and_every_kind_of_entry() {
-    let output = [
-        "# branch.oid 1234567890abcdef",
-        "# branch.head main",
-        "# branch.upstream origin/main",
-        "# branch.ab +2 -1",
-        "1 .M N... 100644 100644 100644 aaa bbb src/main.rs",
-        "1 A. N... 000000 100644 100644 000 bbb new file.rs",
-        "2 R. N... 100644 100644 100644 aaa aaa R100 src/new.rs",
-        "src/old.rs",
-        "2 C. N... 100644 100644 100644 aaa aaa C97 copy.rs",
-        "src/main.rs",
-        "u UU N... 100644 100644 100644 100644 a b c conflict.rs",
-        "1 .M SC.. 160000 160000 160000 aaa bbb vendor/sub",
-        "u UU SC.. 160000 160000 160000 160000 a b c vendor/conflict-sub",
-        "? notes/",
-        "? todo.txt",
-        "! target/",
-        "! src/cache.tmp",
-        "",
-    ]
-    .join("\0");
-    let status = parse_status(output.as_bytes(), &root()).unwrap();
-    assert_eq!(status.head, Some(Head::Branch("main".into())));
-    assert_eq!((status.ahead, status.behind), (2, 1));
-    let shown: Vec<_> = status
-        .entries
-        .iter()
-        .map(|e| (e.path.clone(), e.staged, e.unstaged))
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            (root().join("src/main.rs"), None, Some(Change::Modified)),
-            (root().join("new file.rs"), Some(Change::Added), None),
-            (root().join("src/new.rs"), Some(Change::Renamed), None),
-            (root().join("copy.rs"), Some(Change::Added), None),
-            (root().join("conflict.rs"), None, Some(Change::Conflicted)),
-            (root().join("vendor/sub"), None, Some(Change::Modified)),
-            (
-                root().join("vendor/conflict-sub"),
-                None,
-                Some(Change::Conflicted)
-            ),
-            (root().join("notes"), None, Some(Change::Untracked)),
-            (root().join("todo.txt"), None, Some(Change::Untracked)),
-        ]
-    );
-    assert_eq!(status.entries[2].from, Some(root().join("src/old.rs")));
-    assert_eq!(status.entries[3].from, None);
-    let dirs: Vec<bool> = status.entries.iter().map(|e| e.is_dir).collect();
-    assert_eq!(
-        dirs,
-        [false, false, false, false, false, false, false, true, false]
-    );
-    let submodules: Vec<bool> = status.entries.iter().map(|e| e.is_submodule).collect();
-    assert_eq!(
-        submodules,
-        [false, false, false, false, false, true, true, false, false]
-    );
-    assert_eq!(
-        status.ignored,
-        [root().join("target"), root().join("src/cache.tmp")]
-    );
-}
-
-#[test]
-fn an_upstream_that_no_longer_exists_counts_as_none() {
-    let output = "refs/heads/gone\0 \0origin/gone\0a\nrefs/heads/kept\0 \0origin/kept\0b\n\
-                  refs/heads/local\0 \0kept\0c\nrefs/heads/origin/kept\0 \0remotes/origin/kept\0d\n\
-                  refs/remotes/origin/kept\0 \0\0b\n";
-    let branches = parse_branches(output);
-    let upstream = |name: &str| {
-        let branch = branches.iter().find(|b| b.name == name).unwrap();
-        branch.upstream.as_deref()
-    };
-    assert_eq!(upstream("gone"), None);
-    assert!(branches.iter().any(|b| b.name == "gone" && b.gone));
-    assert!(branches.iter().all(|b| b.name == "gone" || !b.gone));
-    assert_eq!(upstream("kept"), Some("origin/kept"));
-    assert_eq!(upstream("local"), Some("kept"));
-    assert_eq!(upstream("origin/kept"), Some("remotes/origin/kept"));
+fn trust(git: &Git, root: &Path, fingerprint: u64) {
+    git.trust.lock().unwrap().record(root, fingerprint);
 }
 
 pub(super) fn real_git() -> Option<Git> {
@@ -167,32 +81,6 @@ local\0filter.a.b.smudge\ncat\0worktree\0core.hookspath\n.husky\0local\0diff.x.t
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn status_through_a_wrapper_leaves_the_index_untouched() {
-    let Some(mut git) = real_git() else { return };
-    let root = crate::test_util::scratch("status-index");
-    init_repo(&root);
-    let file = root.join("added");
-    std::fs::write(&file, "contents").unwrap();
-    git.stage(&root, std::slice::from_ref(&file)).unwrap();
-    let index = root.join(".git/index");
-    let before = std::fs::read(&index).unwrap();
-    std::fs::File::open(&file)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH)
-        .unwrap();
-    git.program = root.join(".git/wrapper");
-    crate::test_util::write_script(
-        &git.program,
-        "#!/bin/sh\nunset GIT_OPTIONAL_LOCKS\nexec git \"$@\"\n",
-    );
-    let status = git.status(&root, &Cancel::default()).unwrap();
-    assert_eq!(status.entries[0].staged, Some(Change::Added));
-    assert_eq!(std::fs::read(index).unwrap(), before);
-    let _ = remove_repo(&root);
-}
-
 #[test]
 fn reading_scopes_one_by_one_finds_the_same_risks() {
     let shell = Shell::with_vars(std::env::vars_os().collect());
@@ -220,10 +108,8 @@ fn reading_scopes_one_by_one_finds_the_same_risks() {
 
     let mut command = git.at(&root);
     command.args(["config", "--list", "--show-scope", "-z"]);
-    let scoped = git
-        .run(&mut command, SHOW_TIMEOUT, &Cancel::default())
-        .unwrap();
-    let by_scope = git.config_by_scope(&root, &Cancel::default()).unwrap();
+    let scoped = git.run(&mut command, SHOW_TIMEOUT).unwrap();
+    let by_scope = git.config_by_scope(&root).unwrap();
     let risks = |out: &[u8]| parse_risks(out, &root, None, None);
     let (expected, found) = (risks(&scoped), risks(&by_scope));
     assert!(
@@ -261,9 +147,9 @@ fn trust_expires_when_config_or_an_included_file_changes() {
     let other = "[diff]\nexternal = other\n";
     let check = |path: &Path| {
         std::fs::write(path, first).unwrap();
-        git.trust(&root, git.inspect(&root).unwrap().fingerprint);
+        trust(&git, &root, git.inspect(&root).unwrap().fingerprint);
         std::fs::write(path, other).unwrap();
-        git.status(&root, &Cancel::default()).unwrap();
+        git.inspect(&root).unwrap();
         assert!(
             git.untrusted(&root)
                 .unwrap()
@@ -358,24 +244,20 @@ fn untrusted_repository_commands_do_not_run() {
     ]);
     std::fs::write(root.join("a.t"), "changed\n").unwrap();
 
-    let cancel = Cancel::default();
-    git.status(&root, &cancel).unwrap();
-    assert_eq!(
-        git.head_content(&root, &root.join("a.t"), &cancel)
-            .unwrap()
-            .as_deref(),
-        Some(&b"hi\n"[..])
-    );
+    let read = |args: &[&str]| git.run(git.command(&root).args(args), SHOW_TIMEOUT);
+    let filtered = ["cat-file", "--filters", "HEAD:a.t"];
+    read(&["status", "--porcelain"]).unwrap();
+    assert_eq!(read(&filtered).unwrap(), b"hi\n");
     assert!(!marker.exists());
     let risks = git.untrusted(&root).expect("should be untrusted");
     assert_eq!(risks.filters, ["x"]);
-    let refused = git.commit(&root, "m", false);
+    let refused = git.commit_with_index(&root, "m", &root.join(".git/index"));
     assert!(refused.unwrap_err().contains("Trust the repository first"));
     assert!(git.operate(&root, &["switch", "-c", "b"]).is_err());
 
-    git.trust(&root, risks.fingerprint);
+    trust(&git, &root, risks.fingerprint);
     assert!(git.untrusted(&root).is_none());
-    git.head_content(&root, &root.join("a.t"), &cancel).unwrap();
+    read(&filtered).unwrap();
     assert!(marker.exists());
 
     let hook = root.join(".git/hooks/pre-commit");
@@ -385,16 +267,11 @@ fn untrusted_repository_commands_do_not_run() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    git.status(&root, &cancel).unwrap();
+    git.inspect(&root).unwrap();
     assert!(
         git.untrusted(&root)
             .is_some_and(|r| r.items.contains(&"hooks/pre-commit".to_owned()))
     );
-
-    git.trust_all(true);
-    assert!(git.untrusted(&root).is_none() && git.known_untrusted(&root).is_none());
-    git.trust_all(false);
-    assert!(git.known_untrusted(&root).is_some());
 
     let _ = remove_repo(&dir);
 }
@@ -445,8 +322,9 @@ fn reading_runs_no_signature_program() {
     sh(&["config", "log.showSignature", "true"], "");
     sh(&["config", "gpg.program", script], "");
 
-    let cancel = Cancel::default();
-    assert_eq!(git.commit_message(&root, &oid, &cancel).unwrap(), "signed");
+    let mut command = git.command(&root);
+    command.args(["log", "-1", "--format=%s", &oid]);
+    assert_eq!(git.run(&mut command, SHOW_TIMEOUT).unwrap(), b"signed\n");
     assert!(!marker.exists());
 
     let _ = remove_repo(&dir);
@@ -479,7 +357,7 @@ fn push_skips_remotes_that_look_like_options() {
     sh(&["config", &format!("remote.{remote}.url"), "."]);
 
     assert!(git.untrusted(&root).is_none());
-    assert!(git.push(&root, false).is_err());
+    assert!(git.push_branch(&root, "main", true).is_err());
     assert!(!marker.exists());
 
     let _ = remove_repo(&dir);
@@ -518,109 +396,9 @@ fn inherited_repository_variables_do_not_redirect_git() {
     sh(&["add", "."]);
     sh(&["commit", "-q", "-m", "first"]);
 
-    let status = git.status(&dir, &Cancel::default()).unwrap();
-    assert_eq!(status.entries, []);
-    assert_eq!(status.head, Some(Head::Branch("main".into())));
-    let _ = remove_repo(&dir);
-}
-
-#[test]
-fn staging_records_edits_and_deletions_literally() {
-    let Some(git) = real_git() else {
-        return;
-    };
-    let dir = crate::test_util::scratch("git-stage");
-    let sh = |args: &[&str]| {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(&dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .output()
-            .is_ok_and(|o| o.status.success());
-        assert!(ok, "git {args:?}");
-    };
-    init_repo(&dir);
-    for name in ["app/[slug]/page.tsx", "app/s/page.tsx", "gone.txt"] {
-        std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
-        std::fs::write(dir.join(name), "a\n").unwrap();
-    }
-    sh(&["add", "."]);
-    sh(&["commit", "-q", "-m", "first"]);
-    std::fs::write(dir.join("app/[slug]/page.tsx"), "b\n").unwrap();
-    std::fs::write(dir.join("app/s/page.tsx"), "b\n").unwrap();
-    std::fs::remove_file(dir.join("gone.txt")).unwrap();
-
-    let paths = [
-        dir.join("app").join("[slug]").join("page.tsx"),
-        dir.join("gone.txt"),
-    ];
-    git.stage(&dir, &paths).unwrap();
-    let status = git.status(&dir, &Cancel::default()).unwrap();
-    let staged = |name: &str| {
-        let entry = status.entries.iter().find(|e| e.path == dir.join(name));
-        entry.and_then(|e| e.staged)
-    };
-    assert_eq!(staged("app/[slug]/page.tsx"), Some(Change::Modified));
-    assert_eq!(staged("gone.txt"), Some(Change::Deleted));
-    assert_eq!(staged("app/s/page.tsx"), None);
-    let _ = remove_repo(&dir);
-}
-
-#[cfg(unix)]
-#[test]
-fn paths_given_to_git_keep_their_bytes() {
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    let root = Path::new("/repo");
-    let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
-    let path = root.join("dir").join(name);
-    assert_eq!(
-        slash_path(root, &path).unwrap().into_vec(),
-        b"dir/caf\xe9.txt"
-    );
-    let arg = joined_arg(&[OsStr::new("HEAD:"), &slash_path(root, &path).unwrap()]);
-    assert_eq!(arg.into_vec(), b"HEAD:dir/caf\xe9.txt");
-    assert!(slash_path(root, Path::new("/elsewhere/a")).is_err());
-}
-
-#[test]
-fn undoing_a_commit_keeps_its_changes_staged() {
-    let Some(git) = real_git() else {
-        return;
-    };
-    let dir = crate::test_util::scratch("git-undo-commit");
-    let root = std::fs::canonicalize(&dir).unwrap();
-    let sh = |args: &[&str]| {
-        let out = Command::new("git").arg("-C").arg(&root).args(args).output();
-        String::from_utf8(out.unwrap().stdout).unwrap()
-    };
-    init_repo(&root);
-    let a = root.join("a.rs");
-    std::fs::write(&a, "one\n").unwrap();
-    let only = std::slice::from_ref(&a);
-    git.stage(&root, only).unwrap();
-    git.commit(&root, "first", false).unwrap();
-    let first = git.last_commit(&root).unwrap();
-    std::fs::write(&a, "two\n").unwrap();
-    git.stage(&root, only).unwrap();
-    git.commit(&root, "second\n\nbody", false).unwrap();
-    let second = git.last_commit(&root).unwrap();
-    assert_eq!(second.subject, "second");
-    assert_eq!(second.message, "second\n\nbody");
-    assert_eq!(second.local.len(), "2026-10-26 14:32".len());
-    assert!(second.time > 0 && second.oid != first.oid);
-
-    assert!(git.undo_commit(&root, &first.oid).is_err());
-    assert_eq!(git.last_commit(&root).unwrap().oid, second.oid);
-
-    git.undo_commit(&root, &second.oid).unwrap();
-    assert_eq!(git.last_commit(&root).unwrap().oid, first.oid);
-    assert_eq!(sh(&["diff", "--cached", "--name-only"]), "a.rs\n");
-    assert_eq!(std::fs::read_to_string(&a).unwrap(), "two\n");
-
-    git.undo_commit(&root, &first.oid).unwrap();
-    assert_eq!(git.last_commit(&root), None);
-    assert_eq!(sh(&["diff", "--cached", "--name-only"]), "a.rs\n");
+    let mut command = git.command(&dir);
+    command.args(["status", "--porcelain"]);
+    assert_eq!(git.run(&mut command, SHOW_TIMEOUT).unwrap(), b"");
+    assert_eq!(git.current_branch(&dir).as_deref(), Some("main"));
     let _ = remove_repo(&dir);
 }

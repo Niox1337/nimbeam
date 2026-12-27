@@ -1,5 +1,5 @@
 use super::{Change, GitError, Repository, diff::sections, git::TempFile};
-use nimbeam_git::git::{CommitOptions, Operation};
+use nimbeam_git::git::Operation;
 use std::{collections::HashSet, fs, path::Path};
 
 #[derive(Clone, Debug)]
@@ -150,12 +150,7 @@ impl Repository {
         check_paths(files, &staged, &changed)?;
         self.check_head(head, branch)?;
         self.git
-            .commit_with_index(
-                Path::new(&self.cwd),
-                message,
-                CommitOptions::default(),
-                Some(Path::new(index)),
-            )
+            .commit_with_index(Path::new(&self.cwd), message, Path::new(index))
             .map_err(GitError::new)?;
         guard.publish(&real)
     }

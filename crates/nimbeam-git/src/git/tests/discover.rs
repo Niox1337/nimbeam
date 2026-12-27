@@ -1,43 +1,6 @@
-//! 查找仓库的测试：按层数查找目录中的仓库，读状态时发现嵌套的仓库。
+//! 查找仓库的测试。
 
 use super::*;
-
-#[test]
-fn nested_repositories_are_not_untracked_files() {
-    let Some(git) = real_git() else {
-        return;
-    };
-    let dir = crate::test_util::scratch("git-nested-status");
-    let sh = |dir: &Path, args: &[&str]| {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "git {args:?}");
-    };
-    std::fs::create_dir_all(dir.join("libs/b")).unwrap();
-    std::fs::create_dir_all(dir.join("notes")).unwrap();
-    std::fs::write(dir.join("a.rs"), "a\n").unwrap();
-    init_repo(&dir);
-    sh(&dir, &["add", "a.rs"]);
-    sh(&dir, &["commit", "-q", "-m", "first"]);
-    std::fs::write(dir.join("libs/b/b.rs"), "b\n").unwrap();
-    init_repo(&dir.join("libs/b"));
-    std::fs::write(dir.join("notes/n.md"), "n\n").unwrap();
-
-    let root = std::fs::canonicalize(&dir).unwrap();
-    let status = git.status(&root, &Cancel::default()).unwrap();
-    let paths: Vec<_> = status.entries.iter().map(|e| e.path.clone()).collect();
-    assert_eq!(paths, [root.join("notes/n.md")]);
-    assert_eq!(status.nested, [root.join("libs/b")]);
-    let _ = remove_repo(&dir);
-}
 
 #[test]
 fn incomplete_git_dir_without_head_is_not_a_repository() {
@@ -53,12 +16,9 @@ fn incomplete_git_dir_without_head_is_not_a_repository() {
     let child = incomplete.join("sub");
     std::fs::create_dir_all(&child).unwrap();
 
-    assert!(!is_repository(&incomplete));
     assert_eq!(are_repositories(&[&dir, &incomplete]), vec![true, false]);
     assert_eq!(find_root(&incomplete), Some(dir.clone()));
     assert_eq!(find_root(&child), Some(dir.clone()));
-    assert_eq!(find_repositories(&dir), vec![dir.clone()]);
-    assert!(scan_repositories(&dir, 2, &Cancel::default()).is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

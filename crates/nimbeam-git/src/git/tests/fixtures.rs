@@ -1,102 +1,10 @@
-//! 各 Git 测试共用的本地仓库模板。
+//! 各 Git 测试共用的本地仓库。
 
-use std::collections::HashMap;
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(in crate::git) enum Template {
-    Empty,
-    Bare,
-    Sync(bool),
-    SyncPeer(bool),
-    ManyFiles(usize),
-}
-
-struct Tree(Vec<(OsString, Entry)>);
-
-enum Entry {
-    Dir(Tree),
-    File(Vec<u8>, Permissions),
-}
-
-impl Tree {
-    fn read(root: &Path) -> io::Result<Self> {
-        let at = |path: &Path| {
-            let path = path.display().to_string();
-            move |error: io::Error| io::Error::new(error.kind(), format!("{path}: {error}"))
-        };
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(root).map_err(at(root))? {
-            let entry = entry.map_err(at(root))?;
-            let path = entry.path();
-            let kind = entry.file_type().map_err(at(&path))?;
-            let contents = if kind.is_dir() {
-                Entry::Dir(Self::read(&path)?)
-            } else if kind.is_file() {
-                let bytes = fs::read(&path).map_err(at(&path))?;
-                Entry::File(bytes, entry.metadata().map_err(at(&path))?.permissions())
-            } else {
-                return Err(io::ErrorKind::Unsupported.into());
-            };
-            entries.push((entry.file_name(), contents));
-        }
-        Ok(Self(entries))
-    }
-
-    fn write(&self, root: &Path) -> io::Result<()> {
-        for (name, entry) in &self.0 {
-            let path = root.join(name);
-            match entry {
-                Entry::Dir(tree) => {
-                    fs::create_dir(&path)?;
-                    tree.write(&path)?;
-                }
-                Entry::File(bytes, permissions) => {
-                    fs::write(&path, bytes)?;
-                    fs::set_permissions(path, permissions.clone())?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-struct BuildDir(PathBuf);
-
-impl Drop for BuildDir {
-    fn drop(&mut self) {
-        let result = remove_repo(&self.0);
-        if !std::thread::panicking() {
-            result.unwrap();
-        }
-    }
-}
-
-pub(in crate::git) fn copy_template(root: &Path, template: Template, build: impl FnOnce(&Path)) {
-    type Templates = HashMap<Template, Arc<OnceLock<Tree>>>;
-    static TEMPLATES: LazyLock<Mutex<Templates>> = LazyLock::new(Mutex::default);
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    let slot = TEMPLATES
-        .lock()
-        .unwrap()
-        .entry(template)
-        .or_default()
-        .clone();
-    let tree = slot.get_or_init(|| {
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = BuildDir(crate::test_util::scratch(&format!("template-{number}")));
-        build(&dir.0);
-        Tree::read(&dir.0).unwrap()
-    });
-    tree.write(root).unwrap();
-}
+use std::sync::LazyLock;
 
 pub(in crate::git) fn fixture_command(root: &Path) -> Command {
     static PROGRAM: LazyLock<(PathBuf, bool)> = LazyLock::new(|| {
@@ -119,13 +27,11 @@ pub(in crate::git) fn fixture_command(root: &Path) -> Command {
 }
 
 pub(in crate::git) fn init_repo(root: &Path) {
-    copy_template(root, Template::Empty, |dir| {
-        let out = fixture_command(dir)
-            .args(["init", "-q", "-b", "main"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    });
+    let out = fixture_command(root)
+        .args(["init", "-q", "-b", "main"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 pub(in crate::git) fn append_config(root: &Path, contents: &str) {

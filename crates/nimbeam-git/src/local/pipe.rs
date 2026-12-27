@@ -5,7 +5,7 @@ use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHand
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, WAIT_FAILED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::ReadFile;
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -44,13 +44,8 @@ impl PipeStop {
     ///
     /// # Errors
     ///
-    /// 超过指定毫秒数返回超时，读取或等待失败时返回系统错误。
-    pub fn read(
-        &self,
-        pipe: BorrowedHandle<'_>,
-        buf: &mut [u8],
-        wait: Option<u32>,
-    ) -> io::Result<usize> {
+    /// 读取或等待失败时返回系统错误。
+    pub fn read(&self, pipe: BorrowedHandle<'_>, buf: &mut [u8]) -> io::Result<usize> {
         let handle = pipe.as_raw_handle();
         let handles = [self.0.as_raw_handle(), handle];
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
@@ -68,8 +63,7 @@ impl PipeStop {
             }
             let mut error = io::Error::last_os_error();
             if error.raw_os_error() == Some(ERROR_IO_PENDING as i32) {
-                let result =
-                    WaitForMultipleObjects(2, handles.as_ptr(), 0, wait.unwrap_or(INFINITE));
+                let result = WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE);
                 let failed = (result == WAIT_FAILED).then(io::Error::last_os_error);
                 if result != WAIT_OBJECT_0 + 1 {
                     CancelIoEx(handle, op);
@@ -81,9 +75,6 @@ impl PipeStop {
                 if error.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32) {
                     if let Some(error) = failed {
                         return Err(error);
-                    }
-                    if result == WAIT_TIMEOUT {
-                        return Err(io::ErrorKind::TimedOut.into());
                     }
                     return Ok(0);
                 }

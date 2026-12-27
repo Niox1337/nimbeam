@@ -2,7 +2,6 @@ use super::{
     Change, GitError, Repository, checkpoint::end_ref, checkpoint_ref, git::git_command, read_diff,
     search::PATCH_LIMIT,
 };
-use nimbeam_git::process::Cancel;
 use std::{collections::HashMap, fs, io::Read, path::Path};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -103,19 +102,14 @@ impl Repository {
 
     fn branches(&self, report: &mut Report, original: &str) -> Result<(), GitError> {
         let root = Path::new(&self.cwd);
-        let cancel = Cancel::default();
         report.head = self
             .run(&["rev-parse", "-q", "--verify", "HEAD"], "")
             .unwrap_or_default();
-        report.branch = self.git.current_branch(root, &cancel).unwrap_or_default();
+        report.branch = self.git.current_branch(root).unwrap_or_default();
         if report.head.is_empty() {
             return Ok(());
         }
-        let remotes = self
-            .git
-            .remotes(root, &cancel)
-            .map_err(GitError::new)?
-            .join("\n");
+        let remotes = self.git.remotes(root).map_err(GitError::new)?.join("\n");
         let default;
         let base = if original.is_empty() {
             default = self.default_ref(&remotes);
@@ -126,7 +120,7 @@ impl Repository {
         if base.starts_with("refs/") {
             report.merge_base = self
                 .git
-                .merge_base(root, &report.head, base, &cancel)
+                .merge_base(root, &report.head, base)
                 .unwrap_or_default();
         }
         if !remotes.is_empty() && !report.branch.is_empty() {
@@ -213,7 +207,7 @@ impl Repository {
         } else {
             cmp.base = if report.head.is_empty() {
                 self.git
-                    .empty_tree(Path::new(&self.cwd), &Cancel::default())
+                    .empty_tree(Path::new(&self.cwd))
                     .map_err(GitError::new)?
             } else {
                 report.head.clone()

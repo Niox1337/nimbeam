@@ -1,7 +1,7 @@
 use super::{GitError, Repository};
 use nimbeam_git::{
     git::{OPERATION_TIMEOUT, find_root},
-    process::{self, Cancel, MAX_OUTPUT, RunError},
+    process::{self, MAX_OUTPUT, RunError},
 };
 use std::{
     ffi::OsStr,
@@ -74,7 +74,7 @@ impl Repository {
                     }
                     Ok(())
                 });
-                process::run_streaming(&mut cmd, None, sink, OPERATION_TIMEOUT, &Cancel::default())
+                process::run_streaming(&mut cmd, sink, OPERATION_TIMEOUT)
             });
             for chunk in rx {
                 if !consume(&chunk) {
@@ -88,7 +88,7 @@ impl Repository {
         match result {
             Ok((status, _)) => Ok(Some(status)),
             Err(_) if stopped.load(Ordering::Relaxed) => Ok(None),
-            Err(RunError::Timeout | RunError::Cancelled | RunError::TooLarge) => Ok(None),
+            Err(RunError::Timeout | RunError::TooLarge) => Ok(None),
             Err(RunError::Spawn(_)) => Err(self.access_error()),
         }
     }
@@ -101,13 +101,7 @@ impl Repository {
     ) -> Result<BytesOutput, GitError> {
         let mut cmd = self.build_command(args, "");
         let cap = limit.min(MAX_OUTPUT as u64) as usize;
-        match process::run_limited(
-            &mut cmd,
-            Vec::new(),
-            OPERATION_TIMEOUT,
-            &Cancel::default(),
-            cap,
-        ) {
+        match process::run_limited(&mut cmd, OPERATION_TIMEOUT, cap) {
             Ok(out) => {
                 if !(out.status.success() || extra && out.status.code() == Some(1)) {
                     let reason = String::from_utf8_lossy(&out.stderr);
@@ -123,7 +117,7 @@ impl Repository {
                     truncated: false,
                 })
             }
-            Err(RunError::TooLarge | RunError::Timeout | RunError::Cancelled) => Ok(BytesOutput {
+            Err(RunError::TooLarge | RunError::Timeout) => Ok(BytesOutput {
                 stdout: Vec::new(),
                 truncated: true,
             }),
@@ -143,7 +137,7 @@ impl Repository {
     ) -> Result<String, GitError> {
         let mut cmd = self.build_command(args, index);
         let limit = timeout.unwrap_or(OPERATION_TIMEOUT);
-        let out = match process::run(&mut cmd, Vec::new(), limit, &Cancel::default()) {
+        let out = match process::run(&mut cmd, Vec::new(), limit) {
             Ok(out) => out,
             Err(RunError::Spawn(_) | RunError::TooLarge) => return Err(self.access_error()),
             Err(RunError::Timeout) => {
@@ -155,12 +149,6 @@ impl Repository {
                         args.first().copied().unwrap_or_default()
                     )
                 }));
-            }
-            Err(RunError::Cancelled) => {
-                return Err(GitError::new(format!(
-                    "Git could not finish {}.",
-                    args.first().copied().unwrap_or_default()
-                )));
             }
         };
         let mut stdout = String::from_utf8(out.stdout)

@@ -25,16 +25,6 @@ impl Shell {
         find_in_path(name, path_value(&self.0, cfg!(windows)))
     }
 
-    /// 返回取到的环境中的 `PATH`。
-    pub fn path_now(&self) -> Option<OsString> {
-        path_value(&self.0, cfg!(windows)).map(OsStr::to_os_string)
-    }
-
-    /// 返回取到的环境变量。
-    pub fn vars_now(&self) -> Arc<Vec<(OsString, OsString)>> {
-        Arc::clone(&self.0)
-    }
-
     /// 返回运行 `program` 的命令：环境换成用户 shell 的环境，并设置 `NO_COLOR=1`。
     pub fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);

@@ -37,7 +37,9 @@ pub(super) fn test_git(dir: &str) -> Repository {
             !name.to_string_lossy().starts_with("GIT_") && name != "DEEPSEEK_API_KEY"
         })
         .collect();
-    let git = Git::find(&Shell::with_vars(vars)).expect("git must be installed for tests");
+    let git = Git::find(&Shell::with_vars(vars))
+        .expect("git must be installed for tests")
+        .with_shared_trust(std::sync::Arc::clone(&super::git::SHARED_TRUST));
     Repository {
         git,
         cwd: dir.to_owned(),
@@ -339,7 +341,10 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
             .unwrap_err();
         assert!(err.to_string().contains("Trust the repository first"));
         assert!(!marker.exists());
-        repo.git().trust(&repo.trust_root(), risks.fingerprint);
+        super::git::SHARED_TRUST
+            .lock()
+            .map_err(|_| "trust lock")?
+            .record(&repo.trust_root(), risks.fingerprint);
         repo.commit(
             &hooked_report.head,
             &hooked_report.branch,

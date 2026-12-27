@@ -1,6 +1,5 @@
 use super::{GitError, GitReply, Repository};
 use crate::{archive::archived, data_dir, timeline_dir};
-use nimbeam_git::process::Cancel;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
@@ -102,15 +101,14 @@ impl Repository {
         let mut origin = self.at(copy.origin.clone());
         origin.cwd = origin.run(&["rev-parse", "--show-toplevel"], "")?;
         origin.require_trust()?;
-        let cancel = Cancel::default();
         let copy_common = self
             .git
-            .common_dir(Path::new(&self.cwd), &cancel)
+            .common_dir(Path::new(&self.cwd))
             .and_then(|p| fs::canonicalize(&p).map_err(|_| p.display().to_string()))
             .map_err(GitError::new)?;
         let origin_common = origin
             .git
-            .common_dir(Path::new(&origin.cwd), &cancel)
+            .common_dir(Path::new(&origin.cwd))
             .and_then(|p| fs::canonicalize(&p).map_err(|_| p.display().to_string()))
             .map_err(GitError::new)?;
         if self.cwd != copy.path
@@ -140,7 +138,7 @@ impl Repository {
             }
             if !origin
                 .git
-                .is_ancestor(Path::new(&origin.cwd), &tip, &copy.base, &cancel)
+                .is_ancestor(Path::new(&origin.cwd), &tip, &copy.base)
             {
                 return Err(GitError::new(
                     "Merge the copy into its original branch first.",

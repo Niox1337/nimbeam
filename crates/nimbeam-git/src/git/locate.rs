@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{Git, PROBE_TIMEOUT, Unavailable};
-use crate::process::{self, Cancel};
+use crate::process;
 use crate::shell::{self, Shell};
 
 impl Git {
@@ -98,7 +98,7 @@ fn developer_tools_git() -> Option<PathBuf> {
         .env_remove("DEEPSEEK_API_KEY")
         .arg("-p")
         .stderr(Stdio::null());
-    let output = process::run(&mut command, Vec::new(), PROBE_TIMEOUT, &Cancel::default()).ok()?;
+    let output = process::run(&mut command, Vec::new(), PROBE_TIMEOUT).ok()?;
     if !output.status.success() {
         return None;
     }

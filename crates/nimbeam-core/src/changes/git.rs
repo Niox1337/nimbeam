@@ -279,7 +279,6 @@ impl Repository {
         let has_upstream = self.git.branch_destination(&root, branch, false).is_ok();
         self.git
             .push_branch(&root, branch, !has_upstream)
-            .map(|_| ())
             .map_err(GitError::new)
     }
 

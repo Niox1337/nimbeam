@@ -309,8 +309,6 @@ pub struct Trust {
     trusted: HashMap<PathBuf, u64>,
     /// `git` 不支持 `--show-scope` 的仓库：按范围分别读配置（见 [`Git::config_by_scope`]）。
     unscoped: HashSet<PathBuf>,
-    /// 是否信任所有仓库的配置，见 [`Git::trust_all`]。
-    all: bool,
 }
 
 impl Trust {
@@ -324,37 +322,17 @@ impl Git {
     /// 检查仓库 `root` 自己的配置（本地和工作树范围的设置、hooks 目录）里有没有会运行命令的
     /// 设置，记下结果供之后的命令使用。
     ///
-    /// [`Git::status`] 每次都会先检查一遍。
-    ///
     /// # Errors
     ///
     /// `git config` 运行失败时返回原因。
     pub fn inspect(&self, root: &Path) -> Result<Arc<Risks>, String> {
-        self.inspect_with(root, &Cancel::default())
-            .map(|(risks, _)| risks)
-    }
-
-    /// 使仓库 `root` 缓存的配置与风险检查失效（例如 `.git/config` 变更或手动完整刷新时）。
-    pub fn invalidate_inspection(&self, root: &Path) {
-        let key = trust_key(root);
-        let mut trust = self.lock();
-        trust.configs.remove(&key);
-        trust.risks.remove(&key);
-    }
-
-    /// 状态查询复用同一次配置读取中的用户邮箱，后面的范围覆盖前面的范围。
-    pub(super) fn inspect_with(
-        &self,
-        root: &Path,
-        cancel: &Cancel,
-    ) -> Result<(Arc<Risks>, String), String> {
         let key = trust_key(root);
         let dir = git_dir(root);
         let common = dir.as_deref().and_then(common_dir);
         let files = common
             .as_deref()
             .and_then(|common| self.config_files(root, common, dir.as_deref()?));
-        let stdout = self.cached_config(root, &key, cancel, files)?;
+        let stdout = self.cached_config(root, &key, files)?;
         let hooks = common.or(dir).map(|d| d.join("hooks"));
         let home = user_home();
         let risks = Arc::new(parse_risks(
@@ -363,13 +341,8 @@ impl Git {
             hooks.as_deref(),
             home.as_deref(),
         ));
-        let email = scoped_entries(&stdout)
-            .filter_map(|(_, entry)| entry.strip_prefix(b"user.email\n"))
-            .last()
-            .unwrap_or_default();
-        let email = String::from_utf8_lossy(email).trim().to_lowercase();
         self.lock().risks.insert(key, risks.clone());
-        Ok((risks, email))
+        Ok(risks)
     }
 
     fn config_files(&self, root: &Path, common: &Path, dir: &Path) -> Option<ConfigFiles> {
@@ -397,15 +370,11 @@ impl Git {
         &self,
         root: &Path,
         key: &Path,
-        cancel: &Cancel,
         files: Option<ConfigFiles>,
     ) -> Result<Arc<Vec<u8>>, String> {
-        if cancel.is_cancelled() {
-            return Err(describe(&RunError::Cancelled));
-        }
         let Some(files) = files else {
             self.lock().configs.remove(key);
-            return self.scoped_config(root, key, cancel).map(Arc::new);
+            return self.scoped_config(root, key).map(Arc::new);
         };
         {
             let mut trust = self.lock();
@@ -418,11 +387,9 @@ impl Git {
             trust.configs.remove(key);
         }
         let read = Instant::now();
-        let stdout = Arc::new(self.scoped_config(root, key, cancel)?);
-        if !cancel.is_cancelled()
-            && !scoped_entries(&stdout).any(|(_, entry)| {
-                entry.starts_with(b"include.") || entry.starts_with(b"includeif.")
-            })
+        let stdout = Arc::new(self.scoped_config(root, key)?);
+        if !scoped_entries(&stdout)
+            .any(|(_, entry)| entry.starts_with(b"include.") || entry.starts_with(b"includeif."))
         {
             let mut trust = self.lock();
             // 分范围读取时会忽略部分命令的错误，不能复用结果。
@@ -444,33 +411,33 @@ impl Git {
     ///
     /// `--show-scope` 是 2.26 加入的：更早的 `git` 按用法错误退出（退出码 129）时改为按范围
     /// 分别读取（[`Git::config_by_scope`]），之后这个仓库直接这样读。
-    fn scoped_config(&self, root: &Path, key: &Path, cancel: &Cancel) -> Result<Vec<u8>, String> {
+    fn scoped_config(&self, root: &Path, key: &Path) -> Result<Vec<u8>, String> {
         if !self.lock().unscoped.contains(key) {
             let mut command = self.at(root);
             command
                 .args(["-c", "core.fsmonitor=false"])
                 .args(["config", "--list", "--show-scope", "-z"])
                 .stderr(Stdio::piped());
-            let output = process::run(&mut command, Vec::new(), SHOW_TIMEOUT, cancel)
-                .map_err(|e| describe(&e))?;
+            let output =
+                process::run(&mut command, Vec::new(), SHOW_TIMEOUT).map_err(|e| describe(&e))?;
             match output.status.code() {
                 Some(0) => return Ok(output.stdout),
                 Some(129) => _ = self.lock().unscoped.insert(key.to_path_buf()),
                 _ => return Err(failure(&output.stderr)),
             }
         }
-        self.config_by_scope(root, cancel)
+        self.config_by_scope(root)
     }
 
     /// 分别读仓库 `root` 系统、用户、仓库和工作树范围的配置（各自 `include` 进来的文件算在同
     /// 一范围），拼成 `--show-scope` 的格式（[`join_scopes`]），指纹与之相同。
     ///
     /// 系统、用户的配置文件不存在时 `git` 报错，按没有配置处理；仓库的配置读不出时返回原因。
-    pub(super) fn config_by_scope(&self, root: &Path, cancel: &Cancel) -> Result<Vec<u8>, String> {
+    pub(super) fn config_by_scope(&self, root: &Path) -> Result<Vec<u8>, String> {
         let list = |scope: &str| {
             let mut command = self.at(root);
             command.args(["config", scope, "--includes", "--list", "-z"]);
-            self.run(&mut command, SHOW_TIMEOUT, cancel)
+            self.run(&mut command, SHOW_TIMEOUT)
         };
         let system = list("--system");
         let global = list("--global");
@@ -488,28 +455,6 @@ impl Git {
         ]))
     }
 
-    /// 设置是否信任所有仓库的配置：开启时各仓库的配置照常使用，不再要求用户确认。
-    pub fn trust_all(&self, on: bool) {
-        self.lock().all = on;
-    }
-
-    /// 记下用户信任了仓库 `root` 的 `fingerprint` 所对应的配置。
-    ///
-    /// 之后的命令在检查出的指纹与它相同时仍然运行；配置变化后指纹不同，需要重新确认。
-    pub fn trust(&self, root: &Path, fingerprint: u64) {
-        self.lock().record(root, fingerprint);
-    }
-
-    /// 撤销内存中对仓库 `root` 配置的信任，使后续操作立即重新按不可信处理。
-    pub fn untrust(&self, root: &Path) {
-        self.lock().trusted.remove(&trust_key(root));
-    }
-
-    /// 清除内存中所有仓库的信任记录。
-    pub fn clear_trusted(&self) {
-        self.lock().trusted.clear();
-    }
-
     /// 仓库 `root` 的配置是否可以继续使用：没有会运行命令的设置，用户信任了现在的设置，或者
     /// 信任所有仓库（[`Git::trust_all`]）。
     ///
@@ -520,9 +465,6 @@ impl Git {
         let key = trust_key(root);
         let cached = {
             let trust = self.lock();
-            if trust.all {
-                return None;
-            }
             trust.risks.get(&key).cloned()
         };
         let risks = match cached {
@@ -538,21 +480,6 @@ impl Git {
         (!risks.is_empty() && !trusted).then_some(risks)
     }
 
-    /// 已检查过的仓库 `root` 是否不可信：检查出会运行命令的设置且用户没有信任现在的设置时返回
-    /// 检查结果。
-    ///
-    /// 只读取检查结果，不运行 `git`，界面线程可以调用；还没检查过时返回 `None`。
-    pub fn known_untrusted(&self, root: &Path) -> Option<Arc<Risks>> {
-        let key = trust_key(root);
-        let trust = self.lock();
-        if trust.all {
-            return None;
-        }
-        let risks = trust.risks.get(&key)?;
-        let trusted = trust.trusted.get(&key) == Some(&risks.fingerprint);
-        (!risks.is_empty() && !trusted).then(|| Arc::clone(risks))
-    }
-
     /// 在会改动仓库的操作之前调用，仓库的配置不可信时拒绝。
     ///
     /// # Errors
@@ -560,9 +487,6 @@ impl Git {
     /// 仓库的配置不可信时返回要求用户确认的说明，其中列出会运行命令的设置项和 hooks。
     pub fn require_trust(&self, root: &Path) -> Result<(), String> {
         let key = trust_key(root);
-        if self.lock().all {
-            return Ok(());
-        }
         let risks = self.inspect(root).unwrap_or_else(|_| {
             Arc::new(Risks {
                 items: vec!["Couldn't read the repository's configuration".to_owned()],

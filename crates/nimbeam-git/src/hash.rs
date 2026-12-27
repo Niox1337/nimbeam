@@ -45,14 +45,5 @@ impl Fnv {
     }
 }
 
-/// 返回 `bytes` 中全部字节的 FNV-1a 哈希值。
-pub fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
-    let mut hasher = Fnv::new();
-    for b in bytes {
-        hasher.push(b);
-    }
-    hasher.finish()
-}
-
 #[cfg(test)]
 mod tests;
