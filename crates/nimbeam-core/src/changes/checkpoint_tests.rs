@@ -65,6 +65,44 @@ fn restoring_and_undoing_a_subfolder_preserve_the_index_and_ignored_files() -> R
 }
 
 #[test]
+fn restoring_and_undoing_leave_files_alone_that_the_checkpoint_does_not_hold() -> Result {
+    let temp = TempDir::new()?;
+    let dir = temp.0.to_str().ok_or("Invalid temporary path")?;
+    let write = |name: &str, text: &str| fs::write(format!("{dir}/{name}"), text);
+    let read = |name: &str| fs::read_to_string(format!("{dir}/{name}"));
+    git(dir, &["init", "-q"])?;
+    git(dir, &["init", "-q", "nested"])?;
+    write("nested/x", "own")?;
+    write(".gitignore", ".env\n")?;
+    write(".env", "secret")?;
+    write("a", "before")?;
+    let repo = test_git(dir);
+    repo.capture(7, 1, 0, false)?;
+    fs::remove_dir_all(format!("{dir}/nested/.git"))?;
+    write(".gitignore", "")?;
+    write("a", "after")?;
+    write("new", "")?;
+    for n in 1..=2 {
+        let GitReply::Compared(p) = repo.compare(7, n, None, 0)? else {
+            return Err("Expected preview".into());
+        };
+        let paths: Vec<_> = p.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, [".gitignore", "a", "new"]);
+        assert!(
+            matches!(repo.compare(7,n,Some(&p),n+1)?,GitReply::Restored{error,..} if error.is_empty())
+        );
+        assert_eq!(read("a")?, if n == 1 { "before" } else { "after" });
+        assert_eq!(fs::exists(format!("{dir}/new"))?, n == 2);
+        assert_eq!(read(".env")?, "secret");
+        assert_eq!(read("nested/x")?, "own");
+    }
+    for item in fs::read_dir(format!("{dir}/.git/objects"))? {
+        assert!(!item?.file_name().to_string_lossy().starts_with("tmp_"));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_completed_run_excludes_edits_made_before_the_next_prompt() -> Result {
     let temp = TempDir::new()?;
     let dir = temp.0.to_str().ok_or("Invalid temporary path")?;
@@ -87,5 +125,78 @@ fn a_completed_run_excludes_edits_made_before_the_next_prompt() -> Result {
     assert_eq!(report.changes.len(), 1);
     assert_eq!(report.changes[0].path, "one");
     assert_eq!(report.changes[0].added, 1);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_commit_starts_the_programs_of_a_repository() -> Result {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new()?;
+    let place = temp.0.to_str().ok_or("Invalid temporary path")?;
+    let (dir, ran) = (format!("{place}/work"), temp.0.join("ran"));
+    let sub = format!("{dir}/sub");
+    let program = format!("{place}/program");
+    let text = format!("#!/bin/sh\necho \"$0\" >> '{}'\ncat\n", ran.display());
+    let commit = |dir: &str| {
+        let name = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+        let rest = ["commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "a"];
+        git(dir, &["add", "."])?;
+        git(dir, &[&name[..], &rest].concat())
+    };
+    let install = |path: &str| {
+        fs::write(path, &text)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+    };
+    fs::create_dir_all(&sub)?;
+    git(&sub, &["init", "-q"])?;
+    fs::write(format!("{sub}/a"), "a")?;
+    commit(&sub)?;
+    git(&dir, &["init", "-q"])?;
+    fs::write(format!("{dir}/a"), "a")?;
+    commit(&dir)?;
+    let repo = test_git(&dir);
+    repo.capture(7, 1, 0, false)?;
+    commit(&sub)?;
+
+    install(&program)?;
+    fs::create_dir_all(format!("{dir}/.git/hooks"))?;
+    install(&format!("{dir}/.git/hooks/post-index-change"))?;
+    git(&dir, &["config", "hook.x=y.command", &program])?;
+    git(&dir, &["config", "hook.x=y.event", "post-index-change"])?;
+    git(&dir, &["config", "filter.x=y.clean", &program])?;
+    git(&dir, &["config", "diff.submodule", "diff"])?;
+    git(&sub, &["config", "core.fsmonitor", &program])?;
+    git(&sub, &["config", "diff.external", &program])?;
+    fs::write(format!("{dir}/.gitattributes"), "* filter=x=y\n")?;
+    fs::write(format!("{dir}/a"), "b")?;
+    fs::write(format!("{sub}/a"), "b")?;
+    let look = || -> Result {
+        let report = repo.list_changes(&Sources::default())?;
+        for file in &report.changes {
+            repo.load_change(&report.comparison, file)?;
+        }
+        assert!(matches!(repo.compare(7, 1, None, 0)?, GitReply::Compared(p) if p.count == 2));
+        Ok(())
+    };
+    look()?;
+    assert!(!ran.exists(), "{}", fs::read_to_string(&ran)?);
+
+    git(&dir, &["config", "--unset", "filter.x=y.clean"])?;
+    let seen = repo
+        .require_trust()
+        .unwrap_err()
+        .untrusted
+        .ok_or("trusted")?;
+    trust_all(&[(seen.root, seen.fingerprint)]);
+    look()?;
+    git(&dir, &["add", "sub"])?;
+    repo.capture(7, 2, 0, false)?;
+    assert!(!ran.exists(), "{}", fs::read_to_string(&ran)?);
+    let index = format!("{dir}/.git/index");
+    let _ = repo
+        .git
+        .commit_with_index(Path::new(&dir), "b", Path::new(&index));
+    assert!(ran.exists());
     Ok(())
 }

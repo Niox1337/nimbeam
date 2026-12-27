@@ -1,20 +1,34 @@
 use crate::*;
-use nimbeam_core::{EntryKind, GitReply, GitRequest, GitWork, Mode, Preview, checkpoint_now};
+use nimbeam_core::{
+    EntryKind, GitReply, GitRequest, GitWork, Mode, Preview, checkpoint_now, hang_up_stalled,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::mpsc::{Receiver, Sender},
+    path::PathBuf,
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender},
+    time::Duration,
 };
 #[derive(Default)]
 pub struct History {
     pub active: HashMap<u64, u64>,
     pub ending: u64,
+    /// Removed threads whose checkpoints are still in their folders.
     pub discard: VecDeque<(u64, String)>,
+    /// The one whose checkpoints are being removed.
+    pub pruning: Option<(u64, String)>,
+    /// When to try again after a failure.
+    pub prune_after: u64,
     pub asking: bool,
     pub changed: bool,
     pub first: usize,
     pub preview: Option<Preview>,
     pub restoring: String,
     pub comments: Vec<Comment>,
+    /// The prompt whose rewind menu is open.
+    pub menu: Option<usize>,
+    pub cut: Option<Cut>,
+    /// How many conversations have lost entries, whose texts are read again.
+    pub cuts: u64,
 }
 impl History {
     pub fn forget(&mut self, thread: u64, folder: &str) {
@@ -32,17 +46,21 @@ pub fn checkpoint_jobs(s: &mut State, requests: &Sender<GitRequest>, path: Optio
         .and_then(|id| s.stage.find(id))
         .map(|i| &s.stage.threads[i]);
     let mut sent = HashSet::new();
+    let threads = &s.stage.threads;
     for job in &mut s.stage.jobs {
         let thread = job.seat.thread;
+        // A step can work in a copy, while the checkpoint is one of the project.
+        let folder = threads.iter().find(|t| t.id == thread);
+        let folder = folder.map_or(&job.folder, |t| &t.folder);
         if job.mode == Mode::ReadOnly || job.checked || s.stage.stops.contains(&thread) {
             continue;
         }
         if let Some(owner) = writing
-            && (overlaps(&owner.folder, &job.folder)
+            && (overlaps(&owner.folder, folder)
                 || owner
                     .worktree
                     .as_ref()
-                    .is_some_and(|c| overlaps(&c.origin, &job.folder)))
+                    .is_some_and(|c| overlaps(&c.origin, folder)))
         {
             continue;
         }
@@ -59,7 +77,7 @@ pub fn checkpoint_jobs(s: &mut State, requests: &Sender<GitRequest>, path: Optio
                     until: job.checkpoint_due,
                 };
                 let _ = requests.send(GitRequest {
-                    folder: job.folder.clone(),
+                    folder: folder.clone(),
                     work,
                     path: path.map(str::to_owned),
                 });
@@ -115,6 +133,7 @@ pub fn checkpoint_ends(s: &mut State, requests: &Sender<GitRequest>, path: Optio
                 .jobs
                 .iter()
                 .any(|j| j.seat.thread == thread && j.seat.part.is_some())
+            || s.stage.preparations.iter().any(|w| w.thread == thread)
         {
             return true;
         }
@@ -140,24 +159,29 @@ pub fn checkpoint_ends(s: &mut State, requests: &Sender<GitRequest>, path: Optio
         false
     })
 }
+/// Whether one of the folders is the other or contains it.
 pub fn overlaps(a: &str, b: &str) -> bool {
-    a == b
-        || a == "/"
-        || b == "/"
-        || a.strip_prefix(b).is_some_and(|x| x.starts_with('/'))
-        || b.strip_prefix(a).is_some_and(|x| x.starts_with('/'))
+    let [a, b] = [a, b].map(|path| match cfg!(windows) {
+        true => PathBuf::from(plain(path).to_lowercase()),
+        false => path.into(),
+    });
+    a.starts_with(&b) || b.starts_with(&a)
 }
 impl State {
     pub fn can_restore(&self, folder: &str) -> bool {
         !self.git.busy()
             && self.review.pending.is_none()
             && self.review.applying.is_none()
-            && !self.stage.jobs.iter().any(|j| overlaps(folder, &j.folder))
-            && !self.stage.live.iter().any(|seat| {
-                self.stage
-                    .find(seat.thread)
-                    .is_some_and(|i| overlaps(folder, &self.stage.threads[i].folder))
-            })
+            && !self
+                .stage
+                .threads
+                .iter()
+                .any(|t| self.project.preparing(t.id) && overlaps(folder, &t.folder))
+            && !self
+                .stage
+                .threads
+                .iter()
+                .any(|t| overlaps(folder, &t.folder) && self.stage.busy(t.id))
     }
 }
 pub fn review_intercepts(s: &mut State, msg: &Msg) -> bool {
@@ -173,7 +197,8 @@ pub fn review_intercepts(s: &mut State, msg: &Msg) -> bool {
         )
     {
         s.history.asking = false;
-        s.history.preview = None
+        s.history.preview = None;
+        s.history.cut = None
     }
     if !s.history.restoring.is_empty()
         && matches!(
@@ -221,8 +246,15 @@ pub fn confirm_restore(s: &mut State, i: usize) {
             .history
             .preview
             .as_ref()
-            .is_some_and(|p| p.thread == t.id && p.count > 0)
+            .is_some_and(|p| p.thread == t.id && (p.count > 0 || s.history.cut.is_some()))
     {
+        return;
+    }
+    if let Some(cut) = &mut s.history.cut
+        && s.history.preview.take_if(|p| p.count == 0).is_some()
+    {
+        cut.ready = true;
+        s.history.asking = false;
         return;
     }
     if let Some(preview) = s.history.preview.take() {
@@ -237,6 +269,10 @@ pub fn confirm_restore(s: &mut State, i: usize) {
 }
 pub fn restored(s: &mut State, undo: u64, error: String) {
     s.history.asking = false;
+    s.history.cut.take_if(|_| !error.is_empty());
+    if let Some(cut) = &mut s.history.cut {
+        (cut.restored, cut.ready) = (true, true)
+    }
     let Some(id) = s.git.thread else { return };
     let Some(i) = s.stage.find(id) else { return };
     let t = &mut s.stage.threads[i];
@@ -255,6 +291,28 @@ pub fn restored(s: &mut State, undo: u64, error: String) {
         s.review.undo = None
     }
 }
+pub fn prune_next(s: &mut State, requests: &Sender<GitRequest>, path: Option<&str>, now: u64) {
+    let h = &mut s.history;
+    if h.pruning.is_some() || now < h.prune_after {
+        return;
+    }
+    let next = h.discard.iter().position(|(_, f)| !is_cut_off(f));
+    h.pruning = next.and_then(|k| h.discard.remove(k));
+    if let Some((thread, folder)) = &h.pruning {
+        let _ = requests.send(GitRequest {
+            folder: folder.clone(),
+            work: GitWork::Prune(*thread),
+            path: path.map(str::to_owned),
+        });
+    }
+}
+pub fn pruned(s: &mut State, error: &str, now: u64) {
+    let entry = s.history.pruning.take();
+    if !error.is_empty() {
+        s.history.discard.extend(entry);
+        s.history.prune_after = now.saturating_add(60_000_000_000)
+    }
+}
 pub fn finish_history(
     s: &mut State,
     requests: &Sender<GitRequest>,
@@ -268,10 +326,23 @@ pub fn finish_history(
             path: path.map(str::to_owned),
         });
     }
-    while s.git.running && !s.history.restoring.is_empty() {
-        let Ok(reply) = replies.recv() else { return };
-        if !matches!(reply, GitReply::Captured { .. } | GitReply::Ended(..)) {
-            git_finished(s, reply)
+    // A first prompt stays in its draft. Its cue is stored with the new copy.
+    s.git.first.take_if(|first| first.cue.is_none());
+    while s.git.running {
+        match replies.recv_timeout(Duration::from_millis(50)) {
+            Ok(
+                GitReply::Captured { .. }
+                | GitReply::Ended(..)
+                | GitReply::Pruned(_)
+                | GitReply::Joined(_)
+                | GitReply::Untrusted(_),
+            ) => {}
+            Ok(reply) => {
+                s.git.running = false;
+                git_finished(s, reply)
+            }
+            Err(RecvTimeoutError::Timeout) => hang_up_stalled(),
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }

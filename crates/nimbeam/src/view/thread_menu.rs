@@ -1,4 +1,5 @@
 use super::{
+    search::search_news,
     theme::{Face, caption},
     widgets::*,
 };
@@ -18,6 +19,7 @@ pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
         .rounded(look.radius(6.))
         .bg(look.color(PAPER))
         .border(1, look.color(LINE))
+        .focus_within(|s| s.ring(1, look.color(ACCENT)))
         .children(|ui| {
             let r = field(ui, look, "Thread title", &s.timeline.field, |text| {
                 s.send(Msg::Timeline(TimelineMsg::Edit(text)));
@@ -37,11 +39,15 @@ pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
 pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Option<Rect>) {
     let Some(i) = s.stage.find(id) else { return };
     let (win_w, win_h) = ui.window_size();
-    let width = if s.timeline.confirm { 236. } else { 188. };
+    let width = if s.timeline.confirm {
+        360.
+    } else {
+        super::menus::CHOICE_W
+    };
     let (left, edge, up) = match anchor {
         Some(r) => {
             let up = r.y > win_h / 2.;
-            let height = 8. * MENU_H + 2. * MENU_PAD;
+            let height = 9. * MENU_H + 2. * MENU_PAD;
             let edge = if up {
                 (r.y + r.h).max(MENU_TOP + height)
             } else {
@@ -116,11 +122,14 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
         thread_action(ui, s, look, ActionRow::new("pencil", "Rename"), || {
             Msg::Timeline(TimelineMsg::Rename)
         });
+        let fork = ActionRow::new("arrow.triangle.branch", "Fork")
+            .disabled(s.stage.threads[i].entry_count() == 0);
+        thread_action(ui, s, look, fork, || Msg::Fork(id, None));
         thread_action(
             ui,
             s,
             look,
-            ActionRow::new("square.and.arrow.up", "Export"),
+            ActionRow::new("square.and.arrow.down", "Export"),
             || Msg::Timeline(TimelineMsg::Export),
         );
         let keys = shortcut(s, "Archive thread");
@@ -160,8 +169,10 @@ fn snooze_choices(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
 fn confirm_delete(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, busy: bool) {
     let title = format!("Delete “{name}”?");
-    ui.row().w_fill().h(32).px(8).items_center().children(|ui| {
-        caption(ui, look, &title, 13., Face::Medium, INK).w_fill();
+    ui.row().w_fill().p(8).children(|ui| {
+        super::theme::ink(ui, look, &title, 14., Face::Semibold, INK, false)
+            .w_fill()
+            .aria_role(cpui::accesskit::Role::Heading);
     });
     let r = thread_action(ui, s, look, ActionRow::new("xmark", "Cancel"), || {
         Msg::Dismiss
@@ -247,6 +258,15 @@ fn thread_action(
     Some(r)
 }
 
+/// Names the status mark of a thread row, empty when the row has none.
+pub(super) fn mark_name(s: &State, id: u64, busy: bool, has_cues: bool) -> &'static str {
+    match news_for(s, id) {
+        None if busy => "Working",
+        None if has_cues => "Cue set",
+        news => search_news(news).1,
+    }
+}
+
 /// Draws the status mark (unread, asking, failed, busy, or cued) on a thread row.
 pub(super) fn thread_mark(
     ui: &mut Ui<'_>,
@@ -257,19 +277,7 @@ pub(super) fn thread_mark(
     has_cues: bool,
 ) {
     if let Some(news) = news_for(s, id) {
-        let tone = match news {
-            News::Unread => ACCENT,
-            News::Asks => WAIT,
-            News::Failed => FAULT,
-            News::Finished | News::Ready => DONE,
-        };
-        ui.row().w(6).items_center().children(|ui| {
-            if news == News::Asks {
-                pulse(ui, look, tone, 6.);
-            } else {
-                dot(ui, look, tone, 6.);
-            }
-        });
+        news_mark(ui, look, news);
     } else if busy {
         pulse(ui, look, ACCENT, 6.);
     } else if has_cues {
@@ -277,31 +285,25 @@ pub(super) fn thread_mark(
     }
 }
 
-/// Draws hover and focus action buttons at the end of a thread row.
-pub(super) fn thread_buttons(
-    ui: &mut Ui<'_>,
-    s: &State,
-    look: &Look,
-    i: usize,
-    show: bool,
-    two: bool,
-) -> bool {
+pub(super) fn news_mark(ui: &mut Ui<'_>, look: &Look, news: News) {
+    let (tone, _) = search_news(Some(news));
+    if news == News::Asks {
+        halo(ui, look, tone)
+    } else {
+        dot(ui, look, tone, 6.)
+    }
+}
+
+/// Draws the action buttons at the end of a thread row.
+pub(super) fn thread_buttons(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize, two: bool) -> bool {
     let t = &s.stage.threads[i];
     let id = t.id;
     let more = t.inbox.place == Place::Active && !can_settle(s, id);
-    if !show {
-        ui.row().size(if two { 64 } else { 28 }, 1).children(|_| {});
-        return false;
-    }
     let mut focused = false;
-    if two {
-        if more {
-            ui.row().size(28, 1).children(|_| {});
-        } else {
-            let r = icon_button(ui, look, "ellipsis", "More");
-            focused |= r.focused();
-            on(s, r, || Msg::Timeline(TimelineMsg::More(id)));
-        }
+    if two && !more {
+        let r = icon_button(ui, look, "ellipsis", "More");
+        focused |= r.focused();
+        on(s, r, || Msg::Timeline(TimelineMsg::More(id)));
     }
     let (icon, label, msg) = match t.inbox.place {
         Place::Settled(_) => (
@@ -339,10 +341,10 @@ pub(super) fn away_group(
         format!("Expand {name}, {count}")
     };
     let mut main_r = None;
-    let (_, row_r) = menu_item(ui, look, false, 4.)
+    let (_, row_r) = menu_item(ui, look, false, 8.)
         .w_fill()
         .h(height)
-        .gap(5)
+        .gap(8)
         .children_with_response(|ui| {
             let r = action(ui, &click_label, false, height);
             on(s, r, || {
@@ -362,8 +364,10 @@ pub(super) fn away_group(
                 .w(16)
                 .center()
                 .children(|ui| symbol(ui, look, arrow, 9., FAINT));
-            caption(ui, look, name, 12., Face::Medium, SOFT).w_fill();
-            caption(ui, look, &count.to_string(), 12., Face::Regular, FAINT);
+            caption(ui, look, name, 13., Face::Medium, SOFT).w_fill();
+            lead_mark(ui, |ui| {
+                digits(ui, look, &count.to_string(), 12., Face::Regular, SOFT);
+            });
         });
     (main_r, row_r.rect())
 }
@@ -377,16 +381,12 @@ pub(super) fn undo_pill(ui: &mut Ui<'_>, s: &State, look: &Look, item: Undo) {
         PutAway::Unpinned => "Unpinned",
     };
     let alpha = arriving(ui);
-    ui.row()
+    surface(ui.row(), look, 13., alpha)
         .h(26)
         .pl(10)
         .pr(4)
         .gap(6)
         .items_center()
-        .rounded(look.radius(13.))
-        .bg(look.color(PAPER))
-        .border(1, look.color(LINE))
-        .opacity(alpha)
         .children(|ui| {
             caption(ui, look, label, 12., Face::Regular, SOFT);
             let r = menu_item(ui, look, false, 6.).h(22).children(|ui| {

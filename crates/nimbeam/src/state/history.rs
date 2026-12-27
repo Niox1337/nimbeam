@@ -35,7 +35,7 @@ pub fn ensure_entries(s: &mut State, dir: &str, i: usize) -> bool {
 }
 pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
     let id = match msg {
-        Msg::Open(id) | Msg::Search(SearchMsg::Find(id, ..)) => *id,
+        Msg::Open(id) | Msg::Fork(id, _) | Msg::Search(SearchMsg::Find(id, ..)) => *id,
         _ => return true,
     };
     let Some(i) = s.stage.find(id) else {
@@ -47,14 +47,19 @@ pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
     s.timeline.close();
     false
 }
-pub fn release_entries(s: &mut State) {
+/// The bytes of tool calls that stay for threads that are closed.
+const KEPT_CALLS: usize = 8 << 20;
+pub fn release_entries(s: &mut State, dir: &str) {
+    let mut released = false;
     for i in 0..s.stage.threads.len() {
         let t = &s.stage.threads[i];
         let id = t.id;
         if t.away.is_some()
             || s.current == Some(id)
+            || s.phones.watched.contains(&id)
             || s.unsaved.contains(&id)
             || s.stage.saves.contains(&id)
+            || saving(dir, id)
             || s.stage.busy(id)
             || s.stage.question(id).is_some()
             || s.stage.waits.contains_key(&id)
@@ -71,7 +76,19 @@ pub fn release_entries(s: &mut State) {
         {
             continue;
         }
-        s.stage.threads[i].drop_entries()
+        s.stage.threads[i].drop_entries();
+        released = true
+    }
+    if !released {
+        return;
+    }
+    crate::memory::give_back_memory();
+    let mut size: usize = s.stage.tools.values().map(ToolLog::size).sum();
+    for t in s.stage.threads.iter().rev().filter(|t| t.away.is_some()) {
+        if size <= KEPT_CALLS {
+            break;
+        }
+        size -= s.stage.tools.remove(&t.id).map_or(0, |log| log.size())
     }
 }
 pub fn save_thread(dir: &str, t: &Thread, unsaved: &mut HashSet<u64>) -> io::Result<()> {
@@ -83,6 +100,71 @@ pub fn save_thread(dir: &str, t: &Thread, unsaved: &mut HashSet<u64>) -> io::Res
     }
     result
 }
+/// How long new output of a running thread, or a thread that could not be saved, waits.
+pub const KEEP_NS: u64 = 30_000_000_000;
+/// Saves the output of running threads and what could not be saved before, one thread in a pass.
+pub fn keep_running(s: &mut State, dir: &str, now: u64) {
+    let (stage, unsaved) = (&s.stage, &mut s.unsaved);
+    unsaved.retain(|&id| stage.find(id).is_some());
+    let heard = &stage.heard_ns;
+    s.kept_ns
+        .retain(|id, _| heard.contains_key(id) || unsaved.contains(id));
+    for &id in heard.keys().chain(&*unsaved) {
+        s.kept_ns.entry(id).or_insert(now);
+    }
+    let due = |(id, &at): (&u64, &u64)| {
+        let new = unsaved.contains(id) || heard.get(id).is_some_and(|&heard| heard > at);
+        (new && now >= at + KEEP_NS).then_some(*id)
+    };
+    let Some(id) = s.kept_ns.iter().find_map(due) else {
+        return;
+    };
+    s.kept_ns.insert(id, now);
+    if let Some(i) = s.stage.find(id) {
+        // The save at the end of the run reports a problem.
+        save_later(dir, &s.stage.threads[i], false)
+    }
+}
+/// Notes how the saves of threads ended.
+fn saves_ended(s: &mut State, dir: &str) {
+    s.stage.hear_saves(dir);
+    for Saved { id, ok, report } in take(&mut s.stage.saved) {
+        if ok {
+            s.unsaved.remove(&id);
+            continue;
+        }
+        s.unsaved.insert(id);
+        let Some(i) = s.stage.find(id).filter(|_| report) else {
+            continue;
+        };
+        let t = &mut s.stage.threads[i];
+        let error = format!("This thread could not be saved to {dir}/{id}.json.");
+        if t.read_entries(dir).is_err() {
+            s.notice = error
+        } else {
+            t.push(EntryKind::Fault, s.setup.conductor, error)
+        }
+    }
+}
+/// Saves every thread with something new and waits for the drive. False when one of them could not
+/// be saved.
+pub fn save_all(s: &mut State, dir: &str) -> bool {
+    finish_saves(dir, None);
+    saves_ended(s, dir);
+    let running = s.stage.heard_ns.keys();
+    let ids: HashSet<u64> = running
+        .chain(&s.stage.saves)
+        .chain(&s.unsaved)
+        .copied()
+        .collect();
+    let mut all = true;
+    for id in ids {
+        if let Some(i) = s.stage.find(id) {
+            all &= save_thread(dir, &s.stage.threads[i], &mut s.unsaved).is_ok()
+        }
+    }
+    all
+}
 pub fn keep(s: &mut State, dir: &str) {
     if !s.stage.plan_results.is_empty() {
         plan_results(s)
@@ -93,22 +175,18 @@ pub fn keep(s: &mut State, dir: &str) {
     if !s.stage.offers.is_empty() {
         keep_models(s, dir)
     }
-    let saves = take(&mut s.stage.saves);
+    saves_ended(s, dir);
+    let mut saves = take(&mut s.stage.saves);
+    saves.sort_unstable();
+    saves.dedup();
     for &id in &saves {
-        let Some(i) = s.stage.find(id) else { continue };
-        let t = &mut s.stage.threads[i];
-        if save_thread(dir, t, &mut s.unsaved).is_err() {
-            let error = format!("This thread could not be saved to {dir}/{id}.json.");
-            if t.read_entries(dir).is_err() {
-                s.notice = error
-            } else {
-                t.push(EntryKind::Fault, s.setup.conductor, error)
-            }
+        if let Some(i) = s.stage.find(id) {
+            save_later(dir, &s.stage.threads[i], true)
         }
     }
     for t in take(&mut s.stage.archives) {
         let id = t.id;
-        let saved = !saves.contains(&id) && !s.unsaved.contains(&id)
+        let saved = !saves.contains(&id) && !s.unsaved.contains(&id) && !saving(dir, id)
             || save_thread(dir, &t, &mut s.unsaved).is_ok();
         if saved && archive(dir, id).is_ok() {
             s.unread.remove(&id);
@@ -123,12 +201,17 @@ pub fn keep(s: &mut State, dir: &str) {
             s.stage.restore(t)
         }
     }
-    release_entries(s)
+    release_entries(s, dir)
 }
 pub fn working_in_background(s: &State) -> bool {
     s.guard.play.is_some()
         || !s.stage.live.is_empty()
         || !s.stage.jobs.is_empty()
+        || !s.stage.preparations.is_empty()
         || s.stage.threads.iter().any(|t| !t.cues.is_empty())
         || s.git.first.as_ref().is_some_and(|f| f.cue.is_some())
+        || s.project
+            .copies
+            .iter()
+            .any(|c| s.project.preparing(c.thread))
 }
