@@ -1,20 +1,24 @@
-use super::{Preview, Selection, Untrusted, Worktree};
-use crate::runtime::locate::search_dirs;
+use super::worktree::unused;
+use super::{CopyMerge, Merged, Preview, Selection, Untrusted, Worktree};
+use crate::runtime::locate::{locate_in, search_dirs};
 use nimbeam_git::git::{Git, Trust, find_root};
 use nimbeam_git::shell::Shell;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
     ffi::OsString,
     fmt, fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, Condvar, LazyLock, Mutex, PoisonError,
         mpsc::{Receiver, Sender},
     },
+    thread,
 };
 
 pub(super) static SHARED_TRUST: LazyLock<Arc<Mutex<Trust>>> = LazyLock::new(Arc::default);
 
+#[derive(Clone, Serialize, Deserialize)]
 pub enum GitWork {
     Probe,
     Apply {
@@ -50,9 +54,13 @@ pub enum GitWork {
     Push {
         head: String,
         branch: String,
+        /// The remote and the full name of the reference there.
+        to: (String, String),
     },
     Merge(Worktree),
     Remove(Worktree),
+    /// Merges the copies of the steps of a workflow.
+    Join(CopyMerge),
 }
 
 pub struct GitRequest {
@@ -62,7 +70,7 @@ pub struct GitRequest {
     pub path: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub enum GitReply {
     Captured {
         thread: u64,
@@ -77,23 +85,25 @@ pub enum GitReply {
         undo: u64,
         error: String,
     },
-    Pruned,
+    /// The refs of a thread are gone unless there is an error.
+    Pruned(String),
     Folder(bool),
     Created(Worktree),
     Committed(String),
     Pushed,
     Merged,
+    Joined(Merged),
     Removed(String),
     Failed(String),
     /// The repository starts programs of its own and the user has not trusted it.
     Untrusted(Untrusted),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct GitError {
     message: String,
     io: bool,
-    pub(super) untrusted: Option<Box<Untrusted>>,
+    pub(crate) untrusted: Option<Box<Untrusted>>,
 }
 impl GitError {
     pub(super) fn new(message: impl Into<String>) -> Self {
@@ -114,6 +124,11 @@ impl GitError {
         self.io
     }
 }
+impl From<std::io::Error> for GitError {
+    fn from(e: std::io::Error) -> Self {
+        Self::new(e.to_string())
+    }
+}
 impl fmt::Display for GitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
@@ -125,7 +140,10 @@ impl std::error::Error for GitError {}
 pub struct Repository {
     pub(super) git: Git,
     pub(super) cwd: String,
-    pub(super) reader: bool,
+    /// Whether the user asked for the work, which then runs the hooks of the repository.
+    pub(super) asked: bool,
+    /// The folder for new objects and the one with the others, while they are kept apart.
+    pub(super) staging: Option<(String, String)>,
 }
 
 fn build_shell(path: Option<&str>) -> Result<Shell, GitError> {
@@ -139,9 +157,23 @@ fn build_shell(path: Option<&str>) -> Result<Shell, GitError> {
             !matches!(name.as_ref(), "DEEPSEEK_API_KEY" | "PATH")
         })
         .collect();
+    let proxy = crate::runtime::proxy_variables();
+    vars.retain(|(k, _)| !proxy.iter().any(|(name, _)| k.eq_ignore_ascii_case(name)));
+    let set = proxy
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.into(), v?.into())));
+    vars.extend(set);
     let joined = env::join_paths(dirs).map_err(|_| GitError::access("git"))?;
     vars.push(("PATH".into(), joined));
     Ok(Shell::with_vars(vars))
+}
+
+/// The absolute path of the GitHub CLI.
+pub(super) fn gh_program(path: Option<&str>) -> Option<String> {
+    let inherited = env::var("PATH").ok();
+    let mut dirs = search_dirs(path.or(inherited.as_deref()));
+    dirs.retain(|d| d.is_absolute());
+    locate_in("gh", &dirs)
 }
 
 pub(super) fn git_command(folder: &str, path: Option<&str>) -> Result<Repository, GitError> {
@@ -156,35 +188,88 @@ pub(super) fn git_command(folder: &str, path: Option<&str>) -> Result<Repository
     Ok(Repository {
         git,
         cwd: folder.to_owned(),
-        reader: false,
+        asked: false,
+        staging: None,
     })
 }
 
+/// Does the work of folders that do not contain each other at the same time.
 pub fn git_worker(requests: Receiver<GitRequest>, replies: Sender<GitReply>) {
-    for GitRequest { folder, work, path } in requests {
-        let result = git_command(&folder, path.as_deref()).and_then(|r| perform(r, &folder, &work));
-        if let Err(GitError {
-            untrusted: Some(repository),
-            ..
-        }) = &result
-        {
-            let _ = replies.send(GitReply::Untrusted((**repository).clone()));
-        }
-        let reply = match (work, result) {
-            (GitWork::End { thread, .. }, result) => {
-                GitReply::Ended(thread, result.err().map(|e| e.message).unwrap_or_default())
+    let (waiting, done) = (Mutex::new(Vec::new()), Condvar::new());
+    let lock = || waiting.lock().unwrap_or_else(PoisonError::into_inner);
+    thread::scope(|scope| {
+        for (turn, request) in requests.into_iter().enumerate() {
+            let mut folders = vec![request.folder.clone()];
+            if let GitWork::Merge(copy) | GitWork::Remove(copy) = &request.work {
+                folders.push(copy.origin.clone())
             }
-            (GitWork::Capture { thread, until, .. }, Err(e)) => GitReply::Captured {
-                thread,
-                until,
-                number: 0,
-                error: e.message,
-            },
-            (_, Err(e)) => GitReply::Failed(e.message),
-            (_, Ok(reply)) => reply,
-        };
-        let _ = replies.send(reply);
+            lock().push((turn, folders.clone()));
+            let (replies, lock, done) = (replies.clone(), &lock, &done);
+            scope.spawn(move || {
+                let blocked = |all: &mut Vec<(usize, Vec<String>)>| {
+                    all.iter().any(|(n, used)| {
+                        *n < turn && used.iter().any(|a| folders.iter().any(|b| nested(a, b)))
+                    })
+                };
+                drop(done.wait_while(lock(), blocked));
+                for reply in answer(request) {
+                    let _ = replies.send(reply);
+                }
+                lock().retain(|(n, _)| *n != turn);
+                done.notify_all()
+            });
+        }
+    })
+}
+
+/// Whether one of the folders is the other or contains it.
+fn nested(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    a.starts_with(b) || b.starts_with(a)
+}
+
+fn answer(GitRequest { folder, work, path }: GitRequest) -> Vec<GitReply> {
+    if !crate::is_remote(&folder) {
+        return do_git_work(&folder, work, path.as_deref());
     }
+    let result = match &work {
+        GitWork::Remove(copy) => unused(&copy.path),
+        _ => Ok(()),
+    };
+    result
+        .and_then(|()| Ok(crate::remote::git(&folder, &work)?))
+        .unwrap_or_else(|e| vec![refusal(work, e)])
+}
+
+/// The answer to work that failed.
+fn refusal(work: GitWork, e: GitError) -> GitReply {
+    match work {
+        GitWork::End { thread, .. } => GitReply::Ended(thread, e.message),
+        GitWork::Capture { thread, until, .. } => GitReply::Captured {
+            thread,
+            until,
+            number: 0,
+            error: e.message,
+        },
+        GitWork::Prune(_) => GitReply::Pruned(e.message),
+        GitWork::Join(work) => work.refused(e.message),
+        _ => GitReply::Failed(e.message),
+    }
+}
+
+/// Does the work in a folder of this computer.
+pub(crate) fn do_git_work(folder: &str, work: GitWork, path: Option<&str>) -> Vec<GitReply> {
+    let result = git_command(folder, path).and_then(|r| perform(r, folder, &work));
+    let e = match result {
+        Ok(reply) => return vec![reply],
+        Err(e) => e,
+    };
+    let mut all = Vec::new();
+    if let Some(repository) = &e.untrusted {
+        all.push(GitReply::Untrusted((**repository).clone()))
+    }
+    all.push(refusal(work, e));
+    all
 }
 
 fn perform(mut repo: Repository, folder: &str, work: &GitWork) -> Result<GitReply, GitError> {
@@ -209,7 +294,13 @@ fn perform(mut repo: Repository, folder: &str, work: &GitWork) -> Result<GitRepl
             thread,
             number,
             until,
-        } => repo.capture(*thread, *number, *until, matches!(work, End { .. }))?,
+        } => {
+            let end = matches!(work, End { .. });
+            match repo.capture(*thread, *number, *until, end)? {
+                _ if end => GitReply::Ended(*thread, String::new()),
+                reply => reply,
+            }
+        }
         Preview { thread, number } => repo.compare(*thread, *number, None, 0)?,
         Restore { preview, undo } => {
             repo.compare(preview.thread, preview.number, Some(preview), *undo)?
@@ -225,27 +316,30 @@ fn perform(mut repo: Repository, folder: &str, work: &GitWork) -> Result<GitRepl
             repo.commit(head, branch, files, message)?;
             GitReply::Committed(message.clone())
         }
-        Push { head, branch } => {
+        Push { head, branch, to } => {
             repo.check_head(head, branch)?;
-            repo.push(branch)?;
+            repo.push(branch, to)?;
             GitReply::Pushed
         }
         Merge(copy) => repo.finish_copy(copy, false)?,
         Remove(copy) => repo.finish_copy(copy, true)?,
-        Probe => GitReply::Folder(
-            repo.run(&["rev-parse", "--is-inside-work-tree"], "")
-                .as_deref()
-                .is_ok_and(|s| s == "true"),
-        ),
+        Join(work) => GitReply::Joined(repo.merge_copies(work)?),
+        Probe => GitReply::Folder(repo.tracked(0).unwrap_or(false)),
     })
 }
 
 impl Repository {
     pub(super) fn at(&self, cwd: String) -> Self {
         Self {
-            git: self.git.clone(),
             cwd,
-            reader: self.reader,
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn asked(&self) -> Self {
+        Self {
+            asked: true,
+            ..self.clone()
         }
     }
 
@@ -273,13 +367,38 @@ impl Repository {
         Ok(())
     }
 
-    pub fn push(&self, branch: &str) -> Result<(), GitError> {
+    pub fn push(&self, branch: &str, (remote, target): &(String, String)) -> Result<(), GitError> {
         self.require_trust()?;
         let root = self.trust_root();
-        let has_upstream = self.git.branch_destination(&root, branch, false).is_ok();
+        let publish = self.publishes(&root, branch);
         self.git
-            .push_branch(&root, branch, !has_upstream)
+            .push_to(&root, branch, (remote, target), publish)
             .map_err(GitError::new)
+    }
+
+    /// The remote and the reference there that a push of the branch goes to.
+    pub(super) fn push_target(&self, branch: &str) -> Option<(String, String)> {
+        let root = self.trust_root();
+        let publish = self.publishes(&root, branch);
+        self.git.branch_destination(&root, branch, publish).ok()
+    }
+
+    /// Whether a branch is pushed under its own name because it follows none or only the default one.
+    fn publishes(&self, root: &Path, branch: &str) -> bool {
+        let Ok((remote, target)) = self.git.branch_destination(root, branch, false) else {
+            return true;
+        };
+        let head = format!("refs/remotes/{remote}/HEAD");
+        let default = self.run(&["symbolic-ref", "-q", &head], "");
+        let default = default.ok().and_then(|d| {
+            Some(
+                d.strip_prefix(&format!("refs/remotes/{remote}/"))?
+                    .to_owned(),
+            )
+        });
+        target.strip_prefix("refs/heads/").is_some_and(|target| {
+            target != branch && default.map_or(matches!(target, "main" | "master"), |d| d == target)
+        })
     }
 
     pub fn apply(&self, text: &str, reverse: bool) -> Result<(), GitError> {
@@ -351,7 +470,7 @@ impl TempFile {
 impl Drop for TempFile {
     fn drop(&mut self) {
         if !self.path.is_empty() {
-            let _ = fs::remove_file(&self.path);
+            let _ = fs::remove_file(&self.path).or_else(|_| fs::remove_dir_all(&self.path));
         }
     }
 }

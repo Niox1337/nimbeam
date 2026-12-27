@@ -1,9 +1,12 @@
 use crate::*;
 use nimbeam_core::{
     Cue, GitReply, GitRequest, GitWork, Prompt, Scope, Setup, Untrusted, checkpoint_now, copy_name,
-    git_worker, headline, trust_repository,
+    git_worker, hang_up_stalled, headline, trust_repository,
 };
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::{
+    sync::mpsc::{self, Receiver, Sender},
+    time::Duration,
+};
 
 pub enum GitMsg {
     Own,
@@ -26,8 +29,8 @@ pub struct GitState {
     pub running: bool,
     pub thread: Option<u64>,
     pub first: Option<FirstPrompt>,
-    /// The repository the user is asked to trust.
-    pub untrusted: Option<Untrusted>,
+    /// The repositories the user is asked to trust, one after the other.
+    pub untrusted: Vec<Untrusted>,
     /// Repositories whose question was closed, with the settings they had.
     pub declined: Vec<(String, u64)>,
 }
@@ -41,6 +44,29 @@ impl GitState {
     pub fn busy(&self) -> bool {
         self.running || self.pending.is_some()
     }
+    /// Asks about a repository after those that already wait.
+    pub fn ask_trust(&mut self, repository: Untrusted) {
+        if !self.untrusted.contains(&repository) {
+            self.untrusted.push(repository)
+        }
+    }
+}
+impl State {
+    /// Takes the repository in question and hands the focus back after the last one.
+    pub fn next_untrusted(&mut self) -> Option<Untrusted> {
+        if self.git.untrusted.is_empty() {
+            return None;
+        }
+        let repository = self.git.untrusted.remove(0);
+        if self.git.untrusted.is_empty() {
+            self.focus(if self.file.open() {
+                Focus::Menu("file")
+            } else {
+                Focus::Composer
+            })
+        }
+        Some(repository)
+    }
 }
 pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
     let passive = matches!(
@@ -51,11 +77,37 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
     {
         s.review.menu = false
     }
+    if s.history.menu.is_some()
+        && !passive
+        && !matches!(msg, Msg::MoveFocus(_) | Msg::Rewind(RewindMsg::Open(_)))
+    {
+        s.history.menu = None;
+        if matches!(msg, Msg::Dismiss) {
+            s.focus(Focus::Composer)
+        }
+    }
     if review_intercepts(s, msg) {
         return true;
     }
     if s.git.confirm && !passive && !matches!(msg, Msg::Git(GitMsg::Remove)) {
         s.git.confirm = false
+    }
+    let prompting = matches!(
+        msg,
+        Msg::Send
+            | Msg::Continue { .. }
+            | Msg::Play
+            | Msg::Read(Read::Retry)
+            | Msg::Meter(MeterMsg::Compact | MeterMsg::Continue)
+            | Msg::Project(ProjectMsg::Send(_))
+    );
+    if prompting
+        && s.sending.revision.is_none()
+        && !s.composer.composing
+        && !s.composer.paste
+        && host_intercepts(s, msg)
+    {
+        return true;
     }
     if matches!(msg, Msg::Send) {
         if s.git.first.is_some() {
@@ -78,20 +130,20 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
             return true;
         }
     }
+    if prompting
+        && s.sending.revision.is_none()
+        && s.current.is_some_and(|id| s.project.preparing(id))
+    {
+        s.notice = "Wait for the setup to finish.".into();
+        return true;
+    }
     let Some(thread) = s.git.thread else {
         return false;
     };
     if let Msg::Archive(id) = msg {
         return thread == *id;
     }
-    if matches!(
-        msg,
-        Msg::Send
-            | Msg::Continue { .. }
-            | Msg::Play
-            | Msg::Read(Read::Retry)
-            | Msg::Meter(MeterMsg::Compact | MeterMsg::Continue)
-    ) {
+    if prompting {
         if s.current == Some(thread) {
             return true;
         }
@@ -112,7 +164,7 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
 }
 pub fn git_update(s: &mut State, action: GitMsg) {
     if matches!(action, GitMsg::Trust) {
-        if let Some(repository) = s.git.untrusted.take() {
+        if let Some(repository) = s.next_untrusted() {
             s.notice.clear();
             if trust_repository(&s.page.data, &repository).is_err() {
                 s.notice = "The choice could not be saved. It holds until Nimbeam closes.".into()
@@ -174,10 +226,14 @@ pub fn git_update(s: &mut State, action: GitMsg) {
             })
         }
         GitMsg::Push => {
-            if s.git_ready() && report.ahead > 0 {
+            if s.git_ready()
+                && report.ahead > 0
+                && let Some(to) = &report.push
+            {
                 s.git.pending = Some(GitWork::Push {
                     head: report.head.clone(),
                     branch: report.branch.clone(),
+                    to: to.clone(),
                 })
             }
         }
@@ -248,6 +304,10 @@ impl GitThread {
     pub fn finish(self) {
         drop((self.requests, self.replies));
         for thread in self.threads {
+            while !thread.is_finished() {
+                hang_up_stalled();
+                std::thread::sleep(Duration::from_millis(10))
+            }
             let _ = thread.join();
         }
     }
@@ -260,6 +320,16 @@ pub fn git_tick(
 ) -> bool {
     checkpoint_jobs(s, requests, path, checkpoint_now());
     let mut changed = false;
+    if !s.finding {
+        for (folder, work) in s.stage.next_merges() {
+            let request = GitRequest {
+                folder,
+                work: GitWork::Join(work),
+                path: path.map(str::to_owned),
+            };
+            let _ = requests.send(request);
+        }
+    }
     for reply in replies.try_iter() {
         changed = true;
         match reply {
@@ -279,8 +349,16 @@ pub fn git_tick(
                     .iter()
                     .any(|(root, seen)| *root == repository.root && *seen == repository.fingerprint)
                 {
-                    s.git.untrusted = Some(repository)
+                    s.git.ask_trust(repository)
                 }
+            }
+            GitReply::Pruned(error) => pruned(s, &error, checkpoint_now()),
+            GitReply::Joined(merged) => {
+                if s.current == Some(merged.thread) {
+                    s.reading.refresh = true;
+                    s.review.wanted |= s.review.open
+                }
+                s.stage.merged(merged)
             }
             GitReply::Captured {
                 thread,
@@ -295,6 +373,7 @@ pub fn git_tick(
             }
         }
     }
+    prune_next(s, requests, path, checkpoint_now());
     if s.git.running {
         return changed;
     }
@@ -309,18 +388,6 @@ pub fn git_tick(
         } else {
             s.notice = "The folder is busy. Review the changes again.".into()
         }
-    }
-    if s.git.pending.is_none()
-        && let Some((thread, folder)) = s.history.discard.pop_front()
-    {
-        s.git.running = requests
-            .send(GitRequest {
-                folder,
-                work: GitWork::Prune(thread),
-                path: path.map(str::to_owned),
-            })
-            .is_ok();
-        return true;
     }
     if s.git.pending.is_none()
         && (s.current.is_some() || s.setup.folder == s.git.folder || s.finding)
@@ -339,7 +406,7 @@ pub fn git_tick(
     } else {
         s.git.folder.clone_from(&s.setup.folder);
         s.git.tracked = false;
-        if !s.git.folder.is_empty() {
+        if !s.git.folder.is_empty() && !is_cut_off(&s.git.folder) {
             s.git.pending = Some(GitWork::Probe)
         }
         s.git.folder.clone()
@@ -402,7 +469,8 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
         GitReply::Captured { .. }
         | GitReply::Untrusted(_)
         | GitReply::Ended(..)
-        | GitReply::Pruned
+        | GitReply::Pruned(_)
+        | GitReply::Joined(_)
         | GitReply::Pushed => {}
         GitReply::Applied => patched(s, true),
         GitReply::Compared(preview) => {
@@ -422,13 +490,21 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
             let Some(stamp) = s.next_thread_id() else {
                 return;
             };
-            if let Some(id) = s.stage.submit(
-                None,
-                first.prompt.clone(),
-                first.setup.clone(),
-                stamp,
-                false,
-            ) && let Some(i) = s.stage.find(id)
+            let sent = if let Some(command) = s.setup_command(&copy.origin) {
+                let (prompt, setup) = (first.prompt.clone(), first.setup.clone());
+                s.hold_first(stamp, prompt, setup, &copy.origin, command);
+                Some(stamp)
+            } else {
+                s.stage.submit(
+                    None,
+                    first.prompt.clone(),
+                    first.setup.clone(),
+                    stamp,
+                    false,
+                )
+            };
+            if let Some(id) = sent
+                && let Some(i) = s.stage.find(id)
             {
                 let here = s.current.is_none() && s.setup.folder == copy.origin;
                 if here && s.composer.prompt() == first.prompt {
@@ -459,7 +535,7 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
             } else {
                 s.notice = format!(
                     "The copy was created at {}, but the prompt was not sent.",
-                    copy.path
+                    nimbeam_core::shown_folder(&copy.path)
                 )
             }
         }
@@ -497,6 +573,7 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                 patched(s, false)
             }
             s.history.asking = false;
+            s.history.cut = None;
             s.notice = message
         }
     }
