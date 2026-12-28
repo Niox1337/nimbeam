@@ -52,7 +52,7 @@ fn line_references_stay_text_and_only_advertised_acp_images_replace_attachment_p
     let input = j.preparing.take().expect("image prompt");
     let wire: serde_json::Value = serde_json::from_slice(&encode_images(input))?;
     let blocks = wire["params"]["prompt"].as_array().expect("prompt");
-    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks.len(), 3);
     assert_eq!(
         blocks[0]["text"],
         format!(
@@ -60,9 +60,10 @@ fn line_references_stay_text_and_only_advertised_acp_images_replace_attachment_p
             c.text().trim()
         )
     );
-    assert_eq!(blocks[1]["mimeType"], "image/png");
+    assert_eq!(blocks[1]["text"], format!("Image {dir}/image"));
+    assert_eq!(blocks[2]["mimeType"], "image/png");
     assert_eq!(
-        blocks[1]["data"],
+        blocks[2]["data"],
         "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg=="
     );
     Ok(())

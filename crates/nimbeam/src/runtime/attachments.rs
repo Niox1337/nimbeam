@@ -60,6 +60,10 @@ pub fn encode_images(mut input: ImagePrompt) -> Vec<u8> {
             if !blocks.is_empty() {
                 blocks.push(',')
             }
+            blocks.push_str(&format!(
+                "{{\"type\":\"text\",\"text\":{}}},",
+                serde_json::json!(format!("Image {path}"))
+            ));
             blocks.push_str("{\"type\":\"image\",\"mimeType\":\"");
             blocks.push_str(mime);
             blocks.push_str("\",\"data\":\"");
