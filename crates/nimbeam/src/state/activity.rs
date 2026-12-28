@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 #[derive(Default)]
 pub struct Activity {
     pub open: HashSet<u64>,
@@ -78,10 +79,23 @@ pub fn step_text(call: &Tool) -> String {
         code = format!("Exit code {}", call.code);
         lines.push(&code)
     }
-    if !call.output.is_empty() {
-        lines.push(&call.output)
+    let output = redrawn(&call.output);
+    if !output.is_empty() {
+        lines.push(&output)
     }
     lines.join("\n")
+}
+
+/// Keeps the last state of lines that a progress bar drew over.
+fn redrawn(text: &str) -> Cow<'_, str> {
+    if !text.contains('\r') {
+        return text.into();
+    }
+    text.split('\n')
+        .map(|line| line.rsplit('\r').find(|s| !s.is_empty()).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into()
 }
 pub fn step_tree(t: &Thread, log: &ToolLog, query: &str) -> Steps {
     let mut rows = Steps::default();

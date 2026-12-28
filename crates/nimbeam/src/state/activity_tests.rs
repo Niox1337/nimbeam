@@ -15,6 +15,8 @@ fn a_folded_group_keeps_failures_visible_and_find_reveals_its_output() {
     let other = log.details.entry(2).or_default();
     other.code = 2;
     other.done = true;
+    other.output = " 1%\r100%\r\nok".into();
+    assert_eq!(step_text(other), "Exit code 2\n100%\nok");
     let rows = step_tree(t, log, "");
     assert!(rows.keep.contains(&2) && !rows.keep.contains(&1));
     s.update(Msg::Activity(ActivityMsg::Fold(1)));
