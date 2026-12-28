@@ -190,10 +190,9 @@ impl Pty {
         if self.all.load(Ordering::Relaxed) {
             // SAFETY: job handle is owned and open.
             unsafe { TerminateJobObject(self.job.as_raw_handle() as HANDLE, 1) };
-        } else {
-            // SAFETY: process handle is owned and open.
-            unsafe { TerminateProcess(self.process.as_raw_handle() as HANDLE, 1) };
         }
+        // SAFETY: process handle is owned and open.
+        unsafe { TerminateProcess(self.process.as_raw_handle() as HANDLE, 1) };
     }
 
     pub fn try_wait(&self) -> Option<(i32, Option<u8>)> {

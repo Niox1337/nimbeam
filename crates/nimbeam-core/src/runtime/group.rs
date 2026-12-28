@@ -8,12 +8,15 @@ use std::{
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 #[cfg(unix)]
-use std::sync::Mutex;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::*;
 
 #[derive(Clone)]
-pub(super) struct Group {
+pub(crate) struct Group {
     #[cfg(unix)]
     pid: Arc<Mutex<Option<i32>>>,
     #[cfg(windows)]
@@ -21,7 +24,7 @@ pub(super) struct Group {
 }
 
 impl Group {
-    pub(super) fn spawn(cmd: &mut Command) -> io::Result<(Self, Child)> {
+    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Self, Child)> {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -74,15 +77,12 @@ impl Group {
         }
     }
 
-    pub(super) fn abort(&self) {
+    pub(crate) fn abort(&self) {
         #[cfg(unix)]
         {
             let mut id = self.pid.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(pid) = id.take() {
-                // SAFETY: The group leader cannot be reaped until this signal has been sent.
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                }
+                end_tree(pid)
             }
         }
         #[cfg(windows)]
@@ -92,7 +92,7 @@ impl Group {
         }
     }
 
-    pub(super) fn reap(
+    pub(crate) fn reap(
         &self,
         child: Child,
         done: impl FnOnce(Option<i32>) + Send + 'static,
@@ -107,6 +107,86 @@ impl Group {
         })?;
         Ok(())
     }
+}
+
+/// Ends a group with everything its leader has started, also in groups of its own.
+/// The caller keeps the leader from being reaped.
+#[cfg(unix)]
+fn end_tree(leader: i32) {
+    let mut found = vec![leader];
+    let mut i = 0;
+    while let Some(&pid) = found.get(i) {
+        // SAFETY: A stopped parent does not reap the processes found here.
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+        found.extend(children(pid));
+        i += 1
+    }
+    let end = |pid| {
+        // SAFETY: The call only sends a signal.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    };
+    found.iter().for_each(|&pid| end(pid));
+    // A process that was starting another one still finishes that, and the new one is in its group.
+    let until = Instant::now() + Duration::from_millis(200);
+    for pid in found {
+        while !ended(pid) && Instant::now() < until {
+            thread::sleep(Duration::from_micros(100))
+        }
+        end(-pid)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ended(pid: i32) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of_val(&info) as i32;
+    // SAFETY: The pointer and the size describe the structure, which is read only when filled.
+    unsafe {
+        let at = info.as_mut_ptr().cast();
+        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, at, size) != size
+            || info.assume_init().pbi_status == libc::SZOMB
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn ended(pid: i32) -> bool {
+    status(pid).is_none_or(|(state, _)| matches!(&*state, "Z" | "X"))
+}
+
+/// The state and the parent of a process.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn status(pid: i32) -> Option<(String, i32)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // They follow the name in brackets.
+    let (_, rest) = stat.rsplit_once(')')?;
+    let mut parts = rest.split_whitespace();
+    Some((parts.next()?.into(), parts.next()?.parse().ok()?))
+}
+
+#[cfg(target_os = "macos")]
+fn children(pid: i32) -> Vec<i32> {
+    let mut all = vec![0; 256];
+    loop {
+        let size = std::mem::size_of_val(&all[..]) as i32;
+        // SAFETY: The pointer and the size describe the vector.
+        let count = unsafe { libc::proc_listchildpids(pid, all.as_mut_ptr().cast(), size) };
+        let count = count.max(0) as usize;
+        if count < all.len() {
+            all.truncate(count);
+            // Zero and negative numbers name groups in `kill`.
+            all.retain(|&pid| pid > 1);
+            return all;
+        }
+        all.resize(all.len() * 2, 0)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn children(pid: i32) -> Vec<i32> {
+    let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    let ids = all.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+    ids.filter(|&id| status(id).is_some_and(|(_, parent)| parent == pid))
+        .collect()
 }
 
 struct Pending {
@@ -149,5 +229,31 @@ impl Drop for Pending {
             self.group.abort();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read},
+        process::Stdio,
+    };
+
+    #[test]
+    fn a_command_in_a_group_of_its_own_ends_with_its_agent() {
+        // With job control, each command in the background gets a group of its own.
+        let script = "set -m; sh -c 'echo up; sleep 300' & wait";
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]).stdout(Stdio::piped());
+        let (group, mut child) = Group::spawn(&mut cmd).unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        out.read_line(&mut String::new()).unwrap();
+        group.reap(child, |_| ()).unwrap();
+        group.abort();
+        // The output ends once no process holds it any more.
+        let (send, ended) = std::sync::mpsc::channel();
+        thread::spawn(move || send.send(out.read_to_end(&mut Vec::new()).is_ok()));
+        assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 }

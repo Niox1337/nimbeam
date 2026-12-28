@@ -43,12 +43,13 @@ pub(super) fn test_git(dir: &str) -> Repository {
     Repository {
         git,
         cwd: dir.to_owned(),
-        reader: false,
+        asked: false,
+        staging: None,
     }
 }
 
 pub(super) fn git(dir: &str, args: &[&str]) -> std::result::Result<String, GitError> {
-    let result = test_git(dir).output(args, false, u64::MAX)?;
+    let result = test_git(dir).output(args, "", false, None)?;
     String::from_utf8(result.stdout).map_err(|_| GitError::access(dir))
 }
 

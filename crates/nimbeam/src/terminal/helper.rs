@@ -479,8 +479,6 @@ impl Helper {
             argv0: &argv0,
             args: &args,
             cwd,
-            #[cfg(unix)]
-            require_cwd: false,
             env: &env,
             size,
             #[cfg(windows)]

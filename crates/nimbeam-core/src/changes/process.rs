@@ -1,7 +1,7 @@
 use super::{GitError, Repository};
 use nimbeam_git::{
     git::{OPERATION_TIMEOUT, find_root},
-    process::{self, MAX_OUTPUT, RunError},
+    process::{self, MAX_OUTPUT, Output, RunError},
 };
 use std::{
     ffi::OsStr,
@@ -26,7 +26,11 @@ impl Repository {
     fn build_command(&self, args: &[impl AsRef<OsStr>], index: &str) -> Command {
         let cwd = Path::new(&self.cwd);
         let mut cmd = if let Some(root) = find_root(cwd) {
-            self.git.command_in(&root, cwd, false)
+            if self.asked {
+                self.git.command_with_hooks(&root, cwd)
+            } else {
+                self.git.command_in(&root, cwd, false)
+            }
         } else {
             let mut cmd = self.git.at(cwd);
             cmd.env("GIT_OPTIONAL_LOCKS", "0")
@@ -45,8 +49,9 @@ impl Repository {
         if !index.is_empty() {
             cmd.env("GIT_INDEX_FILE", index);
         }
-        if self.reader {
-            cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        if let Some((folder, known)) = &self.staging {
+            cmd.env("GIT_OBJECT_DIRECTORY", folder)
+                .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", known);
         }
         cmd.args(args).stderr(Stdio::piped());
         cmd
@@ -88,19 +93,23 @@ impl Repository {
         match result {
             Ok((status, _)) => Ok(Some(status)),
             Err(_) if stopped.load(Ordering::Relaxed) => Ok(None),
-            Err(RunError::Timeout | RunError::TooLarge) => Ok(None),
+            Err(RunError::Timeout) => Err(GitError::new("Reading the changes took too long.")),
+            Err(RunError::TooLarge) => Err(GitError::new("There are too many changes to read.")),
             Err(RunError::Spawn(_)) => Err(self.access_error()),
         }
     }
 
+    /// Runs git and returns what it wrote. More than `limit` bytes are marked as truncated, and
+    /// without a limit they are an error.
     pub(super) fn output(
         &self,
         args: &[impl AsRef<OsStr>],
+        index: &str,
         extra: bool,
-        limit: u64,
+        limit: Option<u64>,
     ) -> Result<BytesOutput, GitError> {
-        let mut cmd = self.build_command(args, "");
-        let cap = limit.min(MAX_OUTPUT as u64) as usize;
+        let mut cmd = self.build_command(args, index);
+        let cap = limit.map_or(MAX_OUTPUT, |limit| limit as usize);
         match process::run_limited(&mut cmd, OPERATION_TIMEOUT, cap) {
             Ok(out) => {
                 if !(out.status.success() || extra && out.status.code() == Some(1)) {
@@ -117,10 +126,12 @@ impl Repository {
                     truncated: false,
                 })
             }
-            Err(RunError::TooLarge | RunError::Timeout) => Ok(BytesOutput {
+            Err(RunError::TooLarge) if limit.is_some() => Ok(BytesOutput {
                 stdout: Vec::new(),
                 truncated: true,
             }),
+            Err(RunError::TooLarge) => Err(GitError::new("There are too many changes to read.")),
+            Err(RunError::Timeout) => Err(GitError::new("Reading the changes took too long.")),
             Err(RunError::Spawn(_)) => Err(self.access_error()),
         }
     }
@@ -135,39 +146,58 @@ impl Repository {
         index: &str,
         timeout: Option<Duration>,
     ) -> Result<String, GitError> {
+        read_text(args, self.execute(args, index, Vec::new(), timeout)?)
+    }
+
+    /// Runs git with `input` and returns what it wrote, also when it failed.
+    pub(super) fn execute(
+        &self,
+        args: &[&str],
+        index: &str,
+        input: Vec<u8>,
+        timeout: Option<Duration>,
+    ) -> Result<Output, GitError> {
         let mut cmd = self.build_command(args, index);
         let limit = timeout.unwrap_or(OPERATION_TIMEOUT);
-        let out = match process::run(&mut cmd, Vec::new(), limit) {
-            Ok(out) => out,
-            Err(RunError::Spawn(_) | RunError::TooLarge) => return Err(self.access_error()),
-            Err(RunError::Timeout) => {
-                return Err(GitError::new(if timeout.is_some() {
-                    "Checkpoint timed out.".to_owned()
-                } else {
-                    format!(
-                        "Git could not finish {}.",
-                        args.first().copied().unwrap_or_default()
-                    )
-                }));
-            }
-        };
-        let mut stdout = String::from_utf8(out.stdout)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-        if !out.status.success() {
-            let message = format!("{}\n{stdout}", String::from_utf8_lossy(&out.stderr));
-            let message = message.trim();
-            return Err(if message.is_empty() {
-                GitError::new(format!(
+        process::run(&mut cmd, input, limit).map_err(|e| match e {
+            RunError::Spawn(_) | RunError::TooLarge => self.access_error(),
+            RunError::Timeout => GitError::new(if timeout.is_some() {
+                "Checkpoint timed out.".to_owned()
+            } else {
+                format!(
                     "Git could not finish {}.",
                     args.first().copied().unwrap_or_default()
-                ))
-            } else {
-                GitError::new(message)
-            });
-        }
-        if stdout.ends_with('\n') {
-            stdout.pop();
-        }
-        Ok(stdout)
+                )
+            }),
+        })
     }
+}
+
+/// The text a successful command wrote, or its message as an error.
+pub(super) fn read_text(args: &[&str], out: Output) -> Result<String, GitError> {
+    let mut stdout = String::from_utf8(read_bytes(args, out)?)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    if stdout.ends_with('\n') {
+        stdout.pop();
+    }
+    Ok(stdout)
+}
+
+pub(super) fn read_bytes(args: &[&str], out: Output) -> Result<Vec<u8>, GitError> {
+    if !out.status.success() {
+        let text = String::from_utf8_lossy;
+        let message = format!("{}\n{}", text(&out.stderr), text(&out.stdout));
+        let message = message.trim();
+        return Err(if message.is_empty() {
+            GitError::new(format!(
+                "Git could not finish {}.",
+                args.first().copied().unwrap_or_default()
+            ))
+        } else if message.starts_with("fatal: not a git repository") {
+            GitError::new("This folder is not a Git repository.")
+        } else {
+            GitError::new(message)
+        });
+    }
+    Ok(out.stdout)
 }

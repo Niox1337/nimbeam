@@ -1,6 +1,8 @@
-use super::{Change, Comparison, GitError, Repository};
+use super::{Change, Comparison, GitError, Repository, reader};
+use crate::remote::{Call, there};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct DiffHit {
     pub file: u64,
     pub line: u64,
@@ -8,6 +10,29 @@ pub struct DiffHit {
 }
 
 pub(super) const PATCH_LIMIT: u64 = 1_000_000;
+
+/// Finds an ASCII-lowercased needle in files, of which the first has the number `first`.
+pub fn search_changes(
+    folder: &str,
+    c: &Comparison,
+    needle: &str,
+    first: u64,
+    files: &[Change],
+) -> Result<Vec<DiffHit>, GitError> {
+    let here = || {
+        let repo = reader(folder)?;
+        let mut hits = Vec::new();
+        for (k, file) in (first..).zip(files) {
+            repo.search_change(c, file, k, needle, &mut hits)?
+        }
+        Ok(hits)
+    };
+    there(
+        folder,
+        || Call::Find(c.clone(), needle.into(), first, files.to_vec()),
+        here,
+    )?
+}
 
 impl Repository {
     /// The caller supplies an ASCII-lowercased needle and receives byte offsets.

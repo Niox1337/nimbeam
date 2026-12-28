@@ -4,7 +4,6 @@ use super::*;
 #[cfg(unix)]
 use fixtures::fixture_command;
 use fixtures::{init_repo, remove_repo, set_identity};
-use std::ffi::OsString;
 
 mod discover;
 pub(super) mod fixtures;
@@ -232,7 +231,7 @@ fn untrusted_repository_commands_do_not_run() {
     init_repo(&root);
     set_identity(&root, "t", "t@t");
     std::fs::write(root.join(".gitattributes"), "*.t filter=x\n").unwrap();
-    std::fs::write(root.join("a.t"), "hi\n").unwrap();
+    std::fs::write(root.join("a.t"), "hi").unwrap();
     sh(&["add", "."]);
     sh(&["commit", "-q", "-m", "a"]);
     let marker = root.join("ran");
@@ -249,7 +248,7 @@ fn untrusted_repository_commands_do_not_run() {
     let read = |args: &[&str]| git.run(git.command(&root).args(args), SHOW_TIMEOUT);
     let filtered = ["cat-file", "--filters", "HEAD:a.t"];
     read(&["status", "--porcelain"]).unwrap();
-    assert_eq!(read(&filtered).unwrap(), b"hi\n");
+    assert_eq!(read(&filtered).unwrap(), b"hi");
     assert!(!marker.exists());
     let risks = git.untrusted(&root).expect("should be untrusted");
     assert_eq!(risks.filters, ["x"]);

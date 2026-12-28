@@ -6,12 +6,23 @@ impl Git {
     /// 推送本地分支 `branch`（不必是当前分支）。
     pub fn push_branch(&self, root: &Path, branch: &str, publish: bool) -> Result<(), String> {
         let (remote, target) = self.branch_destination(root, branch, publish)?;
+        self.push_to(root, branch, (&remote, &target), publish)
+    }
+
+    /// 推送本地分支 `branch` 到指定的（远程，完整的目标引用）。
+    pub fn push_to(
+        &self,
+        root: &Path,
+        branch: &str,
+        (remote, target): (&str, &str),
+        publish: bool,
+    ) -> Result<(), String> {
         let source = format!("refs/heads/{branch}");
         if remote.starts_with('-') || target.starts_with('-') {
             return Err("This repository has no remote configured".to_owned());
         }
         let destination = match target.starts_with("refs/") {
-            true => target.clone(),
+            true => target.to_owned(),
             false => format!("refs/heads/{target}"),
         };
         let spec = format!("{source}:{destination}");
@@ -19,7 +30,7 @@ impl Git {
         if publish && target == source {
             args.push("--set-upstream");
         }
-        args.extend(["--end-of-options", &remote, &spec]);
+        args.extend(["--end-of-options", remote, &spec]);
         self.operate(root, &args)
     }
 

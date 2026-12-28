@@ -1,8 +1,9 @@
 use super::git::{GitError, Repository, SHARED_TRUST};
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path, sync::PoisonError};
 
 /// A repository whose own settings or hooks start programs, as the user has to see it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Untrusted {
     pub root: String,
     pub items: Vec<String>,
@@ -48,6 +49,20 @@ fn note(root: &str, fingerprint: u64) {
 pub fn load_trusted(data: &str) {
     for (root, fingerprint) in read_trusted(data) {
         note(&root, fingerprint)
+    }
+}
+
+/// The repositories on a host that the user trusts, with their paths there.
+pub(crate) fn trusted_on(host: &crate::Target) -> Vec<(String, u64)> {
+    let all = read_trusted(&crate::data_dir()).into_iter();
+    all.filter(|(root, _)| crate::host_of(root).as_ref() == Some(host))
+        .map(|(root, fingerprint)| (crate::own_path(&root).into_owned(), fingerprint))
+        .collect()
+}
+
+pub(crate) fn trust_all(repositories: &[(String, u64)]) {
+    for (root, fingerprint) in repositories {
+        note(root, *fingerprint)
     }
 }
 

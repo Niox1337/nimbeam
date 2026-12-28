@@ -1,6 +1,6 @@
 //! Interactive terminal operations: input, paste, copy, search, resizing, and links.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use winc_pty::input;
@@ -8,7 +8,7 @@ use winc_pty::protocol::{Frame, Line, Size, ToHelper};
 
 use super::find::TermFind;
 use super::link::{LinkTarget, TermLink, link_at};
-use super::tab::{Point, Selection, TermTab, Unit};
+use super::tab::{Point, Selection, TabEnd, TermTab, Unit};
 use super::{
     ConversationGroup, INPUT_CHUNK, PendingPaste, PendingSpawn, REQUEST_LINES, RESIZE_SETTLE,
     RESIZE_WAIT, Request, Terminals, earliest, folder_exists,
@@ -46,6 +46,23 @@ impl Terminals {
         self.pending_paste = None;
         self.link = None;
         self.pointed = None;
+        self.bump();
+    }
+
+    /// Moves a tab before the one at `before`, or to the end.
+    pub(crate) fn move_tab(&mut self, conversation: u64, id: u16, before: usize) {
+        let Some(group) = self.groups.get_mut(&conversation) else {
+            return;
+        };
+        let active = group.active_tab().map(|t| t.id);
+        let Some(from) = group.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let tab = group.tabs.remove(from);
+        let to = before - usize::from(before > from);
+        group.tabs.insert(to.min(group.tabs.len()), tab);
+        let active = group.tabs.iter().position(|t| Some(t.id) == active);
+        group.active = active.unwrap_or_default();
         self.bump();
     }
 
@@ -227,74 +244,34 @@ impl Terminals {
     }
 
     pub(crate) fn restart_active(&mut self, conversation: u64) {
-        if self.crashed {
-            self.crashed = false;
-            let entries: Vec<(u64, PathBuf, Vec<_>, usize)> = self
-                .groups
-                .iter_mut()
-                .map(|(&conv, g)| {
-                    let cwds = g.tabs.drain(..).map(|t| (t.cwd, t.service)).collect();
-                    let active = g.active;
-                    g.active = 0;
-                    (conv, g.folder.clone(), cwds, active)
-                })
-                .collect();
-            for (conv, folder, cwds, _active) in entries {
-                if cwds.is_empty() {
-                    self.want.push(PendingSpawn {
-                        conversation: conv,
-                        folder,
-                        insert_at: None,
-                        service: None,
-                    });
-                } else {
-                    for (cwd, service) in cwds {
-                        let dir = if cwd.is_empty() {
-                            folder.clone()
-                        } else {
-                            super::bytes_path(&cwd)
-                        };
-                        self.want.push(PendingSpawn {
-                            conversation: conv,
-                            folder: dir,
-                            insert_at: None,
-                            service,
-                        });
-                    }
-                }
-            }
-            self.ensure_helper();
-            self.flush_spawns();
-            self.bump();
-            return;
-        }
         let Some(group) = self.groups.get(&conversation) else {
             return;
         };
-        let index = group.active;
-        let Some(tab) = group.tabs.get(index) else {
+        let Some(tab) = group.active_tab().filter(|tab| self.can_restart(tab)) else {
             return;
         };
-        let old_id = tab.id;
-        let dir = if tab.cwd.is_empty() {
-            group.folder.clone()
-        } else {
-            super::bytes_path(&tab.cwd)
-        };
-        self.want.push(PendingSpawn {
-            conversation,
-            folder: dir,
-            insert_at: Some(index),
-            service: tab.service.clone(),
-        });
+        let replaces = Some(tab.id);
+        if self.want.iter().all(|w| w.replaces != replaces) {
+            let folder = if tab.cwd.is_empty() {
+                group.folder.clone()
+            } else {
+                super::bytes_path(&tab.cwd)
+            };
+            self.want.push(PendingSpawn {
+                conversation,
+                folder,
+                replaces,
+                service: tab.service.clone(),
+            });
+        }
         self.ensure_helper();
         self.flush_spawns();
-        if let Some(group) = self.groups.get(&conversation)
-            && let Some(old_pos) = group.tabs.iter().position(|t| t.id == old_id)
-        {
-            self.close_tab(conversation, old_pos);
-        }
         self.bump();
+    }
+
+    /// Whether Enter starts the program of an ended tab again. A command that was cut off stays ended.
+    pub(crate) fn can_restart(&self, tab: &TermTab) -> bool {
+        tab.service.is_none() || !self.crashed && tab.ended != Some(TabEnd::Disconnected)
     }
 
     pub(crate) fn set_focus(&mut self, conversation: u64, focused: bool) {
@@ -560,8 +537,9 @@ impl Terminals {
             let group = self.groups.get(&conversation)?;
             let tab = group.active_tab()?;
             let root = (!group.folder.as_os_str().is_empty()).then_some(group.folder.as_path());
-            let (start, end, target) =
-                link_at(tab, point.line, point.col, root, held, &folder_exists)?;
+            let remote = nimbeam_core::is_remote(&group.folder.to_string_lossy());
+            let exists = |path: &Path| !remote && folder_exists(path);
+            let (start, end, target) = link_at(tab, point.line, point.col, root, held, &exists)?;
             Some(TermLink {
                 tab: tab.id,
                 line: point.line,

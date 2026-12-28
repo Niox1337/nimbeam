@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use nimbeam_core::percent_decode;
+
 use super::locate::{location_across, parse_anchor, position, split_position, url_across};
 use super::tab::{TermTab, cells_text};
 use winc_pty::protocol::Line;
@@ -64,26 +66,6 @@ fn file_url_target((path, pos): FileLocation) -> Option<LinkTarget> {
 
 fn drive_path(text: &str) -> bool {
     matches!(text.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(b) = text
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(b);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 const WRAP_ROWS: usize = 128;

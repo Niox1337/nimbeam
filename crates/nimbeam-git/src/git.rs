@@ -3,7 +3,7 @@
 //! 只调用 `git` 命令，不链接 Git 的库，用户的 hooks、全局配置、凭据助手都仍然生效；界面线程不调用这
 //! 里的函数。仓库自己的配置（`.git/config`、hooks）可能来自不可信的压缩包或共享盘，可以指定 `git`
 //! 要运行的命令：用户信任该仓库（[`Git::trust`]）之前不运行 fsmonitor 和过滤器，会改动仓库的操作一
-//! 律拒绝，依据见 [`Risks`]。
+//! 律拒绝，依据见 [`Risks`]。hooks 只由用户要求的操作（提交、推送、切换）运行。
 
 mod commit;
 mod discover;
@@ -23,7 +23,7 @@ pub use trust::*;
 use parse::*;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -177,7 +177,7 @@ impl Git {
     fn operate<S: AsRef<OsStr>>(&self, root: &Path, args: &[S]) -> Result<(), String> {
         self.require_trust(root)?;
         let online = online(args.iter().map(AsRef::as_ref));
-        let mut command = self.command_with(root, online);
+        let mut command = self.build(root, root, online, true);
         command.args(args);
         self.finish(&mut command, Vec::new(), OPERATION_TIMEOUT)
     }
@@ -210,7 +210,17 @@ impl Git {
     }
 
     /// Build a git command running in `cwd` with trust evaluated for repository `root`.
+    /// It starts no hooks.
     pub fn command_in(&self, root: &Path, cwd: &Path, online: bool) -> Command {
+        self.build(root, cwd, online, false)
+    }
+
+    /// Build a command as [`Git::command_in`] does, with the hooks of a trusted repository.
+    pub fn command_with_hooks(&self, root: &Path, cwd: &Path) -> Command {
+        self.build(root, cwd, false, true)
+    }
+
+    fn build(&self, root: &Path, cwd: &Path, online: bool, hooks: bool) -> Command {
         let mut command = self.at(cwd);
         command
             .env("GIT_OPTIONAL_LOCKS", "0")
@@ -218,11 +228,23 @@ impl Git {
             .env("GIT_EDITOR", ":")
             .env("GIT_SEQUENCE_EDITOR", ":")
             .args(["-c", "log.showSignature=false"]);
-        if let Some(risks) = self.untrusted(root) {
-            command.args(["-c", "core.fsmonitor=false"]);
+        let (risks, trusted) = self.known_risks(root);
+        if !hooks || !trusted {
+            // 文件之下不可能再有文件，以 `git` 程序自身为目录时找不到任何钩子。
+            let mut path = OsString::from("core.hooksPath=");
+            path.push(&self.program);
+            command.arg("-c").arg(path);
+            for name in &risks.hooks {
+                set_config(&mut command, ["hook.", ".enabled"], name, "false");
+            }
+            if !trusted || risks.monitored() {
+                command.args(["-c", "core.fsmonitor=false"]);
+            }
+        }
+        if !trusted {
             for name in &risks.filters {
-                for key in ["clean", "smudge", "process"] {
-                    command.arg("-c").arg(format!("filter.{name}.{key}="));
+                for key in [".clean", ".smudge", ".process"] {
+                    set_config(&mut command, ["filter.", key], name, "");
                 }
             }
             if !online {
@@ -257,6 +279,29 @@ impl Git {
             Err(e) => Err(describe(&e)),
         }
     }
+}
+
+/// 给 `command` 加上一项配置，`name` 写在键的两段之间。`-c` 在第一个 `=` 处分开键和值，名字里有
+/// `=` 时改用环境变量传递。
+fn set_config(command: &mut Command, [start, end]: [&str; 2], name: &OsStr, value: &str) {
+    let mut key = OsString::from(start);
+    key.push(name);
+    key.push(end);
+    if !name.as_encoded_bytes().contains(&b'=') {
+        key.push("=");
+        key.push(value);
+        command.arg("-c").arg(key);
+        return;
+    }
+    let count = command
+        .get_envs()
+        .find_map(|(name, value)| (name == "GIT_CONFIG_COUNT").then_some(value?.to_str()?))
+        .and_then(|count| count.parse::<usize>().ok())
+        .unwrap_or(0);
+    command
+        .env(format!("GIT_CONFIG_KEY_{count}"), key)
+        .env(format!("GIT_CONFIG_VALUE_{count}"), value)
+        .env("GIT_CONFIG_COUNT", (count + 1).to_string());
 }
 
 const ONLINE: [&str; 6] = ["fetch", "pull", "push", "clone", "ls-remote", "remote"];

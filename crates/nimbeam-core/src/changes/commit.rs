@@ -1,8 +1,14 @@
-use super::{Change, GitError, Repository, diff::sections, git::TempFile};
+use super::{
+    Change, GitError, Repository,
+    diff::sections,
+    git::TempFile,
+    process::{read_bytes, read_text},
+};
 use nimbeam_git::git::Operation;
+use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::Path};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Selection {
     pub(super) path: String,
     pub(super) fingerprint: String,
@@ -17,10 +23,12 @@ impl Change {
     }
 }
 
-pub(super) fn selected<'a>(mut args: Vec<&'a str>, files: &'a [Selection]) -> Vec<&'a str> {
-    args.push("--");
-    args.extend(files.iter().map(|f| f.path.as_str()));
-    args
+/// The options that let git read paths from its input.
+const LISTED: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+pub(super) fn selected(files: &[Selection]) -> Vec<u8> {
+    let paths: Vec<_> = files.iter().map(|f| f.path.as_bytes()).collect();
+    paths.join(&0)
 }
 
 pub(super) fn matches_review(files: &[Selection], diff: &[u8]) -> bool {
@@ -82,40 +90,36 @@ impl Repository {
             &["read-tree", if head.is_empty() { "--empty" } else { head }],
             index,
         )?;
-        self.run(&selected(vec!["add", "-A"], files), index)?;
-        let mut diff = self.run(
-            &[
-                "-c",
-                "core.quotepath=off",
-                "-c",
-                "diff.suppressBlankEmpty=false",
-                "--no-pager",
-                "diff",
-                "--cached",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-relative",
-                "--src-prefix=a/",
-                "--dst-prefix=b/",
-                "-U3",
-                "--no-renames",
-                "--full-index",
-            ],
-            index,
-        )?;
-        diff.push('\n');
-        if !matches_review(files, diff.as_bytes()) {
+        let add = ["add", "-A", LISTED[0], LISTED[1]];
+        read_text(&add, self.execute(&add, index, selected(files), None)?)?;
+        let args = [
+            "-c",
+            "core.quotepath=off",
+            "-c",
+            "diff.suppressBlankEmpty=false",
+            "--no-pager",
+            "diff",
+            "--cached",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-relative",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "-U3",
+            "--no-renames",
+            "--submodule=short",
+            "--full-index",
+        ];
+        let diff = read_bytes(&args, self.execute(&args, index, Vec::new(), None)?)?;
+        if !matches_review(files, &diff) {
             return Err(GitError::new(
                 "The files changed. Review the changes again.",
             ));
         }
         drop(diff);
         // Publish the locked index only after the hooks and signing succeed.
-        let real = self.run(
-            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-            "",
-        )?;
+        let [real, _] = self.git_paths(0)?;
         let lock = format!("{real}.lock");
         fs::File::create_new(&lock).map_err(|_| GitError::access(&lock))?;
         let guard = TempFile { path: lock };
@@ -131,7 +135,8 @@ impl Repository {
             self.run(&["read-tree", "--empty"], lock)?;
         }
         let before = self.run(&["write-tree"], lock)?;
-        self.run(&selected(vec!["reset", "-q", &tree], files), lock)?;
+        let reset = ["reset", "-q", LISTED[0], LISTED[1], &tree];
+        read_text(&reset, self.execute(&reset, lock, selected(files), None)?)?;
         let staged = self.run(
             &["diff", "--cached", "--no-renames", "--name-only", "-z"],
             "",

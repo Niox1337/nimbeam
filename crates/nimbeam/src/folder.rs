@@ -1,11 +1,10 @@
 use crate::*;
-use nimbeam_core::{EntryKind, runtime::locate};
-use std::{
-    collections::HashSet,
-    fs,
-    path::Path,
-    process::{Command, Stdio},
+use nimbeam_core::{
+    EntryKind, existing_links, file_names, is_remote, media, media_file, read_branch,
 };
+#[cfg(any(target_os = "macos", windows))]
+use std::process::Command;
+use std::{collections::HashSet, fs, path::Path};
 
 pub fn web(link: &str) -> bool {
     web_host(link).is_some()
@@ -38,40 +37,20 @@ pub fn web_host(link: &str) -> Option<&str> {
     }
     (!host.is_empty()).then_some(host)
 }
-pub fn local_file(folder: &str, link: &str) -> Option<String> {
-    if folder.is_empty() || link.is_empty() || link.starts_with("//") {
-        return None;
-    }
-    let name = if let Some((path, line)) = link.split_once(':') {
-        if path.is_empty() || line.is_empty() || !line.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        path
-    } else {
-        link
-    };
-    #[cfg(windows)]
-    if Path::new(name).has_root() {
-        return None;
-    }
-    let root = fs::canonicalize(folder).ok()?;
-    let path = root.join(name).canonicalize().ok()?;
-    if path == root || !path.starts_with(&root) {
-        return None;
-    }
-    let name = plain(path.to_str()?);
-    (path.is_file() || path.is_dir() && bundle(name)).then(|| name.into())
-}
 pub fn viewable(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
-        .is_some_and(|s| {
-            matches!(
-                s.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "pdf"
-            )
-        })
+        .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
+        || media(path).is_some()
+}
+fn open_default(path: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    return gio_open(path);
+    #[cfg(windows)]
+    return open_document(path);
+    #[cfg(target_os = "macos")]
+    return open_with(path, "", false);
 }
 fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
     if let Destination::Link(url) = &dest
@@ -104,18 +83,13 @@ fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
                 return reveal(&path);
             }
             if matches!(dest, Destination::DefaultApp(_)) || viewable(&path) {
-                #[cfg(target_os = "linux")]
-                return gio_open(&path);
-                #[cfg(windows)]
-                return open_document(&path);
-                #[cfg(target_os = "macos")]
-                return open_with(&path, "", false);
+                return open_default(&path);
             }
             text = true
         }
         Destination::Finder => return reveal(&path),
         Destination::Terminal => return open_terminal(&path),
-        Destination::Editor => {}
+        Destination::Editor | Destination::Copy(_) => {}
     }
     open_with(&path, editor, text)
 }
@@ -203,31 +177,23 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             s.notice = "Could not open config.json.".into()
         }
     }
+    let page = |dest: &mut Destination| matches!(dest, Destination::Link(link) if web(link));
+    if let Some(dest) = s.reading.open.take_if(page)
+        && !enqueue(running, notify, None, move || {
+            if launch("", "", dest) {
+                Done
+            } else {
+                Notice("Could not open the item.")
+            }
+        })
+    {
+        s.notice = "Could not open the item.".into()
+    }
     if let Some(i) = s.at() {
-        if s.reading.refresh {
+        if s.reading.refresh && !is_cut_off(&s.stage.threads[i].folder) {
             let folder = s.stage.threads[i].folder.clone();
             if !enqueue(running, notify, s.current, move || {
-                let Some(git) = locate("git") else {
-                    return Branch(String::new());
-                };
-                let mut command = Command::new(git);
-                #[cfg(windows)]
-                std::os::windows::process::CommandExt::creation_flags(
-                    &mut command,
-                    windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-                );
-                match command
-                    .args(["-C", &folder, "symbolic-ref", "--short", "-q", "HEAD"])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null())
-                    .output()
-                {
-                    Ok(out) if out.status.success() => {
-                        Branch(String::from_utf8_lossy(&out.stdout).trim().into())
-                    }
-                    Ok(_) => Branch(String::new()),
-                    Err(_) => Notice("Could not read the Git branch."),
-                }
+                read_branch(&folder).map_or(Notice("Could not read the Git branch."), Branch)
             }) {
                 s.notice = "Could not read the Git branch.".into()
             }
@@ -252,21 +218,35 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             }
         }
         if let Some(dest) = s.reading.open.take() {
-            let folder = s.stage.threads[i].folder.clone();
+            let t = &s.stage.threads[i];
+            let folder = match dest {
+                Destination::Copy(p) => t.part_folder(p).to_owned(),
+                _ => t.folder.clone(),
+            };
+            let remote = is_remote(&folder);
             let app = s.settings.prefs.editor.clone();
             if !enqueue(running, notify, s.current, move || {
                 if let Destination::Link(link) = &dest
-                    && !web(link)
-                    && let Some(path) = local_file(&folder, link)
-                    && !viewable(&path)
-                    && !bundle(&path)
+                    && media(link).is_some()
+                {
+                    if media_file(&folder, link).is_some_and(|path| open_default(&path)) {
+                        Done
+                    } else {
+                        Notice("Could not open the item.")
+                    }
+                } else if let Destination::Link(link) = &dest
+                    && (remote
+                        || local_file(&folder, link)
+                            .is_some_and(|path| !viewable(&path) && !bundle(&path)))
                 {
                     let mut f = Box::<FilePanel>::default();
-                    if open_local(&mut f, &folder, link, &path) {
+                    if open_file(&mut f, &folder, link) {
                         Opened(f)
                     } else {
                         Notice("Could not read the file.")
                     }
+                } else if remote {
+                    Notice("This folder is on another computer.")
                 } else if launch(&folder, &app, dest) {
                     Done
                 } else {
@@ -317,27 +297,20 @@ pub fn index_files(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         return;
     }
     let folder = t.folder.clone();
+    if is_cut_off(&folder) {
+        return;
+    }
     let _ = enqueue(running, notify, s.current, move || {
         let mut files = Files::default();
-        if refresh && let Ok(items) = fs::read_dir(&folder) {
-            for item in items.flatten() {
-                if let Ok(name) = item.file_name().into_string()
-                    && let Ok(kind) = item.file_type()
-                    && (kind.is_file() || kind.is_symlink() || kind.is_dir() && bundle(&name))
-                {
-                    files.names.insert(name);
-                }
-            }
+        if refresh {
+            files.names = file_names(&folder)
         }
-        for name in names {
-            if refresh && !name.contains(['/', ':']) && !files.names.contains(&name) {
-                continue;
-            }
-            if local_file(&folder, &name).is_some() {
-                files.links.insert(name.clone());
-            }
-            files.checked.insert(name);
-        }
+        let checked = names
+            .into_iter()
+            .filter(|n| !refresh || n.contains(['/', ':']) || files.names.contains(n));
+        files.checked = checked.collect();
+        let names = files.checked.iter().cloned().collect();
+        files.links = existing_links(&folder, names).into_iter().collect();
         ResultItem::Indexed(files)
     });
 }

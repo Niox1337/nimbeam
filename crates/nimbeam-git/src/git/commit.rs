@@ -11,7 +11,7 @@ impl Git {
         index: &Path,
     ) -> Result<(), String> {
         self.require_trust(root)?;
-        let mut command = self.command(root);
+        let mut command = self.command_with_hooks(root, root);
         command
             .env("GIT_INDEX_FILE", index)
             .args(["commit", "--file=-", "--cleanup=whitespace"]);

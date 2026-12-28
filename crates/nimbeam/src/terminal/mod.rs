@@ -77,7 +77,8 @@ impl ConversationGroup {
 struct PendingSpawn {
     conversation: u64,
     folder: PathBuf,
-    insert_at: Option<usize>,
+    /// The ended tab whose place the new one takes.
+    replaces: Option<u16>,
     service: Option<Service>,
 }
 
@@ -97,6 +98,8 @@ pub struct Terminals {
     height: f32,
     scrollback: u32,
     pub(crate) error: Option<String>,
+    /// Why a terminal could not start.
+    pub(crate) failure: Option<String>,
     pub(crate) crashed: bool,
     theme: Option<Theme>,
     next_id: u16,
@@ -135,6 +138,7 @@ impl Terminals {
             height: DEFAULT_HEIGHT,
             scrollback: SCROLLBACK,
             error: None,
+            failure: None,
             crashed: false,
             theme: None,
             next_id: 0,
@@ -222,7 +226,6 @@ impl Terminals {
             self.send_blur_visible();
         }
         self.visible = Some(conversation);
-        self.take_focus = true;
         let has_tabs = self
             .groups
             .get(&conversation)
@@ -230,7 +233,7 @@ impl Terminals {
             || self.want.iter().any(|w| w.conversation == conversation);
         if has_tabs {
             if let Some(group) = self.groups.get_mut(&conversation)
-                && group.folder.as_os_str().is_empty()
+                && !folder.as_os_str().is_empty()
             {
                 group.folder = folder;
             }
@@ -273,7 +276,7 @@ impl Terminals {
         self.want.push(PendingSpawn {
             conversation,
             folder,
-            insert_at: None,
+            replaces: None,
             service: None,
         });
         self.ensure_helper();
@@ -283,7 +286,7 @@ impl Terminals {
 
     // Closes one tab of a conversation and stops the helper when no terminals remain.
     pub fn close_tab(&mut self, conversation: u64, index: usize) {
-        let (tab_id, empty) = {
+        let (tab, empty) = {
             let Some(group) = self.groups.get_mut(&conversation) else {
                 return;
             };
@@ -298,12 +301,10 @@ impl Terminals {
             if !empty && group.active >= group.tabs.len() {
                 group.active = group.tabs.len() - 1;
             }
-            (tab.id, empty)
+            (tab, empty)
         };
-        if let Some(client) = &self.client {
-            client.send(&ToHelper::Close { tab: tab_id });
-        }
-        self.forget_tab_state(tab_id);
+        self.want.retain(|w| w.replaces != Some(tab.id));
+        self.end_tab(&tab);
         if empty {
             self.groups.remove(&conversation);
             if self.visible == Some(conversation) {
@@ -319,10 +320,7 @@ impl Terminals {
         self.want.retain(|w| w.conversation != conversation);
         if let Some(group) = self.groups.remove(&conversation) {
             for tab in group.tabs {
-                if let Some(client) = &self.client {
-                    client.send(&ToHelper::Close { tab: tab.id });
-                }
-                self.forget_tab_state(tab.id);
+                self.end_tab(&tab)
             }
         }
         if self.visible == Some(conversation) {
@@ -373,6 +371,9 @@ impl Terminals {
 
     // Stops all terminals and waits for the helper process to terminate every shell.
     pub fn stop_all(&mut self) {
+        for tab in self.groups.values().flat_map(|group| &group.tabs) {
+            self.stop_children(tab)
+        }
         self.groups.clear();
         self.want.clear();
         self.requests.clear();
@@ -543,18 +544,29 @@ impl Terminals {
                 self.next_id = 1;
             }
             let id = self.next_id;
+            let run = pending.service.as_ref().map(|s| s.command.as_str());
+            let far = nimbeam_core::terminal_command(&pending.folder.to_string_lossy(), run);
+            let place = if far.is_some() {
+                std::env::home_dir().unwrap_or_default()
+            } else {
+                pending.folder.clone()
+            };
             let cwd = os_bytes(pending.folder.as_os_str());
-            let (program, args) = pending
-                .service
-                .as_ref()
-                .map_or_else(Default::default, |s| service_shell(&s.command));
+            let (program, args) = match (far, run) {
+                (Some((ssh, args)), _) => (
+                    Some(ssh.into_bytes()),
+                    args.into_iter().map(String::into_bytes).collect(),
+                ),
+                (None, Some(run)) => service_shell(run),
+                _ => Default::default(),
+            };
             if let Some(client) = &self.client {
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program,
                     args,
                     login: true,
-                    cwd: cwd.clone(),
+                    cwd: os_bytes(place.as_os_str()),
                     env: base_env.clone(),
                     scrollback: self.scrollback,
                     size,
@@ -566,7 +578,7 @@ impl Terminals {
             }
             let mut tab = TermTab::new(id, size);
             tab.cwd = cwd;
-            let quiet = pending.service.is_some();
+            let quiet = pending.service.as_ref().is_some_and(|s| s.title.is_none());
             tab.service = pending.service;
             let group =
                 self.groups
@@ -576,9 +588,11 @@ impl Terminals {
                         tabs: Vec::new(),
                         active: 0,
                     });
-            if let Some(at) = pending.insert_at.filter(|&at| at <= group.tabs.len()) {
-                group.tabs.insert(at, tab);
+            let same = |t: &TermTab| Some(t.id) == pending.replaces;
+            if let Some(at) = group.tabs.iter().position(same) {
+                let old = std::mem::replace(&mut group.tabs[at], tab);
                 group.active = at;
+                self.end_tab(&old);
             } else {
                 group.tabs.push(tab);
                 if quiet {
@@ -657,6 +671,7 @@ impl Terminals {
                                 .to_str()
                                 .is_some_and(|s| s.starts_with("\\\\") || s.starts_with("//"))
                             && let Some(tab) = self.tab_by_id_mut(id)
+                            && !nimbeam_core::is_remote(&String::from_utf8_lossy(&tab.cwd))
                         {
                             tab.cwd = path;
                         }
@@ -711,7 +726,7 @@ impl Terminals {
                     StartFailure::NotFound => format!("Shell not found: {program}"),
                     StartFailure::Refused => format!("Could not start {program}: {error}"),
                 };
-                self.error = Some(message);
+                self.failure = Some(message);
                 let mut target = None;
                 for (&conv, group) in &self.groups {
                     if let Some(idx) = group.tabs.iter().position(|t| t.id == id) {
@@ -737,6 +752,10 @@ impl Terminals {
         self.requests.clear();
         self.outputs.clear();
         self.resize_due = None;
+        self.want.retain(|w| w.service.is_none());
+        for tab in self.groups.values_mut().flat_map(|g| &mut g.tabs) {
+            tab.ended.get_or_insert(TabEnd::Disconnected);
+        }
         let has_tabs = self.groups.values().any(|g| !g.tabs.is_empty());
         self.crashed = has_tabs;
         if !has_tabs {
@@ -757,6 +776,25 @@ impl Terminals {
             self.link = None;
             self.pointed = None;
             self.pending_paste = None;
+        }
+    }
+
+    /// Ends the program of a tab that has left its group.
+    fn end_tab(&mut self, tab: &TermTab) {
+        self.stop_children(tab);
+        if let Some(client) = &self.client {
+            client.send(&ToHelper::Close { tab: tab.id });
+        }
+        self.forget_tab_state(tab.id);
+    }
+
+    /// Ends a service with every process it has started on Windows.
+    fn stop_children(&self, tab: &TermTab) {
+        if cfg!(windows)
+            && tab.service.is_some()
+            && let Some(client) = &self.client
+        {
+            client.send(&ToHelper::Stop { tab: tab.id });
         }
     }
 

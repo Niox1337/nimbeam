@@ -1,4 +1,4 @@
-//! Tabs that agents have started. They stay after their program has ended.
+//! Tabs that run one command line, started by an agent or the user. They stay after the program has ended.
 
 use std::path::PathBuf;
 
@@ -15,6 +15,8 @@ const OUTPUT_BYTES: usize = 16 << 10;
 pub struct Service {
     pub id: u32,
     pub command: String,
+    /// The name of a command the user started. Services of agents have none.
+    pub title: Option<String>,
 }
 
 /// A service as the rest of the window sees it.
@@ -23,7 +25,15 @@ pub struct ServiceRow {
     pub thread: u64,
     pub id: u32,
     pub command: String,
+    pub title: Option<String>,
     pub end: Option<TabEnd>,
+}
+
+impl ServiceRow {
+    /// Whether this is a run of a command the user started in a conversation.
+    pub fn runs(&self, thread: u64, command: &str) -> bool {
+        self.thread == thread && self.title.is_some() && self.command == command
+    }
 }
 
 /// The program and arguments that run a command line in the shell of the user.
@@ -47,16 +57,18 @@ pub(super) fn service_shell(command: &str) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
 }
 
 impl Terminals {
-    /// Runs a command in a new tab without showing it, in place of an ended run of the same command.
+    /// Runs a command in a new tab, in place of an ended run of the same command.
     pub fn start_service(&mut self, conversation: u64, folder: PathBuf, service: Service) {
-        let ended = self
-            .services()
-            .into_iter()
-            .find(|s| s.thread == conversation && s.end.is_some() && s.command == service.command);
+        let ended = self.services().into_iter().find(|s| {
+            s.thread == conversation
+                && s.end.is_some()
+                && s.command == service.command
+                && s.title.is_some() == service.title.is_some()
+        });
         self.want.push(PendingSpawn {
             conversation,
             folder,
-            insert_at: None,
+            replaces: None,
             service: Some(service),
         });
         self.ensure_helper();
@@ -72,16 +84,14 @@ impl Terminals {
             thread,
             id: service.id,
             command: service.command.clone(),
+            title: service.title.clone(),
             end,
         };
-        let crashed = self.crashed.then_some(TabEnd::Disconnected);
         let mut rows: Vec<_> = self
             .groups
             .iter()
             .flat_map(|(&thread, group)| group.tabs.iter().map(move |tab| (thread, tab)))
-            .filter_map(|(thread, tab)| {
-                Some(row(thread, tab.service.as_ref()?, tab.ended.or(crashed)))
-            })
+            .filter_map(|(thread, tab)| Some(row(thread, tab.service.as_ref()?, tab.ended)))
             .collect();
         rows.extend(
             self.want
@@ -168,4 +178,44 @@ fn tail(lines: &[Line]) -> String {
         .map_or(0, |(at, _)| at + 1);
     from = from.max(text.len().saturating_sub(OUTPUT_BYTES));
     text[text.ceil_char_boundary(from)..].into()
+}
+
+#[cfg(test)]
+#[test]
+fn a_restart_after_a_crash_never_runs_a_command_again() {
+    let missing = PathBuf::from("/nimbeam-no-such-helper");
+    let mut terminals = Terminals::with_helper(missing, vec![], std::sync::Arc::new(|| ()));
+    let size = terminals.last_size;
+    let tab = |id: u16, service: bool, ended| {
+        let mut tab = super::TermTab::new(id, size);
+        tab.ended = ended;
+        tab.service = service.then(|| Service {
+            id: id.into(),
+            command: "deploy".into(),
+            title: None,
+        });
+        tab
+    };
+    let exited = Some(TabEnd::Exited(0));
+    let group = |tabs| super::ConversationGroup {
+        folder: "/a".into(),
+        tabs,
+        active: 0,
+    };
+    let first = vec![
+        tab(1, false, None),
+        tab(2, true, None),
+        tab(3, true, exited),
+    ];
+    terminals.groups.insert(5, group(first));
+    terminals.groups.insert(6, group(vec![tab(4, false, None)]));
+    terminals.handle_helper_closed();
+    let ends: Vec<_> = terminals.services().iter().map(|s| s.end).collect();
+    assert_eq!(ends, [Some(TabEnd::Disconnected), exited]);
+    for index in [0, 1, 2, 0] {
+        terminals.select_tab(5, index);
+        terminals.restart_active(5);
+    }
+    let wanted = terminals.want.iter().map(|w| (w.replaces, &w.service));
+    assert_eq!(wanted.collect::<Vec<_>>(), [(Some(1), &None)]);
 }

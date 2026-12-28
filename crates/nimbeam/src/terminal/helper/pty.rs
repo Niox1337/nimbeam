@@ -41,10 +41,8 @@ pub struct Command<'a> {
     pub argv0: &'a [u8],
     /// 参数，不含 `argv[0]`（程序名）。
     pub args: &'a [Vec<u8>],
-    /// 工作目录。
+    /// 工作目录。无法进入时启动失败。
     pub cwd: &'a [u8],
-    /// 无法进入工作目录时是否启动失败。为假时留在辅助进程的目录里启动。
-    pub require_cwd: bool,
     /// 环境变量，每项是（键，值）。
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
@@ -187,7 +185,6 @@ impl Pty {
                     slave.as_raw_fd(),
                     error_write.as_raw_fd(),
                     &cwd,
-                    command.require_cwd,
                     &program,
                     &argv_ptrs,
                     &env_ptrs,
@@ -205,7 +202,7 @@ impl Pty {
             unsafe { libc::waitpid(pid, &mut status, 0) };
             let error = io::Error::from_raw_os_error(i32::from_ne_bytes(errno));
             let cwd = Path::new(OsStr::from_bytes(command.cwd));
-            if command.require_cwd && !cwd.is_dir() {
+            if !cwd.is_dir() {
                 let message = format!("{}: {error}", cwd.display());
                 return Err(io::Error::new(error.kind(), message));
             }
@@ -391,7 +388,6 @@ unsafe fn child(
     slave: RawFd,
     error: RawFd,
     cwd: &CString,
-    require_cwd: bool,
     program: &CString,
     argv: &[*const libc::c_char],
     env: &[*const libc::c_char],
@@ -423,7 +419,7 @@ unsafe fn child(
         if slave > 2 {
             libc::close(slave);
         }
-        if libc::chdir(cwd.as_ptr()) == 0 || !require_cwd {
+        if libc::chdir(cwd.as_ptr()) == 0 {
             libc::execve(program.as_ptr(), argv.as_ptr(), env.as_ptr());
         }
 

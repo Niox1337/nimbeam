@@ -66,6 +66,17 @@ fn scoped_entries(stdout: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     std::iter::from_fn(move || Some((fields.next()?, fields.next()?)))
 }
 
+/// 配置项 `entry` 的键在 `section` 之后、最后一段之前的名字，保留原来的字节。
+fn middle_name(entry: &[u8], section: &[u8]) -> Option<OsString> {
+    let key = entry.split(|&b| b == b'\n').next()?;
+    let name = key.strip_prefix(section)?;
+    let name = &name[..name.iter().rposition(|&b| b == b'.')?];
+    #[cfg(unix)]
+    return Some(std::os::unix::ffi::OsStringExt::from_vec(name.to_vec()));
+    #[cfg(not(unix))]
+    Some(String::from_utf8_lossy(name).into_owned().into())
+}
+
 /// 从 `git config --list --show-scope -z` 的输出和 git 实际使用的 hooks 目录里找出 [`Risks`]。
 ///
 /// 只看仓库自己的配置（`local`、`worktree` 范围，含 `include` 进来的文件），系统和用户范围的
@@ -84,9 +95,15 @@ pub(super) fn parse_risks(
     // 记录顺序和分隔符不能改：指纹记在状态文件里，变了就要用户重新确认所有信任过的仓库。
     let mut fingerprint = Fnv::new();
     for (scope, entry) in scoped_entries(stdout) {
+        if let Some(name) = middle_name(entry, b"hook.")
+            && !risks.hooks.contains(&name)
+        {
+            risks.hooks.push(name);
+        }
         if scope != b"local" && scope != b"worktree" {
             continue;
         }
+        let filter = middle_name(entry, b"filter.");
         let entry = String::from_utf8_lossy(entry);
         let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
         if !risky_key(key) {
@@ -100,10 +117,7 @@ pub(super) fn parse_risks(
         {
             continue;
         }
-        if let Some(name) = key
-            .strip_prefix("filter.")
-            .and_then(|k| k.rsplit_once('.'))
-            .map(|(name, _)| name.to_owned())
+        if let Some(name) = filter
             && !risks.filters.contains(&name)
         {
             risks.filters.push(name);
@@ -246,13 +260,20 @@ pub struct Risks {
     /// 信任时记下该值；之后内容有变化时新算出的值与记录的不同，需要用户重新确认。
     pub fingerprint: u64,
     /// 仓库里定义的过滤器名（`filter.<名字>.*`）；仓库的配置不信任时清空这些过滤器的命令。
-    pub(super) filters: Vec<String>,
+    pub(super) filters: Vec<OsString>,
+    /// 各范围的配置里定义的钩子名（`hook.<名字>.*`）。
+    pub(super) hooks: Vec<OsString>,
 }
 
 impl Risks {
     /// 是否没有任何会运行命令的设置项和钩子；这样的仓库不需要询问用户。
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// 仓库自己的 `core.fsmonitor` 是否指定了程序。
+    pub(super) fn monitored(&self) -> bool {
+        (self.items.iter()).any(|item| item.starts_with("core.fsmonitor = "))
     }
 }
 
@@ -462,6 +483,12 @@ impl Git {
     ///
     /// 返回不可信时检查出的 [`Risks`]，可以继续使用时返回 `None`。
     pub fn untrusted(&self, root: &Path) -> Option<Arc<Risks>> {
+        let (risks, trusted) = self.known_risks(root);
+        (!trusted).then_some(risks)
+    }
+
+    /// 仓库 `root` 的 [`Risks`]，以及它的配置是否可以继续使用。
+    pub(super) fn known_risks(&self, root: &Path) -> (Arc<Risks>, bool) {
         let key = trust_key(root);
         let cached = {
             let trust = self.lock();
@@ -477,7 +504,8 @@ impl Git {
             }),
         };
         let trusted = self.lock().trusted.get(&key) == Some(&risks.fingerprint);
-        (!risks.is_empty() && !trusted).then_some(risks)
+        let trusted = trusted || risks.is_empty();
+        (risks, trusted)
     }
 
     /// 在会改动仓库的操作之前调用，仓库的配置不可信时拒绝。

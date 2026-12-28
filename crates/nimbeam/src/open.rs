@@ -1,3 +1,4 @@
+use crate::bundle;
 use crate::regular;
 use std::{
     io::Read,
@@ -18,25 +19,6 @@ fn extension(path: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase()
-}
-pub fn bundle(path: &str) -> bool {
-    matches!(
-        extension(path).as_str(),
-        "app"
-            | "bundle"
-            | "plugin"
-            | "workflow"
-            | "action"
-            | "service"
-            | "prefpane"
-            | "kext"
-            | "pkg"
-            | "mpkg"
-            | "scptd"
-            | "saver"
-            | "qlgenerator"
-            | "wdgt"
-    )
 }
 pub fn reveal_only(path: &str) -> bool {
     if bundle(path)
@@ -219,12 +201,6 @@ pub fn open_with(path: &str, app: &str, text: bool) -> bool {
 #[cfg(not(windows))]
 pub fn open_terminal(folder: &str) -> bool {
     open_with(folder, "Terminal", false)
-}
-/// The path without the `\\?\` prefix of Windows, which other programs do not accept.
-pub fn plain(path: &str) -> &str {
-    path.strip_prefix(r"\\?\")
-        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
-        .unwrap_or(path)
 }
 #[cfg(windows)]
 pub fn open_document(path: &str) -> bool {

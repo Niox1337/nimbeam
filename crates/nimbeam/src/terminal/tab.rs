@@ -75,7 +75,7 @@ pub struct TermTab {
     links: Vec<String>,
     pub cwd: Vec<u8>,
     pub settle: Option<Instant>,
-    /// Set when an agent opened the tab.
+    /// Set when the tab was opened for one command line.
     pub service: Option<super::service::Service>,
 }
 
@@ -221,7 +221,7 @@ impl TermTab {
     /// 标签上显示的名字：程序设的标题、前台进程名，都没有时是 "Terminal"。
     pub fn label(&self) -> &str {
         if let Some(service) = &self.service {
-            &service.command
+            service.title.as_ref().unwrap_or(&service.command)
         } else if !self.title.is_empty() {
             &self.title
         } else if !self.process.is_empty() {

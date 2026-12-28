@@ -1,10 +1,17 @@
 use super::{
-    Change, GitError, Repository, checkpoint::end_ref, checkpoint_ref, git::git_command, read_diff,
+    Change, GitError, Repository,
+    checkpoint::end_ref,
+    checkpoint_ref,
+    git::{TempFile, git_command},
+    process::BytesOutput,
+    read_diff,
     search::PATCH_LIMIT,
 };
+use crate::remote::{Call, there};
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, io::Read, path::Path};
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
     #[default]
     Working,
@@ -14,7 +21,7 @@ pub enum Scope {
     Branch,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Comparison {
     pub root: String,
     pub prefix: String,
@@ -24,13 +31,15 @@ pub struct Comparison {
     ignore: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Report {
     pub tracked: bool,
     pub changes: Vec<Change>,
     pub head: String,
     pub branch: String,
     pub ahead: u64,
+    /// Where a push goes, as the remote and the full name of the reference there.
+    pub push: Option<(String, String)>,
     pub staged: bool,
     pub merge_base: String,
     pub checkpoints: Vec<u64>,
@@ -45,6 +54,7 @@ impl Default for Report {
             head: String::new(),
             branch: String::new(),
             ahead: 0,
+            push: None,
             staged: false,
             merge_base: String::new(),
             checkpoints: Vec::new(),
@@ -54,7 +64,7 @@ impl Default for Report {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Sources {
     pub thread: u64,
     pub prompts: Vec<u64>,
@@ -68,9 +78,24 @@ pub fn reader(folder: &str) -> Result<Repository, GitError> {
     reader_with_path(folder, None)
 }
 pub fn reader_with_path(folder: &str, path: Option<&str>) -> Result<Repository, GitError> {
-    let mut r = git_command(folder, path)?;
-    r.reader = true;
-    Ok(r)
+    git_command(folder, path)
+}
+
+/// Lists the changes in a folder, also in one of a host.
+pub fn list_changes(folder: &str, src: &Sources) -> Result<Report, GitError> {
+    there(
+        folder,
+        || Call::Changes(src.clone()),
+        || reader(folder)?.list_changes(src),
+    )?
+}
+
+pub fn load_change(folder: &str, c: &Comparison, file: &Change) -> Result<Change, GitError> {
+    there(
+        folder,
+        || Call::Change(c.clone(), file.clone()),
+        || reader(folder)?.load_change(c, file),
+    )?
 }
 
 impl Repository {
@@ -129,6 +154,9 @@ impl Repository {
                 .or_else(|_| self.run(&["rev-list", "--count", "HEAD", "--not", "--remotes"], ""))
                 .unwrap_or_default();
             report.ahead = count.parse().unwrap_or_default();
+            if report.ahead > 0 {
+                report.push = self.push_target(&report.branch)
+            }
         }
         Ok(())
     }
@@ -221,7 +249,7 @@ impl Repository {
     }
 
     fn names(&self, args: &[&str]) -> Result<String, GitError> {
-        String::from_utf8(self.output(args, false, u64::MAX)?.stdout)
+        String::from_utf8(self.output(args, "", false, None)?.stdout)
             .map_err(|_| GitError::new("A file name is not valid UTF-8."))
     }
 
@@ -265,17 +293,27 @@ impl Repository {
                 continue;
             }
             let args = file.arguments(c, true);
-            let result = self.output(&args, file.extra, u64::MAX)?;
-            let raw = String::from_utf8_lossy(&result.stdout);
+            let link = file.extra && is_link(c, path);
+            let raw = match self.output(&args, "", file.extra, None) {
+                Ok(result) => String::from_utf8_lossy(&result.stdout).into_owned(),
+                // A file that cannot be read has no counts.
+                Err(e) if e.is_io() || !file.extra => return Err(e),
+                Err(_) => {
+                    report.changes.push(file);
+                    continue;
+                }
+            };
             if !raw.is_empty() {
                 counts(&raw, &mut file)?;
+            } else if link {
+                file.added = 1
             }
             if let Some(&i) = old {
                 if raw.is_empty() {
                     file.path.clear();
                 }
                 report.changes[i] = file;
-            } else if !raw.is_empty() {
+            } else if !raw.is_empty() || link {
                 report.changes.push(file);
             }
         }
@@ -285,6 +323,10 @@ impl Repository {
 
     pub fn list_changes(&self, src: &Sources) -> Result<Report, GitError> {
         let mut report = Report::default();
+        if self.ignored(0)? {
+            report.tracked = false;
+            return Ok(report);
+        }
         report.comparison.prefix = self.run(&["rev-parse", "--show-prefix"], "")?;
         report.comparison.root = self.run(&["rev-parse", "--show-toplevel"], "")?;
         report.comparison.ignore = src.ignore;
@@ -319,10 +361,27 @@ impl Repository {
         Ok(report)
     }
 
+    /// The change that adds a link, whatever the link points to.
+    fn read_link(&self, c: &Comparison, file: &Change) -> Result<BytesOutput, GitError> {
+        let temp = TempFile::create()?;
+        let index = &temp.path;
+        let [_, objects] = self.git_paths(0)?;
+        let (staged, _staging) = self.staged(&objects)?;
+        staged.run(&["read-tree", "--empty"], index)?;
+        staged.run(&["add", "--", &file.path], index)?;
+        let mut args = diff_args(c, false, false, &c.base);
+        args.insert(args.len() - 2, "--cached");
+        args.push(&file.path);
+        staged.output(&args, index, false, Some(PATCH_LIMIT))
+    }
+
     pub fn load_change(&self, c: &Comparison, file: &Change) -> Result<Change, GitError> {
         let root = self.at(c.root.clone());
-        let args = file.arguments(c, false);
-        let result = root.output(&args, file.extra, PATCH_LIMIT)?;
+        let result = if file.extra && is_link(c, &file.path) {
+            root.read_link(c, file)?
+        } else {
+            root.output(&file.arguments(c, false), "", file.extra, Some(PATCH_LIMIT))?
+        };
         if result.truncated {
             return Ok(Change {
                 large: true,
@@ -358,6 +417,7 @@ fn diff_args<'a>(c: &'a Comparison, stats: bool, extra: bool, base: &'a str) -> 
         "--src-prefix=a/",
         "--dst-prefix=b/",
         "--no-renames",
+        "--submodule=short",
         "--full-index",
     ];
     if stats {
@@ -424,6 +484,10 @@ pub(super) fn scan_report(raw: &str, report: &mut Report) -> Result<(), GitError
         report.changes.push(file);
     }
     Ok(())
+}
+
+fn is_link(c: &Comparison, path: &str) -> bool {
+    fs::symlink_metadata(Path::new(&c.root).join(path)).is_ok_and(|m| m.is_symlink())
 }
 
 fn new_file(path: &str) -> Option<u64> {
