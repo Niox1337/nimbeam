@@ -93,6 +93,9 @@ pub fn part_prompt(score: &[Part], ix: usize) -> String {
         return String::new();
     };
     let mut out = part.prompt.clone();
+    if !out.starts_with('/') {
+        out.push_str("\n\nYour last message is all that the other agents receive. End with a short report of what you changed, how you checked it and what is still open.");
+    }
     for &from in &part.cue {
         let Some(p) = score.get(from) else {
             return String::new();
