@@ -36,7 +36,14 @@ pub(super) fn start(job: Job, deepseek: &DeepSeekKey, wake: &Wake) -> io::Result
         let cmd = command(profile.program, args, &job.folder, true)?;
         start_deepseek(cmd, deepseek.value(), wake)?
     } else {
-        let cmd = member_command(seat.member(), args, &job.folder)?;
+        let mut cmd = member_command(seat.member(), args, &job.folder)?;
+        if seat.agent == Agent::Claude {
+            // The process ends with the turn, and background work would end with it.
+            cmd.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
+            if std::env::var_os("BASH_MAX_TIMEOUT_MS").is_none() {
+                cmd.env("BASH_MAX_TIMEOUT_MS", "7200000");
+            }
+        }
         Process::spawn(cmd, true, Output::Lines(CAPTURE_BYTES), true, &[], wake)?
     };
     let line = (profile.opening)(job.clone());
