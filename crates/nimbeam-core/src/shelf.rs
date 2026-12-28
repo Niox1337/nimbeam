@@ -7,9 +7,11 @@ impl Stage {
         }
         let Some(i) = self.find(id) else { return false };
         let path = format!("{dir}/{id}.json");
-        if verify_thread(&path, id).is_err() || std::fs::remove_file(path).is_err() {
+        let remove = || verify_thread(&path, id).and_then(|_| std::fs::remove_file(&path));
+        if alone(dir, id, remove).is_err() {
             return false;
         }
+        forget_listed(dir, id);
         self.threads.remove(i);
         self.saves.retain(|saved| *saved != id);
         true

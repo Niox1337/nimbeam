@@ -1,14 +1,30 @@
 use crate::*;
-use list::{history_count, read_listed};
+use list::history_count;
+pub(crate) use list::read_listed;
+pub(crate) use listed::forget_listed;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod index;
 mod list;
+mod listed;
+mod lock;
+mod place;
+mod sizes;
+mod unused;
+mod writer;
+pub use lock::{claim_store, door_file, own_doors, release_stores};
+pub use place::{choose_store, chosen_store, keep_notice, open_store, store_dir, store_in};
+pub use sizes::{Sizes, ThreadSize, measure_store};
+pub(crate) use unused::remove_old_uploads;
+pub use unused::remove_unused;
+pub use writer::{Saved, finish_saves, on_saved, save, save_later, saving};
+pub(crate) use writer::{alone, save_rewound, take_saved};
 /// What the user has set up.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
@@ -16,10 +32,18 @@ pub struct Settings {
     /// The agents in use with all their accounts.
     pub agents: Vec<Agent>,
     pub accounts: Vec<Account>,
+    /// The programs the user has added.
+    pub custom_agents: Vec<CustomAgent>,
     pub prefs: Prefs,
     /// The model and effort new threads start with, for agents whose own choice is not wanted.
     pub choices: Vec<Choice>,
     pub favourites: Vec<Choice>,
+    /// What every agent is told in every folder.
+    pub instructions: String,
+    pub projects: Vec<Project>,
+    pub templates: Vec<Template>,
+    pub servers: Vec<Server>,
+    pub workflows: Vec<Workflow>,
     pub appearance: Appearance,
     pub pictures: Pictures,
     pub shortcuts: Shortcuts,
@@ -48,16 +72,32 @@ pub struct Prefs {
     #[serde(alias = "edits")]
     pub mode: Mode,
     pub allow_bypass: bool,
+    /// Whether agents may operate the applications of this computer that the user allows.
+    pub computer: bool,
     /// Whether Return only adds a line and Command with Return sends.
     pub send_with_cmd: bool,
     /// The application that opens files and folders. Without one the system chooses.
     pub editor: String,
+    /// The address of a proxy, or `off`. Without one the shell and the system choose.
+    pub proxy: String,
     pub folded: Vec<String>,
+    pub folded_threads: BTreeSet<u64>,
+    /// The order of the pinned threads. Others come before these.
+    pub pins: Vec<u64>,
     pub confirm_delete: bool,
     pub confirm_quit: bool,
     pub notify_asks: bool,
     pub notify_ends: bool,
     pub badge: bool,
+    /// Whether paired phones may connect.
+    pub phones: bool,
+    /// Days without a change until a thread is archived and compressed. Zero turns it off.
+    pub archive_after: u64,
+    /// Days until a thread that was archived this way is deleted. Zero keeps it.
+    pub delete_after: u64,
+    pub orchestra: Policy,
+    /// Whether a score starts as soon as the conductor has written it.
+    pub orchestra_auto: bool,
 }
 
 impl Default for Prefs {
@@ -69,14 +109,23 @@ impl Default for Prefs {
             folder: Default::default(),
             mode: Default::default(),
             allow_bypass: Default::default(),
+            computer: false,
             send_with_cmd: Default::default(),
             editor: Default::default(),
+            proxy: Default::default(),
             folded: Default::default(),
+            folded_threads: Default::default(),
+            pins: Default::default(),
             confirm_delete: true,
             confirm_quit: true,
             notify_asks: true,
             notify_ends: true,
             badge: true,
+            phones: false,
+            archive_after: 0,
+            delete_after: 0,
+            orchestra: Default::default(),
+            orchestra_auto: false,
         }
     }
 }
@@ -98,7 +147,7 @@ pub struct UnreadThreads {
 }
 
 pub fn timeline_dir() -> String {
-    format!("{}/timeline", data_dir())
+    format!("{}/timeline", store_dir())
 }
 
 pub fn data_dir() -> String {
@@ -177,12 +226,22 @@ impl Thread {
     }
 }
 
-/// A closed thread takes its entire history from the saved file.
-pub fn save(dir: &str, t: &Thread) -> io::Result<()> {
-    let path = format!("{dir}/{}.json", t.id);
-    if t.entry_count() == 0 {
-        return Err(invalid(&path));
+fn save_rewound_entries(dir: &str, full: &Thread, short: &Thread) -> io::Result<()> {
+    let to = format!("{dir}/../archive");
+    fs::create_dir_all(&to)?;
+    if in_archive(dir, full.id) {
+        return Err(io::ErrorKind::AlreadyExists.into());
     }
+    let path = format!("{to}/{}.json", full.id);
+    atomic_write(&path, &serde_json::to_vec(full)?, || Ok(true), true)?;
+    verify_thread(&path, full.id)?;
+    save_entries(dir, short, true).inspect_err(|_| {
+        let _ = fs::remove_file(&path);
+    })
+}
+
+fn save_entries(dir: &str, t: &Thread, fewer: bool) -> io::Result<()> {
+    let path = format!("{dir}/{}.json", t.id);
     fs::create_dir_all(dir)?;
     let source = t.history_path(dir)?;
     let previous = match fs::symlink_metadata(&source) {
@@ -195,6 +254,10 @@ pub fn save(dir: &str, t: &Thread) -> io::Result<()> {
         Err(e) => return Err(e),
         _ => return Err(invalid(&source)),
     };
+    let blank = t.entry_count() == 0 && t.queue.is_empty() && t.cues.is_empty();
+    if blank && previous.is_none() {
+        return Err(invalid(&path));
+    }
     let count = previous
         .as_deref()
         .map(|bytes| history_count(bytes, t.id))
@@ -225,7 +288,7 @@ pub fn save(dir: &str, t: &Thread) -> io::Result<()> {
         full.source.clear();
         &full
     } else {
-        if count.is_some_and(|n| n > t.entry_count()) {
+        if !fewer && count.is_some_and(|n| n > t.entry_count()) {
             return Err(invalid(&source));
         }
         if t.source.is_empty() {
@@ -237,17 +300,16 @@ pub fn save(dir: &str, t: &Thread) -> io::Result<()> {
         }
     };
     let bytes = serde_json::to_vec(thread)?;
+    if source == path && previous.as_deref() == Some(&bytes) {
+        return Ok(());
+    }
     let create = source != path || previous.is_none();
     let replaced = atomic_write(
         &path,
         &bytes,
         || {
-            if let Some(old) = previous
-                && fs::read(&source)? != old
-            {
-                return Ok(false);
-            }
-            Ok(true)
+            let Some(old) = previous else { return Ok(true) };
+            has_bytes(&source, &old)
         },
         create,
     )?;
@@ -257,14 +319,41 @@ pub fn save(dir: &str, t: &Thread) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn write_whole(path: &str, text: &str) -> io::Result<()> {
+/// Compares a file piece by piece instead of holding it in memory.
+fn has_bytes(path: &str, mut bytes: &[u8]) -> io::Result<bool> {
+    let mut file = fs::File::open(path)?;
+    let mut piece = vec![0; 65536];
+    loop {
+        let n = file.read(&mut piece)?;
+        if n == 0 {
+            return Ok(bytes.is_empty());
+        }
+        let Some(rest) = bytes.strip_prefix(&piece[..n]) else {
+            return Ok(false);
+        };
+        bytes = rest
+    }
+}
+
+pub fn write_whole(path: &str, text: &str) -> io::Result<()> {
     atomic_write(path, text.as_bytes(), || Ok(true), false).map(|_| ())
 }
 
-/// Stage beside the destination and check it again before publishing.
+/// Stage beside the destination and check it again before publishing. The bytes are on the drive
+/// before they replace the old ones, so a power failure leaves one of the two whole.
 pub(crate) fn atomic_write(
     path: &str,
     bytes: &[u8],
+    check: impl FnOnce() -> io::Result<bool>,
+    create: bool,
+) -> io::Result<bool> {
+    write_staged(path, bytes, fs::File::sync_all, check, create)
+}
+
+pub(crate) fn write_staged(
+    path: &str,
+    bytes: &[u8],
+    flush: impl FnOnce(&fs::File) -> io::Result<()>,
     check: impl FnOnce() -> io::Result<bool>,
     create: bool,
 ) -> io::Result<bool> {
@@ -284,12 +373,13 @@ pub(crate) fn atomic_write(
     let mut file = opts.open(&draft)?;
     let result = (|| {
         file.write_all(bytes)?;
+        flush(&file)?;
         drop(file);
         if !check()? {
             return Ok(false);
         }
         if create {
-            fs::hard_link(&draft, path)?;
+            publish(&draft, path)?;
         } else {
             fs::rename(&draft, path)?;
         }
@@ -301,10 +391,19 @@ pub(crate) fn atomic_write(
     result
 }
 
-pub fn archive(dir: &str, id: u64) -> io::Result<()> {
-    let to = format!("{dir}/../archive");
-    fs::create_dir_all(&to)?;
-    move_thread(&format!("{dir}/{id}.json"), &format!("{to}/{id}.json"), id)
+/// Whether macOS keeps the attributes of another file in this one, as it does on some disks.
+pub(crate) fn is_companion(name: &str) -> bool {
+    name.starts_with("._")
+}
+
+/// Gives a file a second name that must be free. Disks without such names rename the file.
+pub fn publish(from: &str, to: &str) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists && !Path::new(to).try_exists()? => {
+            fs::rename(from, to)
+        }
+        result => result,
+    }
 }
 
 pub fn load(dir: &str) -> Vec<Thread> {
@@ -339,7 +438,9 @@ pub(crate) fn read_threads(dir: &str, archive: bool) -> (Vec<Thread>, UnreadThre
         };
         let name = file.file_name();
         let name = name.to_string_lossy();
-        if !name.ends_with(".json") {
+        if is_companion(&name)
+            || !name.ends_with(".json") && !(archive && name.ends_with(".json.zst"))
+        {
             continue;
         }
         names.insert(name.to_string());
@@ -354,14 +455,23 @@ pub(crate) fn read_threads(dir: &str, archive: bool) -> (Vec<Thread>, UnreadThre
     }
     let mut out = Vec::with_capacity(paths.len());
     let mut bytes = Vec::new();
+    let mut list = (!archive).then(|| listed::Reader::new(dir));
     for (name, path) in paths {
-        bytes.clear();
-        let Ok(mut t) = read_listed(&path, archive, &mut bytes) else {
+        let plain = name.strip_suffix(".zst");
+        // An interrupted compression leaves the thread in both forms.
+        if plain.is_some_and(|plain| names.contains(plain)) {
+            continue;
+        }
+        let read = match &mut list {
+            Some(list) => list.thread(&name, &path),
+            None => read_listed(&path, archive, &mut bytes),
+        };
+        let Ok(mut t) = read else {
             skipped.files.push(name);
             continue;
         };
         let target = format!("{}.json", t.id);
-        if name != target {
+        if plain.unwrap_or(&name) != target {
             if archive || names.contains(&target) {
                 skipped.files.push(name);
                 continue;
@@ -376,6 +486,9 @@ pub(crate) fn read_threads(dir: &str, archive: bool) -> (Vec<Thread>, UnreadThre
         }
         out.push(t);
     }
+    if let Some(list) = list {
+        list.finish()
+    }
     newest_first(&mut out);
     (out, skipped)
 }
@@ -388,6 +501,24 @@ pub(crate) fn verify_thread(path: &str, id: u64) -> io::Result<()> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(invalid(path));
     }
-    history_count(&fs::read(path)?, id).map_err(|_| invalid(path))?;
+    history_count(&stored(path)?, id).map_err(|_| invalid(path))?;
     Ok(())
+}
+
+/// The bytes of a file, which are decompressed when its name says so.
+pub(crate) fn stored(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    read_stored(path.as_ref(), &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Like `stored`, in place of what `bytes` had.
+pub(crate) fn read_stored(path: &Path, bytes: &mut Vec<u8>) -> io::Result<()> {
+    bytes.clear();
+    let mut file = fs::File::open(path)?;
+    if path.extension().is_some_and(|end| end == "zst") {
+        zstd::stream::copy_decode(file, bytes)
+    } else {
+        file.read_to_end(bytes).map(drop)
+    }
 }

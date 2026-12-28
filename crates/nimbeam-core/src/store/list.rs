@@ -2,17 +2,13 @@ use crate::*;
 use serde::de::{
     Deserialize, Deserializer, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer,
 };
-use std::{
-    fs,
-    io::{self, Read},
-    path::Path,
-};
+use std::{io, path::Path};
 
-pub(super) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io::Result<Thread> {
+pub(crate) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io::Result<Thread> {
     if !path.metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    fs::File::open(path)?.read_to_end(bytes)?;
+    read_stored(path, bytes)?;
     let t = summary(bytes)?;
     if !archive && (!t.queue.is_empty() || t.run.is_some()) {
         let mut open: Thread = serde_json::from_slice(bytes)?;
@@ -37,6 +33,8 @@ pub(super) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         others: t.others,
         sessions: t.sessions,
         seen: t.seen,
+        fork: t.fork,
+        origin: t.origin,
         phase: t.phase,
         run: t.run,
         failed_at: t.failed_at,
@@ -44,6 +42,9 @@ pub(super) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         away: Some(t.entries.0),
         source: String::new(),
         score: t.score,
+        policy: t.policy,
+        workflow: t.workflow,
+        lanes: t.lanes,
         plan: t.plan,
         queue: t.queue,
         next_ticket: t.next_ticket,
@@ -51,6 +52,7 @@ pub(super) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         last_checkpoint: t.last_checkpoint,
         accepted: t.accepted,
         worktree: t.worktree,
+        told: t.told,
     })
 }
 
@@ -73,7 +75,7 @@ impl<'de> Deserialize<'de> for SkipText {
     }
 }
 
-struct Closed(EntrySummary);
+pub(super) struct Closed(EntrySummary);
 impl<'de> Visitor<'de> for Closed {
     type Value = Self;
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -112,7 +114,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
-fn summary(bytes: &[u8]) -> io::Result<Thread<Closed>> {
+pub(super) fn summary(bytes: &[u8]) -> io::Result<Thread<Closed>> {
     let text = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
     Ok(serde_json::from_str::<Object<Thread<Closed>>>(text)?.0)
 }
