@@ -32,7 +32,9 @@ impl Group {
         #[cfg(windows)]
         {
             use std::os::windows::process::{ChildExt, CommandExt};
-            use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, ResumeThread};
+            use windows_sys::Win32::System::Threading::{
+                CREATE_NO_WINDOW, CREATE_SUSPENDED, ResumeThread,
+            };
             // SAFETY: Both optional pointers are null for an unnamed job with default security.
             let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
             if raw.is_null() {
@@ -54,7 +56,9 @@ impl Group {
             {
                 return Err(io::Error::last_os_error());
             }
-            let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
+            let mut child = cmd
+                .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+                .spawn()?;
             // SAFETY: Both handles are live during the assignment.
             let assigned = unsafe { AssignProcessToJobObject(raw, child.as_raw_handle()) } != 0;
             // SAFETY: The child owns the suspended thread until it is resumed or terminated.

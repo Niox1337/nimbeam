@@ -202,6 +202,11 @@ pub fn list_models(agent: Agent, now_ns: u64) -> Option<ModelSearch> {
         false,
     )
     .ok()?;
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut cmd,
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
     let child = cmd
         .stdin(Stdio::null())
         .stderr(Stdio::null())

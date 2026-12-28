@@ -154,7 +154,13 @@ fn git_files(folder: &str) -> Option<Vec<String>> {
         sync::mpsc,
         time::Duration,
     };
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
+    let mut child = command
         .args(["ls-files", "-co", "--exclude-standard", "-z"])
         .current_dir(folder)
         .stdin(Stdio::null())

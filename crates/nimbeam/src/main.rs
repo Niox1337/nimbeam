@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 fn main() -> std::process::ExitCode {
     if let Some(code) = nimbeam::terminal::run_if_helper() {
         return code;
