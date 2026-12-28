@@ -57,7 +57,7 @@ impl Commands {
         if agent != Agent::OpenCode {
             return matches!(
                 agent,
-                Agent::Claude | Agent::Codex | Agent::Antigravity | Agent::WorkBuddy
+                Agent::Claude | Agent::Codex | Agent::Antigravity | Agent::WorkBuddy | Agent::Pi
             );
         }
         self.lists
@@ -155,7 +155,7 @@ pub(crate) fn count_at(v: &Value, name: &str) -> Option<u64> {
     v[name].as_u64()
 }
 
-fn dollars(v: &Value, name: &str) -> Option<u64> {
+pub(crate) fn dollars(v: &Value, name: &str) -> Option<u64> {
     let n = v[name].as_f64()?;
     (0.0..1e12).contains(&n).then(|| (n * 1e6).round() as u64)
 }

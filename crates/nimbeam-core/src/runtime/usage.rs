@@ -28,15 +28,19 @@ use crate::agents::codex::CODEX_HELLO;
 use std::{io, process::Command};
 
 pub(super) fn read_after_turn(p: &mut Player, u: &mut Usage, now_ns: u64) -> bool {
-    if p.finished || p.failed || p.seat.agent != Agent::Claude || p.seat.part.is_some() {
+    if p.finished || p.failed {
         return false;
     }
+    let line = match p.seat.agent {
+        Agent::Claude if p.seat.part.is_none() => claude_control("get_context_usage"),
+        Agent::Pi => "{\"type\":\"get_session_stats\"}\n".into(),
+        _ => return false,
+    };
     p.finished = true;
-    u.missed = Some(p.seat);
-    if !p
-        .child
-        .write(claude_control("get_context_usage").into_bytes())
-    {
+    if p.seat.part.is_none() {
+        u.missed = Some(p.seat)
+    }
+    if !p.child.write(line.into_bytes()) {
         return false;
     }
     p.context_until = now_ns.saturating_add(USAGE_NS);

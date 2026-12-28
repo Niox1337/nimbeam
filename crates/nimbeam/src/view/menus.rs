@@ -32,7 +32,7 @@ fn mode_note(mode: Mode, agent: Agent) -> &'static str {
         (Mode::ReadOnly, _) => "Denies edit and shell requests sent here.",
         (Mode::Ask, Codex) => "Writes in the workspace. You review requests.",
         (Mode::Ask, Claude) => "Accepts edits. Other tools may need approval.",
-        (Mode::Ask, Pi) => "Shows confirmation requests from extensions.",
+        (Mode::Ask, Pi) => "Asks before commands, edits and other tools.",
         (Mode::Ask, OpenCode) => "Uses Build when offered. Shows requests.",
         (Mode::Ask, Antigravity | WorkBuddy | Gemini | Qoder | Qwen) => {
             "Requests automatic edits when available."
@@ -45,7 +45,7 @@ fn mode_note(mode: Mode, agent: Agent) -> &'static str {
         (Mode::Auto, _) => "Requests the agent’s auto mode.",
         (Mode::Bypass, Codex) => "Full access without sandbox or approval.",
         (Mode::Bypass, Claude) => "Asks Claude to skip permission checks.",
-        (Mode::Bypass, Pi) => "Confirms extension requests automatically.",
+        (Mode::Bypass, Pi) => "Runs every tool without asking.",
         (Mode::Bypass, _) => "Approves each request that offers Allow once.",
     }
 }
@@ -198,6 +198,8 @@ fn model_label(agent: Agent, name: &str) -> &str {
 }
 fn effort_label(name: &str) -> &str {
     match name {
+        "off" => "Off",
+        "minimal" => "Minimal",
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",

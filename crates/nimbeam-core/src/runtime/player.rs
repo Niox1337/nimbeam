@@ -28,7 +28,10 @@ use std::io;
 pub(super) fn start(job: Job, deepseek: &DeepSeekKey, wake: &Wake) -> io::Result<Player> {
     let seat = job.seat;
     let profile = seat.agent.profile();
-    let args = (profile.arguments)(job.clone());
+    let mut args = (profile.arguments)(job.clone());
+    if seat.agent == Agent::Pi {
+        args.extend(["--extension".into(), crate::agents::pi::pi_extension()?])
+    }
     let mut child = if seat.agent == Agent::DeepSeek && !deepseek.value().is_empty() {
         let cmd = command(profile.program, args, &job.folder, true)?;
         start_deepseek(cmd, deepseek.value(), wake)?

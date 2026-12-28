@@ -77,6 +77,10 @@ pub struct Job {
     pub calls: HashMap<String, serde_json::Value>,
     /// The latest Pi assistant failure, cleared by a successful retry.
     pub pi_error: String,
+    /// Whether Pi uses a signed-in plan, whose cost is only an estimate.
+    pub(crate) pi_plan: bool,
+    /// Pi's estimate of the context after its latest compaction.
+    pub(crate) pi_tokens: Option<u64>,
     /// The file edits the agent has announced so far.
     pub edits_seen: Vec<Edit>,
     pub(crate) children: HashMap<String, String>,
@@ -111,6 +115,8 @@ impl Default for Job {
             after_sign_in: Default::default(),
             calls: Default::default(),
             pi_error: Default::default(),
+            pi_plan: Default::default(),
+            pi_tokens: Default::default(),
             edits_seen: Default::default(),
             children: Default::default(),
             said: Default::default(),

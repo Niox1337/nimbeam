@@ -352,3 +352,54 @@ fn pi_streams_one_turn_and_waits_for_settlement_before_reporting_failure() {
         [Event::Fault("Quota".into()), Event::Finished]
     );
 }
+
+#[test]
+fn pi_tools_wait_for_the_user_unless_the_mode_decides() {
+    let line = r#"{"type":"extension_ui_request","id":"a","method":"confirm","title":"nimbeam:bash","message":"{\"command\":\"rm x\"}"}"#;
+    let mut j = job(Agent::Pi);
+    let asked = decode(&mut j, line);
+    assert!(matches!(&asked[..], [Event::Ask(ask)] if ask.tool == "Shell" && ask.detail == "rm x"));
+    let edit = decode(
+        &mut j,
+        r#"{"type":"extension_ui_request","id":"b","method":"confirm","title":"nimbeam:edit","message":"{\"path\":\"a.c\",\"edits\":[{\"oldText\":\"x\",\"newText\":\"y\"}]}"}"#,
+    );
+    assert!(matches!(&edit[..], [Event::Ask(ask)] if ask.detail == "a.c\n-x\n+y\n"));
+    for (mode, answer) in [(Mode::ReadOnly, "false"), (Mode::Bypass, "true")] {
+        j.mode = mode;
+        assert!(
+            send(&decode(&mut j, line)[0]).contains(&format!(r#""id":"a","confirmed":{answer}"#))
+        );
+    }
+}
+
+#[test]
+fn pi_reports_models_and_leaves_plan_costs_out() {
+    let mut j = job(Agent::Pi);
+    let found = decode(
+        &mut j,
+        r#"{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"p","id":"a/b","name":"B","reasoning":true,"thinkingLevelMap":{"off":null,"max":"max"}},{"provider":"q","id":"c","name":"C"}]}}"#,
+    );
+    let Event::Models(list) = &found[0] else {
+        panic!("no models")
+    };
+    assert!(list.names[0].id == "p/a/b" && list.names[0].name == "B (p)");
+    assert_eq!(
+        list.names[0].levels,
+        ["minimal", "low", "medium", "high", "max"]
+    );
+    assert!(list.levels("q/c").is_empty());
+    let stats = r#"{"type":"response","command":"get_session_stats","success":true,"data":{"tokens":{"total":9},"cost":0.5,"contextUsage":{"tokens":60,"contextWindow":200}}}"#;
+    for (status, money) in [("", Some(500000)), ("subscription", None)] {
+        decode(
+            &mut j,
+            &format!(
+                r#"{{"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"nimbeam:billing","statusText":"{status}"}}"#
+            ),
+        );
+        let events = decode(&mut j, stats);
+        assert!(
+            matches!(&events[..], [Event::Meter(r), Event::Finished] if r.money() == money
+                && r.context.as_ref().is_some_and(|c| (c.used, c.size, c.tokens) == (60, 200, Some(9))))
+        );
+    }
+}
