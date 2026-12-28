@@ -22,23 +22,7 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     };
     decodes(bytes).then_some(mime)
 }
-fn push_base64(out: &mut String, data: &[u8]) {
-    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    out.reserve(data.len().div_ceil(3) * 4);
-    for part in data.chunks(3) {
-        let mut bytes = [0; 4];
-        bytes[1..=part.len()].copy_from_slice(part);
-        let n = u32::from_be_bytes(bytes);
-        for i in 0..4 {
-            out.push(if i > part.len() {
-                '='
-            } else {
-                TABLE[(n >> (18 - 6 * i) & 63) as usize] as char
-            })
-        }
-    }
-}
-fn read_image(path: &str) -> Option<Vec<u8>> {
+pub fn read_image(path: &str) -> Option<Vec<u8>> {
     if path.contains('\0') {
         return None;
     }

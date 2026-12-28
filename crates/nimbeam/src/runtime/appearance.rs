@@ -168,8 +168,8 @@ pub fn chosen_fonts(s: &State) -> Appearance {
     }
     a
 }
-fn unknown_names(s: &State) -> Vec<String> {
-    let a = &s.settings.appearance;
+/// The themes and colors of an appearance that do not exist.
+pub fn unknown_names(s: &State, a: &Appearance) -> Vec<String> {
     let mut out = Vec::new();
     for name in [&a.light_theme, &a.dark_theme] {
         if !THEMES
@@ -232,7 +232,7 @@ pub fn apply_design(
                         s.notice = format!("Font unavailable: {}", result.invalid.join(", "))
                     }
                 }
-                let unknown = unknown_names(s);
+                let unknown = unknown_names(s, &s.settings.appearance);
                 if !unknown.is_empty() && s.notice.is_empty() {
                     s.notice = format!("config.json: unknown {}", unknown.join(", "))
                 }

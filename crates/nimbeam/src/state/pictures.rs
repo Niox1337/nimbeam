@@ -26,6 +26,8 @@ pub enum PictureUse {
     Background(bool),
     Welcome,
     Agent(Agent),
+    /// The icon of the added agent in the popup.
+    Icon,
 }
 pub struct LoadedPicture {
     pub spec: PictureSpec,
@@ -46,11 +48,12 @@ impl State {
             dark && !self.settings.pictures.background_dark.is_empty(),
         ))
     }
-    pub fn picture_side(&self) -> f32 {
-        if self.settings.pictures.background_area == "window" || self.timeline.hidden {
-            0.
+    /// The place of the background picture in a window of this size.
+    pub fn picture_place(&self, w: f32, h: f32) -> cpui::Rect {
+        if self.settings.pictures.background_area == "window" {
+            cpui::Rect::new(0., 0., w, h)
         } else {
-            self.sidebar_width() + 1.
+            self.sheet(w, h)
         }
     }
 }

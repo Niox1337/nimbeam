@@ -55,14 +55,15 @@ pub fn picture_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
     } else {
         p.background.is_empty()
     };
-    beside(ui, s);
+    behind(ui, s, look);
     let (w, h) = ui.window_size();
+    let width = super::menus::WIDE_W;
     popup(
         ui,
         look,
-        (w - 368.) / 2.,
-        (h - 344.) / 2.,
-        368.,
+        (w - width) / 2.,
+        (h - 180. - 4. * look.spacing(40.)) / 2.,
+        width,
         false,
         |ui| {
             ui.row()
@@ -85,7 +86,8 @@ pub fn picture_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
             ui.row()
                 .w_fill()
                 .h(132)
-                .bg(look.color(PAPER))
+                .rounded(look.radius(7.))
+                .bg(look.color(MIST))
                 .center()
                 .overflow_hidden()
                 .children(|ui| {
@@ -96,7 +98,7 @@ pub fn picture_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                             let (bw, bh) = bitmap.size();
                             (bw as f32, bh as f32)
                         };
-                        let scale = (360. / sw.max(1.)).min(132. / sh.max(1.));
+                        let scale = ((width - 2. * MENU_PAD) / sw.max(1.)).min(132. / sh.max(1.));
                         ui.row().opacity(p.opacity() as f32).children(|ui| {
                             ui.image(bitmap)
                                 .size((sw * scale).max(1.), (sh * scale).max(1.))
@@ -137,7 +139,9 @@ pub fn picture_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     Face::Medium,
                     SOFT,
                 )
-                .w(42)
+                .w(48)
+                .tabular_nums(true)
+                .text_align(cpui::Align::Center)
                 .line_height(18);
                 let more = icon_button(ui, look, "plus", "Increase opacity");
                 on(s, more, || {
@@ -156,7 +160,9 @@ pub fn picture_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     Face::Medium,
                     SOFT,
                 )
-                .w(42)
+                .w(48)
+                .tabular_nums(true)
+                .text_align(cpui::Align::Center)
                 .line_height(18);
                 let more = icon_button(ui, look, "plus", "Increase blur");
                 on(s, more, || Msg::Picture(PictureAction::Blur(blur + 4.)));

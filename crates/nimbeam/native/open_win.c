@@ -27,3 +27,15 @@ int32_t nimbeam_open_document(const uint8_t *bytes, uint64_t len) {
     if (SUCCEEDED(hr)) CoUninitialize();
     return ok;
 }
+
+// Windows opens its voice typing with this shortcut.
+void nimbeam_dictate(void) {
+    WORD keys[4] = {VK_LWIN, 'H', 'H', VK_LWIN};
+    INPUT input[4] = {0};
+    for (int i = 0; i < 4; i++) {
+        input[i].type = INPUT_KEYBOARD;
+        input[i].ki.wVk = keys[i];
+        input[i].ki.dwFlags = i < 2 ? 0 : KEYEVENTF_KEYUP;
+    }
+    SendInput(4, input, sizeof(INPUT));
+}

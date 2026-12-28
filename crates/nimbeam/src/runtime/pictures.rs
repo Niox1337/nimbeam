@@ -7,6 +7,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use winc_preview::{image, svg};
 #[derive(Clone, PartialEq)]
 pub struct PictureSpec {
     pub use_for: PictureUse,
@@ -16,6 +17,8 @@ pub struct PictureSpec {
     pub fit: u32,
     pub scale: f32,
     pub blur: u32,
+    /// Whether an SVG icon lies on a dark ground.
+    pub dark: bool,
 }
 impl PictureSpec {
     pub fn same(&self, other: &Self) -> bool {
@@ -44,19 +47,25 @@ pub fn picture_path(data: &str, path: &str) -> String {
     };
     full.into_os_string().into_string().unwrap_or_default()
 }
-fn picture_extensions() -> &'static [&'static str] {
+fn picture_extensions(use_for: PictureUse) -> Vec<&'static str> {
+    let mut known = vec!["png", "jpg", "jpeg", "webp"];
     if cfg!(target_os = "macos") {
-        &["png", "jpg", "jpeg", "webp", "heic"]
-    } else {
-        &["png", "jpg", "jpeg", "webp"]
+        known.push("heic")
     }
+    if is_icon(use_for) {
+        known.push("svg")
+    }
+    known
 }
-fn copy_picture(data: &str, path: &str, bytes: &[u8]) -> Option<String> {
+fn is_icon(use_for: PictureUse) -> bool {
+    matches!(use_for, PictureUse::Agent(_) | PictureUse::Icon)
+}
+fn copy_picture(data: &str, path: &str, bytes: &[u8], use_for: PictureUse) -> Option<String> {
     if data.is_empty() {
         return None;
     }
     let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
-    if !picture_extensions().contains(&ext.as_str()) {
+    if !picture_extensions(use_for).contains(&ext.as_str()) {
         return None;
     }
     let stamp = SystemTime::now()
@@ -110,8 +119,35 @@ pub fn decodes(bytes: &[u8]) -> bool {
         fit: 1,
         scale: 1.,
         blur: 0,
+        dark: false,
     };
     render(bytes, &spec).is_some()
+}
+/// Draws an SVG into the middle of the picture. It cannot load other files.
+fn render_svg(bytes: &[u8], spec: &PictureSpec) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if text.len() > 1024 * 1024 {
+        return None;
+    }
+    // A drawing without any fill is black, which a dark ground would hide.
+    let filled = if text.contains("fill=") || text.contains("fill:") {
+        text.into()
+    } else {
+        text.replacen("<svg ", "<svg fill=\"currentColor\" ", 1)
+    };
+    let [_, r, g, b] = crate::view::logos::logo_ink(spec.dark).to_be_bytes();
+    let drawing = svg::load_tinted(&filled, None, None, [r, g, b, 255]).ok()?;
+    let (w, h) = (spec.w as usize, spec.h as usize);
+    let scale = (w as f32 / drawing.width as f32).min(h as f32 / drawing.height as f32);
+    let side = |n: u32, most: usize| ((n as f32 * scale).round() as usize).clamp(1, most);
+    let (dw, dh) = (side(drawing.width, w), side(drawing.height, h));
+    let pixels = drawing.render(dw as u32, dh as u32).rgba;
+    let mut out = vec![0; 4 * w * h];
+    for (y, row) in pixels.chunks_exact(4 * dw).enumerate() {
+        let at = 4 * ((y + (h - dh) / 2) * w + (w - dw) / 2);
+        out[at..at + 4 * dw].copy_from_slice(row)
+    }
+    Some(out)
 }
 fn render(bytes: &[u8], spec: &PictureSpec) -> Option<Vec<u8>> {
     unsafe extern "C" {
@@ -137,6 +173,9 @@ fn render(bytes: &[u8], spec: &PictureSpec) -> Option<Vec<u8>> {
         return None;
     }
     let (w, h) = (spec.w as usize, spec.h as usize);
+    if is_icon(spec.use_for) && image::is_svg(Path::new(&spec.path)) {
+        return render_svg(bytes, spec);
+    }
     let mut out = vec![0; 4 * w * h];
     let (mut dw, mut dh) = (0, 0);
     // SAFETY: The decoder borrows the input and draws into the checked four-byte RGBA buffer.
@@ -198,7 +237,8 @@ pub fn read_picture(mut work: PictureWork) -> PictureWork {
         return work;
     };
     if work.original.is_some() {
-        let Some(relative) = copy_picture(&work.data, &work.source, &bytes) else {
+        let Some(relative) = copy_picture(&work.data, &work.source, &bytes, work.spec.use_for)
+        else {
             return work;
         };
         work.spec.path = relative
@@ -226,6 +266,19 @@ pub fn background_spec(p: &Pictures, dark: bool, size: (f32, f32), scale: f32) -
         scale: density,
         fit,
         blur: (p.blur() * density as f64).round() as u32,
+        dark: false,
+    }
+}
+fn icon_spec(s: &State, use_for: PictureUse, path: &str, fit: u32) -> PictureSpec {
+    PictureSpec {
+        use_for,
+        path: path.into(),
+        w: 48,
+        h: 48,
+        fit,
+        scale: 1.,
+        blur: 0,
+        dark: image::is_svg(Path::new(path)) && s.is_dark(),
     }
 }
 pub fn wanted_pictures(s: &State, scale: f32) -> Vec<PictureSpec> {
@@ -247,6 +300,7 @@ pub fn wanted_pictures(s: &State, scale: f32) -> Vec<PictureSpec> {
             fit: 1,
             scale: 1.,
             blur: 0,
+            dark: false,
         })
     }
     if !p.agents.is_empty() {
@@ -258,38 +312,44 @@ pub fn wanted_pictures(s: &State, scale: f32) -> Vec<PictureSpec> {
                 .or_else(|| p.agents.get(profile.program))
                 && !path.is_empty()
             {
-                out.push(PictureSpec {
-                    use_for: PictureUse::Agent(agent),
-                    path: path.clone(),
-                    w: 48,
-                    h: 48,
-                    fit: 0,
-                    scale: 1.,
-                    blur: 0,
-                })
+                out.push(icon_spec(s, PictureUse::Agent(agent), path, 0))
             }
         }
+    }
+    for custom in &s.settings.custom_agents {
+        if !custom.icon.is_empty() {
+            let use_for = PictureUse::Agent(custom.agent());
+            out.push(icon_spec(s, use_for, &custom.icon, 1))
+        }
+    }
+    if let Some(edit) = &s.custom.edit
+        && !edit.icon.is_empty()
+    {
+        out.push(icon_spec(s, PictureUse::Icon, &edit.icon, 1))
     }
     out
 }
 pub fn finish_picture(s: &mut State, work: PictureWork, scale: f32) {
     let use_for = work.spec.use_for;
-    if let (Some(old), PictureUse::Background(dark)) = (work.original, use_for) {
+    if let Some(old) = work.original {
         if work.pixels.is_empty() {
             s.notice = "Could not import the picture.".into();
             return;
         }
         let p = &mut s.settings.pictures;
-        let path = if dark {
-            &mut p.background_dark
-        } else {
-            &mut p.background
+        let path = match use_for {
+            PictureUse::Background(true) => &mut p.background_dark,
+            PictureUse::Background(false) => &mut p.background,
+            _ => match &mut s.custom.edit {
+                Some(edit) => &mut edit.icon,
+                None => return,
+            },
         };
         if old != *path {
             return;
         }
         path.clone_from(&work.spec.path);
-        s.save_settings = true
+        s.save_settings |= use_for != PictureUse::Icon
     }
     if !wanted_pictures(s, scale).contains(&work.spec) {
         return;
@@ -314,7 +374,8 @@ pub struct PictureJob {
 pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify: &Notify) {
     let scale = ui.scale_factor();
     let (w, h) = ui.window_size();
-    let size = ((w - s.picture_side()).max(1.), h.max(1.));
+    let place = s.picture_place(w, h);
+    let size = (place.w, place.h);
     let now = ui.elapsed().as_nanos() as u64;
     if s.pictures.size != size || s.pictures.adjusting {
         if s.pictures
@@ -342,14 +403,19 @@ pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify
         s.pictures.busy = false
     }
     if std::mem::take(&mut s.pictures.choose)
-        && let Some(dark) = s.pictures.edit
+        && let Some(spec) = match (&s.custom.edit, s.pictures.edit) {
+            (Some(edit), _) => Some(icon_spec(s, PictureUse::Icon, &edit.icon, 1)),
+            (_, Some(dark)) => Some(background_spec(&s.settings.pictures, dark, size, scale)),
+            _ => None,
+        }
     {
-        job.picking = Some(background_spec(&s.settings.pictures, dark, size, scale));
+        let known = picture_extensions(spec.use_for);
+        job.picking = Some(spec);
         ui.show_file_dialog(
             "pictures",
             FileDialog::open_file()
                 .title("Choose")
-                .filter("Pictures", picture_extensions()),
+                .filter("Pictures", &known),
         )
     }
     let mut next = None;

@@ -70,6 +70,7 @@ impl Player {
         } else {
             self.outgoing.extend(bytes)
         }
+        g.handed.insert(self.seat);
         if self.job.steering {
             if let Some(k) = g.prompts.active(self.seat.thread) {
                 self.job.steer_id.clone_from(&g.prompts.turns[k].request)
