@@ -63,7 +63,8 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             continue;
         }
         g.threads[i].run = Some(run_mark(&job, phase));
-        if save(&timeline_dir(), &g.threads[i]).is_err() {
+        // The first request of a plan is not part of the thread until the agent accepts it.
+        if g.threads[i].entry_count() > 0 && save(&timeline_dir(), &g.threads[i]).is_err() {
             let error = if job.from_cue {
                 "The queued cue could not be saved. Nothing was sent."
             } else {
