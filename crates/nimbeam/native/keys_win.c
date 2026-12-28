@@ -3,10 +3,6 @@
 #include <stdint.h>
 #include <string.h>
 
-int32_t nimbeam_clear_deepseek(void) {
-    return SetEnvironmentVariableW(L"DEEPSEEK_API_KEY", NULL) || GetLastError() == ERROR_ENVVAR_NOT_FOUND ? 0 : -1;
-}
-
 static int32_t failure(void) {
     DWORD error = GetLastError();
     if (error == ERROR_NOT_FOUND) return -1;

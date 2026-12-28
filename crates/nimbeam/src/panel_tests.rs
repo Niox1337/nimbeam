@@ -1,5 +1,5 @@
 use super::*;
-use cpui::{FontSystem, Key, Mods, Rect, Shortcut};
+use cpui::{Key, Mods, Rect, Shortcut};
 use nimbeam_core::{Agent, EntryKind, Thread};
 use std::{
     fs,

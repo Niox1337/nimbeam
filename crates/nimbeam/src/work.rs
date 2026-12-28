@@ -60,6 +60,7 @@ pub struct Work {
     git: Option<GitThread>,
     config: Option<ConfigJob>,
     design: Option<Worker<Catalogue>>,
+    #[cfg(unix)]
     look: Option<AppearanceWatch>,
     players: Vec<Player>,
     images: (Sender<Encoded>, Receiver<Encoded>),
@@ -95,6 +96,7 @@ impl Work {
             alarm: Alarm::new(notify.clone()),
             git: Some(GitThread::start(notify.clone())?),
             config: Some(ConfigJob::new(file, notify.clone())),
+            #[cfg(unix)]
             look: watch_appearance(notify.clone()),
             dir,
             notify,
@@ -134,9 +136,13 @@ impl Work {
         self.wake.begin_pass();
         let now = now_ns();
         clock(s);
+        #[cfg(unix)]
         if let Some(watch) = &self.look {
             watch.refresh(s);
         }
+        // The window draws again after the system theme changes.
+        #[cfg(windows)]
+        system_appearance(s);
         apply_design(s, &mut self.design, &self.notify);
         self.messages(s);
         if s.timeline.search.open {

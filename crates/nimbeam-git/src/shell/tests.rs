@@ -1,5 +1,6 @@
 //! 在 `PATH` 中查找程序的测试：只考虑绝对路径的目录、Windows 上按 `PATHEXT` 补扩展名。
 
+#[cfg(unix)]
 use super::*;
 #[cfg(unix)]
 use crate::test_util::scratch;

@@ -1,7 +1,9 @@
 //! `git` 模块的测试：信任检查，以及不受环境变量和配置影响的命令。
 
 use super::*;
-use fixtures::{fixture_command, init_repo, remove_repo, set_identity};
+#[cfg(unix)]
+use fixtures::fixture_command;
+use fixtures::{init_repo, remove_repo, set_identity};
 use std::ffi::OsString;
 
 mod discover;

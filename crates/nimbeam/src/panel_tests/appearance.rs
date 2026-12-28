@@ -95,7 +95,7 @@ fn appearance_choices_and_confirmed_reset_at_the_smallest_window_leave_other_pre
 #[test]
 #[cfg(target_os = "macos")]
 fn a_registered_face_keeps_selection_boxes_and_prompt_offsets_aligned_across_chinese_fallback() {
-    use cpui::{Font, FontSet, FontSpec, TextDirection};
+    use cpui::{Font, FontSet, FontSpec, FontSystem, TextDirection};
     let mut set = FontSet::default();
     let face = FontSpec::Name("Avenir Next".into());
     assert!(face.check().is_ok());

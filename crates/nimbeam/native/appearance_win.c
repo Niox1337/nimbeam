@@ -3,11 +3,6 @@
 #include <windows.h>
 #include <stdint.h>
 
-// The window procedure already wakes the app after a change, so there is no descriptor.
-int32_t nimbeam_appearance_fd(void) {
-    return -1;
-}
-
 // 1 when app windows are dark.
 uint32_t nimbeam_dark(void) {
     DWORD light = 1, size = sizeof light;
