@@ -35,6 +35,22 @@ pub fn copy_name(prompt: &str) -> String {
     }
 }
 
+/// Refuses when an archived thread of this computer uses the copy.
+pub(super) fn unused(copy: &str) -> Result<(), GitError> {
+    let (threads, skipped) = archived(&timeline_dir());
+    if skipped {
+        return Err(GitError::new("Could not check all archived threads."));
+    }
+    let inside = |folder: &str| {
+        let rest = folder.strip_prefix(copy);
+        rest.is_some_and(|s| s.is_empty() || s.starts_with('/'))
+    };
+    if threads.iter().any(|t| inside(&t.folder)) {
+        return Err(GitError::new("An archived thread uses this copy."));
+    }
+    Ok(())
+}
+
 impl Repository {
     pub fn create_copy(&self, folder: &str, name: &str) -> Result<Worktree, GitError> {
         self.require_trust()?;
@@ -48,8 +64,9 @@ impl Repository {
             .unwrap_or("repository");
         let resolved = fs::canonicalize(&parent).map_err(|_| GitError::access(&parent))?;
         let resolved = resolved.to_str().ok_or_else(|| GitError::access(&parent))?;
-        let place = format!("{resolved}/{repo}-{name}");
-        let mut path = place.clone();
+        let place = Path::new(crate::plain(resolved)).join(format!("{repo}-{name}"));
+        let place = place.to_str().ok_or_else(|| GitError::access(&parent))?;
+        let mut path = place.to_owned();
         let mut branch = format!("nimbeam/{name}");
         let mut n = 1u64;
         while Path::new(&path)
@@ -61,7 +78,8 @@ impl Repository {
             path = format!("{place}-{n}");
             branch = format!("nimbeam/{name}-{n}");
         }
-        self.run(&["worktree", "add", "-b", &branch, "--", &path, &head], "")?;
+        let add = ["worktree", "add", "-b", &branch, "--", &path, &head];
+        self.asked().run(&add, "")?;
         Ok(Worktree {
             origin: folder.to_owned(),
             path,
@@ -98,7 +116,7 @@ impl Repository {
 
     pub fn finish_copy(&self, copy: &Worktree, remove: bool) -> Result<GitReply, GitError> {
         self.require_trust()?;
-        let mut origin = self.at(copy.origin.clone());
+        let mut origin = self.asked().at(copy.origin.clone());
         origin.cwd = origin.run(&["rev-parse", "--show-toplevel"], "")?;
         origin.require_trust()?;
         let copy_common = self
@@ -111,7 +129,8 @@ impl Repository {
             .common_dir(Path::new(&origin.cwd))
             .and_then(|p| fs::canonicalize(&p).map_err(|_| p.display().to_string()))
             .map_err(GitError::new)?;
-        if self.cwd != copy.path
+        // Git writes paths of Windows with other separators.
+        if Path::new(&self.cwd) != Path::new(&copy.path)
             || !copy.branch.starts_with("nimbeam/")
             || copy_common != origin_common
         {
@@ -123,19 +142,7 @@ impl Repository {
         self.clean(&branch, remove)?;
         let tip = self.run(&["rev-parse", "--verify", "HEAD"], "")?;
         if remove {
-            let (threads, skipped) = archived(&timeline_dir());
-            if skipped {
-                return Err(GitError::new("Could not check all archived threads."));
-            }
-            for t in threads {
-                if t.folder == copy.path
-                    || t.folder
-                        .strip_prefix(&copy.path)
-                        .is_some_and(|s| s.starts_with('/'))
-                {
-                    return Err(GitError::new("An archived thread uses this copy."));
-                }
-            }
+            unused(&copy.path)?;
             if !origin
                 .git
                 .is_ancestor(Path::new(&origin.cwd), &tip, &copy.base)
@@ -153,13 +160,12 @@ impl Repository {
             return Ok(GitReply::Removed(warning));
         }
         origin.clean(&copy.base, false)?;
-        let head = origin.run(&["rev-parse", "--verify", "HEAD"], "")?;
-        origin.run(&["merge-tree", "--write-tree", &head, &tip], "")?;
         if let Err(e) = origin.run(
             &[
+                "-c",
+                "merge.autostash=false",
                 "merge",
                 "--ff",
-                "--no-autostash",
                 "--no-overwrite-ignore",
                 "--no-edit",
                 &tip,
