@@ -241,7 +241,15 @@ pub(super) fn take_score(g: &mut Stage, i: usize, agent: Agent) -> bool {
     if n == 0 || t.entries[n - 1].kind != EntryKind::Reply {
         return false;
     }
-    let Some(Draft { note, parts }) = read_score(&t.entries[n - 1].text) else {
+    let text = &t.entries[n - 1].text;
+    let Some(Draft { note, parts }) = read_score(text) else {
+        if text.contains(FENCE) {
+            t.push(
+                EntryKind::Fault,
+                agent,
+                "The score could not be read. Ask for it again.",
+            );
+        }
         return false;
     };
     for entry in t.entries.iter_mut().take(n) {
