@@ -3,11 +3,14 @@ use super::{
     menus::{ensemble, mode_button, model_button},
     queue::{attachments, pending_prompts, revision_tools},
     review::own_copy,
-    theme::Face,
-    usage::{cue_button, meters},
+    theme::{Face, caption},
+    usage::{METER_W, cue_button, meters, right_aligned},
     widgets::*,
 };
-use crate::*;
+use crate::{
+    terminal::{service::ServiceRow, tab::TabEnd},
+    *,
+};
 use cpui::{Color, Key, KeyCode, Response, Sizing, Ui};
 use std::ops::Range;
 
@@ -153,9 +156,59 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
     ui.row().w(Sizing::FILL).children(|_| {});
     cue_button(ui, s, look);
+    services(ui, s, look);
     meters(ui, s, look);
     send_button(ui, s, look)
 }
+
+/// The services of the open conversation, as a count that opens their list.
+fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let mine = |row: &&ServiceRow| Some(row.thread) == s.current;
+    if !s.services.iter().any(|row| mine(&row)) {
+        return;
+    }
+    let count = s.running_services(s.current);
+    let open = s.meters.open == Some(Meter::Services);
+    let label = format!("Services, {count} running");
+    let tone = if count > 0 { ACCENT } else { FAINT };
+    let r = square(ui, look, &label, open, |ui| {
+        ui.row().gap(2).items_center().children(|ui| {
+            symbol(ui, look, "terminal", 13., tone);
+            caption(ui, look, &count.to_string(), 11., Face::Medium, tone);
+        });
+    });
+    on(s, r, || Msg::Meter(MeterMsg::Open(Meter::Services)));
+    if !open {
+        return;
+    }
+    let at = right_aligned(r.rect(), METER_W);
+    menu_at(ui, s, look, at, METER_W, |ui| {
+        for row in s.services.iter().filter(mine) {
+            ui.key(("service", row.id), |ui| {
+                ui.row().w_fill().items_center().children(|ui| {
+                    let r = menu_row(ui, look, false).w(Sizing::FILL).children(|ui| {
+                        let running = row.end.is_none();
+                        let tone = if running { INK } else { FAINT };
+                        caption(ui, look, &row.command, 12.5, Face::Mono, tone).w_fill();
+                        if let Some(TabEnd::Exited(code)) = row.end {
+                            caption(ui, look, &format!("Exit {code}"), 12., Face::Regular, FAINT);
+                        }
+                        action(ui, &row.command, false, MENU_H)
+                    });
+                    on(s, r, || Msg::Meter(MeterMsg::ShowService(row.id)));
+                    let (icon, label) = if row.end.is_none() {
+                        ("stop.fill", "Stop service")
+                    } else {
+                        ("xmark", "Remove")
+                    };
+                    let r = text_button(ui, look, icon, label);
+                    on(s, r, || Msg::Meter(MeterMsg::StopService(row.id)))
+                })
+            });
+        }
+    });
+}
+
 fn send_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let busy = s.current.is_some_and(|id| s.stage.busy(id));
     let waiting = !busy && s.at().is_some_and(|i| !s.stage.threads[i].queue.is_empty());

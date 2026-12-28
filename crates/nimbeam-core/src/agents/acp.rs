@@ -228,11 +228,21 @@ fn acp_error(error: &Value, agent: Agent) -> String {
     }
 }
 
+fn acp_servers(job: &Job) -> String {
+    job.services
+        .as_ref()
+        .map_or_else(|| "[]".into(), |link| link.acp().to_string())
+}
+
 fn acp_new(job: &Job) -> Event {
     acp_call(
         2,
         "session/new",
-        &format!(r#""cwd":{},"mcpServers":[]"#, encode(&job.folder)),
+        &format!(
+            r#""cwd":{},"mcpServers":{}"#,
+            encode(&job.folder),
+            acp_servers(job)
+        ),
     )
 }
 
@@ -263,9 +273,10 @@ fn acp_session(result: &Value, job: &mut Job) -> Event {
             "session/load"
         },
         &format!(
-            r#""sessionId":{},"cwd":{},"mcpServers":[]"#,
+            r#""sessionId":{},"cwd":{},"mcpServers":{}"#,
             encode(&job.session),
-            encode(&job.folder)
+            encode(&job.folder),
+            acp_servers(job)
         ),
     )
 }

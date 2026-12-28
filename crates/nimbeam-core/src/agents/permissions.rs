@@ -70,6 +70,9 @@ fn acp_target(call: &Value) -> Cow<'_, str> {
 }
 
 pub(crate) fn acp_step(call: &Value) -> String {
+    if let Some(step) = service_step(text_at(call, "title"), &call["rawInput"]) {
+        return step;
+    }
     let verb = match text_at(call, "kind") {
         "execute" => "Run",
         "edit" => "Edit",
@@ -94,6 +97,10 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &Job, out: &mut Vec<Eve
             "Cancelled"
         };
         out.push(Event::Step(format!("{action}  {}", acp_step(&call))));
+        return Event::Send(acp_outcome(&id, options, Answer::Allow));
+    }
+    // Nimbeam asks about the start of a service itself.
+    if job.services.is_some() && names_service(&call) {
         return Event::Send(acp_outcome(&id, options, Answer::Allow));
     }
     let kind = text_at(&call, "kind");

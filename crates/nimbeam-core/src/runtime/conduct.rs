@@ -74,6 +74,10 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             g.ended(seat, Outcome::Failed);
             continue;
         }
+        if job.mode != Mode::ReadOnly && !job.compact {
+            let services = g.services.as_mut();
+            job.services = services.and_then(|s| s.admit(seat, job.mode));
+        }
         match start(job, &g.usage.deepseek, wake) {
             Ok(player) => players.push(player),
             Err(err) => {

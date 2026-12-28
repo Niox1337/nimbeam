@@ -217,6 +217,42 @@ fn menus_open_at_their_buttons() {
     }
 }
 #[test]
+fn services_are_listed_and_archiving_asks_before_it_stops_them() {
+    use crate::terminal::{service::ServiceRow, tab::TabEnd};
+    let mut s = sample();
+    s.stage.available = vec![s.setup.lead()];
+    let row = |id, command: &str, end| ServiceRow {
+        thread: 5,
+        id,
+        command: command.into(),
+        end,
+    };
+    s.services = vec![
+        row(1, "npm run dev", None),
+        row(
+            2,
+            "cargo watch -x 'run --bin server -- --port 8080 --verbose'",
+            None,
+        ),
+        row(3, "npm run storybook", Some(TabEnd::Exited(1))),
+    ];
+    s.update(Msg::Meter(MeterMsg::Open(Meter::Services)));
+    let mut h = window_of(s, 1080., 720.);
+    audit(&mut h);
+    shot(&mut h, "services");
+    h.app.s.update(Msg::Archive(5));
+    h.frame();
+    h.settle();
+    shot(&mut h, "services-archive");
+    let archive = Confirmation::Archive(5);
+    assert_eq!(h.app.s.page.confirm, Some(archive));
+    assert!(h.app.s.stage.find(5).is_some());
+    h.app
+        .s
+        .update(Msg::Preference(Preference::Confirm(archive)));
+    assert!(h.app.s.stage.find(5).is_none());
+}
+#[test]
 fn a_request_is_answered_over_the_transcript() {
     let mut s = sample();
     let seat = nimbeam_core::Seat {

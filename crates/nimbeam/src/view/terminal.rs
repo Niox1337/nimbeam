@@ -303,6 +303,9 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
                 .collect()
         })
         .unwrap_or_default();
+    let service = terminals
+        .active_tab(conversation)
+        .is_some_and(|tab| tab.service.is_some());
     let folder = terminals
         .group(conversation)
         .map(|g| g.folder.clone())
@@ -320,7 +323,7 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
         .gap(4)
         .items_center()
         .children(|ui| {
-            if tab_labels.len() >= 2 {
+            if tab_labels.len() >= 2 || service {
                 for (i, label, active) in &tab_labels {
                     ui.key(("term_tab", *i), |ui| {
                         let r = menu_item(ui, look, *active, 8.0)

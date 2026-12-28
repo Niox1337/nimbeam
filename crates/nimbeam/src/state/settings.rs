@@ -60,6 +60,8 @@ pub enum Setting {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Confirmation {
     Delete(u64),
+    /// Archives a conversation whose services still run.
+    Archive(u64),
     Quit,
     Bypass,
     Shortcuts,
@@ -298,6 +300,7 @@ pub fn preference(s: &mut State, action: Preference) {
                     s.save_settings = true
                 }
                 Confirmation::Quit => s.quit = true,
+                Confirmation::Archive(id) => archive_thread(s, id),
                 Confirmation::Shortcuts => {
                     s.settings.shortcuts = Shortcuts::default();
                     s.save_settings = true

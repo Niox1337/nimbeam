@@ -342,7 +342,11 @@ fn codex_command(item: &Value, done: bool, turn: &str) -> Event {
 fn codex_tool(item: &Value, done: bool) -> Event {
     let mut call = Tool {
         id: text_at(item, "id").into(),
-        label: text_at(item, "tool").into(),
+        label: service_step(
+            &format!("{}.{}", text_at(item, "server"), text_at(item, "tool")),
+            &item["arguments"],
+        )
+        .unwrap_or_else(|| text_at(item, "tool").into()),
         done,
         failed: text_at(item, "status") == "failed",
         ..Default::default()

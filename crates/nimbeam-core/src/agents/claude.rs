@@ -53,6 +53,10 @@ pub(crate) fn claude_arguments(job: Job) -> Vec<String> {
     if job.mode == Mode::Bypass {
         args.push("--allow-dangerously-skip-permissions".into());
     }
+    if let Some(link) = &job.services {
+        args.extend(["--mcp-config".into(), link.claude()]);
+        args.extend(["--allowedTools", "mcp__nimbeam__service"].map(String::from));
+    }
     args.push("--permission-mode".into());
     args.push(
         match job.mode {
@@ -291,6 +295,9 @@ pub(super) fn decode_claude_request(
 
 pub(crate) fn claude_step(block: &Value) -> String {
     let name = text_at(block, "name");
+    if let Some(step) = service_step(name, &block["input"]) {
+        return step;
+    }
     for field in [
         "command",
         "file_path",

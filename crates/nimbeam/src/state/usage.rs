@@ -5,6 +5,7 @@ pub enum Meter {
     Usage,
     Plan,
     Retry,
+    Services,
 }
 pub enum MeterMsg {
     Open(Meter),
@@ -12,6 +13,8 @@ pub enum MeterMsg {
     Credits,
     Compact,
     Continue,
+    StopService(u32),
+    ShowService(u32),
 }
 #[derive(Default)]
 pub struct Meters {
@@ -29,6 +32,19 @@ impl State {
         self.at()
             .map(|i| self.stage.threads[i].context(self.setup.lead()))
             .unwrap_or_default()
+    }
+    /// The services of a conversation that still run, or of all.
+    pub fn running_services(&self, thread: Option<u64>) -> usize {
+        self.services
+            .iter()
+            .filter(|row| row.end.is_none() && thread.is_none_or(|id| row.thread == id))
+            .count()
+    }
+    pub fn asks_to_quit(&self) -> bool {
+        self.settings.prefs.confirm_quit
+            && (!self.stage.live.is_empty()
+                || !self.stage.jobs.is_empty()
+                || self.running_services(None) > 0)
     }
     pub fn can_compact(&self) -> bool {
         let Some(i) = self.at() else { return false };
@@ -71,6 +87,21 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
             if !s.stage.usage.reading.contains(&m) {
                 s.stage.usage.request(m)
             }
+            return;
+        }
+        MeterMsg::StopService(id) => {
+            s.service_stops.push(id);
+            if s.services
+                .iter()
+                .any(|row| Some(row.thread) == s.current && row.id != id)
+            {
+                return;
+            }
+        }
+        MeterMsg::ShowService(id) => {
+            s.terminals.extend(s.current);
+            s.service_shown = Some(id);
+            s.meters.open = None;
             return;
         }
         MeterMsg::Credits => s.meters.credits = true,

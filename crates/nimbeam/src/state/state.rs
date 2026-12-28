@@ -99,6 +99,9 @@ impl State {
 pub struct State {
     /// Threads whose terminal is shown.
     pub terminals: HashSet<u64>,
+    pub services: Vec<crate::terminal::service::ServiceRow>,
+    pub service_stops: Vec<u32>,
+    pub service_shown: Option<u32>,
     pub stage: Stage,
     pub unsaved: HashSet<u64>,
     pub skipped: UnreadThreads,
@@ -159,6 +162,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             terminals: HashSet::new(),
+            services: vec![],
+            service_stops: vec![],
+            service_shown: None,
             stage: Default::default(),
             unsaved: Default::default(),
             skipped: Default::default(),

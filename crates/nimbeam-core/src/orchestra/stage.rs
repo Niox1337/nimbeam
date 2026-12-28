@@ -35,6 +35,9 @@ pub struct Stage {
     pub scored: Vec<u64>,
     /// What has happened since the interface last took the news.
     pub news: Vec<(u64, News)>,
+    pub services: Option<Services>,
+    /// The ids of answered service requests, and whether each may start.
+    pub service_answers: Vec<(String, bool)>,
 }
 
 impl Stage {
@@ -322,6 +325,10 @@ impl Stage {
             return;
         }
         let ask = self.questions.remove(k).ask;
+        if ask.service {
+            self.service_answers.push((ask.id, answer != Answer::Deny));
+            return;
+        }
         self.deliveries.push(Delivery {
             seat,
             line: (seat.agent.profile().reply)(ask, answer),
@@ -355,6 +362,9 @@ impl Stage {
             self.reported.remove(&id);
         }
         self.questions.retain(|q| q.seat != seat);
+        if let Some(services) = &mut self.services {
+            services.dismiss(seat)
+        }
         if done {
             self.signed.insert(seat.member().key(), true);
         }

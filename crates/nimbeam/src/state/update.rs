@@ -219,17 +219,10 @@ impl State {
                 self.focus(Focus::Composer)
             }
             HoldTimeline(hold) => self.held = hold.then(|| hold_timeline(self)),
-            Archive(id) => {
-                if !self.stage.archive(id) {
-                    self.notice = "Wait for the agent to finish before archiving.".into()
-                } else if self.current == Some(id) {
-                    self.defaults();
-                    self.switch_draft(None);
-                    self.current = None;
-                    default_model(self);
-                    self.review.close()
-                }
+            Archive(id) if !self.stage.busy(id) && self.running_services(Some(id)) > 0 => {
+                preference(self, super::Preference::Ask(Confirmation::Archive(id)))
             }
+            Archive(id) => archive_thread(self, id),
             Commands(a) => update_commands(self, a),
             Prompt(a) => update_prompt(self, a),
             Compose(a) => compose(self, a),
@@ -405,5 +398,17 @@ impl State {
                 account: id,
             }))
         }
+    }
+}
+
+pub fn archive_thread(s: &mut State, id: u64) {
+    if !s.stage.archive(id) {
+        s.notice = "Wait for the agent to finish before archiving.".into()
+    } else if s.current == Some(id) {
+        s.defaults();
+        s.switch_draft(None);
+        s.current = None;
+        default_model(s);
+        s.review.close()
     }
 }

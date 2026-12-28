@@ -14,6 +14,7 @@ pub mod orchestra;
 mod payload;
 pub mod pictures;
 pub mod runtime;
+pub mod services;
 pub mod shelf;
 pub mod shortcuts;
 pub mod store;
@@ -31,6 +32,7 @@ pub use model::*;
 pub use orchestra::*;
 pub use pictures::*;
 pub use runtime::*;
+pub use services::*;
 pub use shortcuts::*;
 pub use store::*;
 pub use text::*;
@@ -40,5 +42,7 @@ mod archive_tests;
 mod config_tests;
 #[cfg(test)]
 mod cue_tests;
+#[cfg(test)]
+mod services_tests;
 #[cfg(test)]
 mod test_dir;

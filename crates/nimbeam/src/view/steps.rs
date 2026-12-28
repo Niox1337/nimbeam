@@ -8,7 +8,7 @@ use cpui::Ui;
 
 fn step_mark(text: &str) -> &'static str {
     match text.split(' ').next().unwrap_or_default() {
-        "Bash" | "bash" | "Run" => "terminal",
+        "Bash" | "bash" | "Run" | "Service" => "terminal",
         "Read" | "read" => "doc",
         "Edit" | "edit" | "Write" | "write" | "NotebookEdit" => "pencil",
         "Search" | "Grep" | "grep" | "find" | "Glob" | "WebSearch" => "magnifyingglass",

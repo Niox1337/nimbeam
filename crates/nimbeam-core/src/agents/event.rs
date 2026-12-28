@@ -14,6 +14,8 @@ pub struct Ask {
     pub scope: String,
     pub confirmation: String,
     pub form: bool,
+    /// Nimbeam asks this itself, so the agent gets no reply.
+    pub service: bool,
     pub questions: Vec<Enquiry>,
     pub child: String,
     pub patch: Option<Edit>,

@@ -9,6 +9,7 @@ nimbeam-git = { path = "../nimbeam-git" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 blake3 = "1"
+getrandom = "0.4"
 zstd = { version = "0.13", default-features = false }
 
 [target.'cfg(unix)'.dependencies]

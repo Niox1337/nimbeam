@@ -12,6 +12,8 @@ mod attachments;
 pub use attachments::*;
 mod pictures;
 pub use pictures::*;
+mod services;
+pub use services::*;
 mod watch;
 pub use watch::*;
 

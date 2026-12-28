@@ -91,9 +91,22 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let Some(what) = s.page.confirm else {
         return;
     };
+    let services = |n: usize| match n {
+        0 => String::new(),
+        1 => "1 service is still running and will be stopped.".into(),
+        n => format!("{n} services are still running and will be stopped."),
+    };
+    let running = match what {
+        Confirmation::Quit => services(s.running_services(None)),
+        Confirmation::Archive(id) => services(s.running_services(Some(id))),
+        _ => String::new(),
+    };
+    let working = !s.stage.live.is_empty() || !s.stage.jobs.is_empty();
     let (title, accept, warning) = match what {
         Confirmation::Shortcuts => ("Reset all shortcuts?", "Reset", ""),
-        Confirmation::Quit => ("Quit and stop running agents?", "Quit", ""),
+        Confirmation::Quit if working => ("Quit and stop running agents?", "Quit", &*running),
+        Confirmation::Quit => ("Quit Nimbeam?", "Quit", &*running),
+        Confirmation::Archive(_) => ("Archive this thread?", "Archive", &*running),
         Confirmation::Delete(_) => ("Permanently delete this thread?", "Delete", ""),
         Confirmation::ResetAppearance => ("Reset appearance?", "Reset", ""),
         Confirmation::Bypass => (

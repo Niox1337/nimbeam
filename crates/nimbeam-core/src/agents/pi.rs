@@ -42,19 +42,27 @@ fn pi_arguments(job: Job) -> Vec<String> {
         args.extend(["--tools", "read,grep,find,ls", "--no-mcp"].map(String::from))
     } else if resumed {
         // Pi restores the tools of the last turn, which may have been read only.
-        args.extend(["--tools", "+read,+bash,+edit,+write"].map(String::from))
+        let service = if job.services.is_some() {
+            ",+nimbeam_service"
+        } else {
+            ""
+        };
+        args.extend([
+            "--tools".into(),
+            format!("+read,+bash,+edit,+write{service}"),
+        ])
     }
     args
 }
 
 /// Writes the extension that asks Nimbeam before Pi runs a tool, and returns its path.
 pub(crate) fn pi_extension() -> io::Result<String> {
-    let text = include_str!("pi_extension.js");
+    let text = include_str!("pi_extension.js").replace("\"SERVICE_TOOL\"", &pi_tool().to_string());
     let dir = std::path::absolute(data_dir())?;
     let path = dir.join("pi_extension.js").to_string_lossy().into_owned();
     if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
         fs::create_dir_all(&dir)?;
-        write_whole(&path, text)?;
+        write_whole(&path, &text)?;
     }
     Ok(path)
 }
@@ -376,8 +384,12 @@ fn decode_pi(mut v: Value, job: &mut Job, out: &mut Vec<Event>) {
                 ..Default::default()
             };
             if let Some(args) = v.get_mut("args") {
-                tool.label.push_str("  ");
-                tool.label.push_str(&headline(&pi_target(args), 120));
+                if let Some(step) = service_step(&tool.label, args) {
+                    tool.label = step
+                } else {
+                    tool.label.push_str("  ");
+                    tool.label.push_str(&headline(&pi_target(args), 120))
+                }
                 tool.command = take_text(args, "command");
             }
             out.push(tool_start(tool))

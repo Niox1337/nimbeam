@@ -229,11 +229,11 @@ impl Terminals {
     pub(crate) fn restart_active(&mut self, conversation: u64) {
         if self.crashed {
             self.crashed = false;
-            let entries: Vec<(u64, PathBuf, Vec<Vec<u8>>, usize)> = self
+            let entries: Vec<(u64, PathBuf, Vec<_>, usize)> = self
                 .groups
                 .iter_mut()
                 .map(|(&conv, g)| {
-                    let cwds = g.tabs.drain(..).map(|t| t.cwd).collect();
+                    let cwds = g.tabs.drain(..).map(|t| (t.cwd, t.service)).collect();
                     let active = g.active;
                     g.active = 0;
                     (conv, g.folder.clone(), cwds, active)
@@ -245,9 +245,10 @@ impl Terminals {
                         conversation: conv,
                         folder,
                         insert_at: None,
+                        service: None,
                     });
                 } else {
-                    for cwd in cwds {
+                    for (cwd, service) in cwds {
                         let dir = if cwd.is_empty() {
                             folder.clone()
                         } else {
@@ -257,6 +258,7 @@ impl Terminals {
                             conversation: conv,
                             folder: dir,
                             insert_at: None,
+                            service,
                         });
                     }
                 }
@@ -283,6 +285,7 @@ impl Terminals {
             conversation,
             folder: dir,
             insert_at: Some(index),
+            service: tab.service.clone(),
         });
         self.ensure_helper();
         self.flush_spawns();
@@ -385,6 +388,10 @@ impl Terminals {
                 {
                     self.rescan_find(id, true);
                 }
+                true
+            }
+            Request::Service => {
+                self.take_output(id, lines, !more);
                 true
             }
             Request::View | Request::Copy => {

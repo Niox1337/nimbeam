@@ -48,7 +48,10 @@ pub(crate) fn codex_session(job: &Job) -> String {
         params["model"] = json!(job.model);
     }
     if !job.effort.is_empty() {
-        params["config"] = json!({"model_reasoning_effort":job.effort});
+        params["config"]["model_reasoning_effort"] = json!(job.effort);
+    }
+    if let Some(link) = &job.services {
+        params["config"]["mcp_servers.nimbeam"] = link.codex();
     }
     format!("{}\n", json!({"id":2,"method":method,"params":params}))
 }

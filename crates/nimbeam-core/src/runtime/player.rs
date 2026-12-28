@@ -44,6 +44,11 @@ pub(super) fn start(job: Job, deepseek: &DeepSeekKey, wake: &Wake) -> io::Result
                 cmd.env("BASH_MAX_TIMEOUT_MS", "7200000");
             }
         }
+        if let Some(link) = &job.services
+            && matches!(seat.agent, Agent::Claude | Agent::Pi)
+        {
+            cmd.env(crate::services::SERVICE_VAR, &link.address);
+        }
         Process::spawn(cmd, true, Output::Lines(CAPTURE_BYTES), true, &[], wake)?
     };
     let line = (profile.opening)(job.clone());

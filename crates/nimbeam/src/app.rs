@@ -18,6 +18,7 @@ pub struct Scene {
 pub struct Nimbeam {
     pub s: State,
     pub scene: Scene,
+    services: ServiceWork,
     work: Option<Work>,
     start: Option<(String, nimbeam_core::Config)>,
 }
@@ -27,6 +28,7 @@ impl Nimbeam {
         Self {
             scene: Scene::new(&s),
             s,
+            services: ServiceWork::default(),
             work: None,
             start,
         }
@@ -35,6 +37,10 @@ impl Nimbeam {
         if let Some((dir, file)) = self.start.take() {
             let notify: Notify = Arc::new(move || waker.wake());
             self.scene.terminals = Some(terminal::Terminals::new(notify.clone()));
+            self.s.stage.services = std::env::current_exe()
+                .ok()
+                .and_then(|path| Some(path.to_str()?.to_owned()))
+                .and_then(|path| nimbeam_core::Services::start(path, notify.clone()).ok());
             match Work::new(dir, file, notify) {
                 Ok(work) => self.work = Some(work),
                 Err(_) => self.s.notice = "Could not start the background work.".into(),
@@ -47,7 +53,10 @@ impl App for Nimbeam {
     fn update(&mut self, app: &mut AppControl<'_>) {
         self.begin(app.waker());
         if let Some(work) = &mut self.work {
-            work.tick(&mut self.s)
+            work.tick(&mut self.s);
+            if let Some(terminals) = &mut self.scene.terminals {
+                self.services.tick(&mut self.s, terminals, &work.notify)
+            }
         }
         if app.windows().is_empty() || self.s.quit {
             app.quit()
@@ -61,9 +70,7 @@ impl App for Nimbeam {
         }
         let ask = if s.file.open() {
             Msg::File(FileMsg::Quit)
-        } else if s.settings.prefs.confirm_quit
-            && !(s.stage.live.is_empty() && s.stage.jobs.is_empty())
-        {
+        } else if s.asks_to_quit() {
             Msg::Preference(Preference::Ask(Confirmation::Quit))
         } else {
             return true;
@@ -94,6 +101,9 @@ impl App for Nimbeam {
             work.messages(s);
             work.window(s, ui);
             work.tick(s);
+            if let Some(terminals) = &mut self.scene.terminals {
+                self.services.tick(s, terminals, &work.notify)
+            }
             if let Some(count) = work.badge.take() {
                 if count == 0 {
                     ui.clear_badge()

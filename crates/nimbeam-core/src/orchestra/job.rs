@@ -86,6 +86,7 @@ pub struct Job {
     pub(crate) children: HashMap<String, String>,
     /// Text the agent has streamed since its last message.
     pub said: String,
+    pub(crate) services: Option<ServiceLink>,
 }
 
 impl Default for Job {
@@ -120,6 +121,7 @@ impl Default for Job {
             edits_seen: Default::default(),
             children: Default::default(),
             said: Default::default(),
+            services: Default::default(),
         }
     }
 }

@@ -6,6 +6,7 @@ pub mod helper;
 pub mod link;
 pub mod locate;
 mod ops;
+pub mod service;
 pub mod tab;
 
 use std::collections::BTreeMap;
@@ -17,8 +18,11 @@ use std::time::{Duration, Instant};
 use client::{Client, Poll};
 use find::TermFind;
 use link::TermLink;
+use service::{Service, service_shell};
 use tab::{SETTLE, TabEnd, TermTab};
-use winc_pty::protocol::{Event, FromHelper, MAGIC, Size, StartFailure, Theme, ToHelper, VERSION};
+use winc_pty::protocol::{
+    Event, FromHelper, Line, MAGIC, Size, StartFailure, Theme, ToHelper, VERSION,
+};
 
 // Hidden CLI flag that switches the main binary into the single-threaded PTY helper loop.
 pub const HELPER_ARG: &str = "--terminal-helper";
@@ -51,6 +55,7 @@ enum Request {
     View,
     Copy,
     Find,
+    Service,
 }
 
 pub(crate) struct ConversationGroup {
@@ -73,6 +78,7 @@ struct PendingSpawn {
     conversation: u64,
     folder: PathBuf,
     insert_at: Option<usize>,
+    service: Option<Service>,
 }
 
 pub(crate) struct PendingPaste {
@@ -97,6 +103,8 @@ pub struct Terminals {
     next_request: u32,
     requests: Vec<(u32, u16, Request)>,
     want: Vec<PendingSpawn>,
+    /// Output of services by tab, and whether it is complete.
+    outputs: Vec<(u16, Vec<Line>, bool)>,
     pub(crate) find: Option<TermFind>,
     pub(crate) link: Option<TermLink>,
     pub(crate) pointed: Option<TermLink>,
@@ -133,6 +141,7 @@ impl Terminals {
             next_request: 0,
             requests: Vec::new(),
             want: Vec::new(),
+            outputs: Vec::new(),
             find: None,
             link: None,
             pointed: None,
@@ -265,6 +274,7 @@ impl Terminals {
             conversation,
             folder,
             insert_at: None,
+            service: None,
         });
         self.ensure_helper();
         self.flush_spawns();
@@ -282,6 +292,9 @@ impl Terminals {
             }
             let tab = group.tabs.remove(index);
             let empty = group.tabs.is_empty();
+            if index < group.active {
+                group.active -= 1;
+            }
             if !empty && group.active >= group.tabs.len() {
                 group.active = group.tabs.len() - 1;
             }
@@ -363,6 +376,7 @@ impl Terminals {
         self.groups.clear();
         self.want.clear();
         self.requests.clear();
+        self.outputs.clear();
         self.visible = None;
         self.ready = false;
         self.crashed = false;
@@ -530,11 +544,15 @@ impl Terminals {
             }
             let id = self.next_id;
             let cwd = os_bytes(pending.folder.as_os_str());
+            let (program, args) = pending
+                .service
+                .as_ref()
+                .map_or_else(Default::default, |s| service_shell(&s.command));
             if let Some(client) = &self.client {
                 client.send(&ToHelper::Spawn {
                     tab: id,
-                    program: None,
-                    args: Vec::new(),
+                    program,
+                    args,
                     login: true,
                     cwd: cwd.clone(),
                     env: base_env.clone(),
@@ -548,6 +566,8 @@ impl Terminals {
             }
             let mut tab = TermTab::new(id, size);
             tab.cwd = cwd;
+            let quiet = pending.service.is_some();
+            tab.service = pending.service;
             let group =
                 self.groups
                     .entry(pending.conversation)
@@ -561,6 +581,9 @@ impl Terminals {
                 group.active = at;
             } else {
                 group.tabs.push(tab);
+                if quiet {
+                    continue;
+                }
                 group.active = group.tabs.len() - 1;
             }
             self.focus_sent = false;
@@ -661,7 +684,7 @@ impl Terminals {
                     if let Some(idx) = group.tabs.iter().position(|t| t.id == id) {
                         let tab = &mut group.tabs[idx];
                         tab.ended = Some(TabEnd::Exited(code));
-                        if code == 0 || tab.typed {
+                        if (code == 0 || tab.typed) && tab.service.is_none() {
                             should_close = Some((conv, idx));
                         }
                         break;
@@ -712,6 +735,7 @@ impl Terminals {
         self.link = None;
         self.pointed = None;
         self.requests.clear();
+        self.outputs.clear();
         self.resize_due = None;
         let has_tabs = self.groups.values().any(|g| !g.tabs.is_empty());
         self.crashed = has_tabs;
@@ -738,6 +762,7 @@ impl Terminals {
 
     fn forget_tab_state(&mut self, id: u16) {
         self.requests.retain(|&(_, tab, _)| tab != id);
+        self.outputs.retain(|&(tab, ..)| tab != id);
         if self.find.as_ref().is_some_and(|f| f.tab == id) {
             self.find = None;
         }

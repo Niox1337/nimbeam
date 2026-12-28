@@ -218,9 +218,7 @@ fn finish_file(s: &mut State) {
     s.file = FilePanel::default();
     if !quit {
         s.focus = Some(Focus::Menu("composer"))
-    } else if s.settings.prefs.confirm_quit
-        && (!s.stage.live.is_empty() || !s.stage.jobs.is_empty())
-    {
+    } else if s.asks_to_quit() {
         preference(s, Preference::Ask(Confirmation::Quit))
     } else {
         s.quit = true

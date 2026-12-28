@@ -7,6 +7,12 @@ fn main() -> std::process::ExitCode {
     if std::env::args().nth(1).as_deref() == Some(nimbeam::KEY_HELPER) {
         return nimbeam::key_helper().into();
     }
+    if std::env::args().nth(1).as_deref() == Some(nimbeam_core::SERVICE_ARG) {
+        return match nimbeam_core::serve_tool() {
+            Ok(()) => 0.into(),
+            Err(_) => 2.into(),
+        };
+    }
     match nimbeam::launch() {
         Ok(()) => 0.into(),
         Err(error) => {
