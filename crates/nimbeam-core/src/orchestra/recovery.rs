@@ -50,7 +50,7 @@ impl Stage {
         let text =
             "Check what was already done before the interruption and finish the last request.";
         let text = if phase == Phase::Planning {
-            conductor_brief(text, &self.agents())
+            self.brief(text)
         } else {
             text.into()
         };

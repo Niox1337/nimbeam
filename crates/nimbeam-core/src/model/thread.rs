@@ -1,5 +1,5 @@
 use crate::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(
     Clone, Debug, PartialEq, Eq, Copy, Hash, serde::Serialize, serde::Deserialize, Default,
@@ -13,6 +13,10 @@ pub enum EntryKind {
     Score,
 }
 
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 /// One item of a thread's timeline. `rev` changes with every edit and keys the draw cache.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub struct Entry<T = String> {
@@ -20,21 +24,24 @@ pub struct Entry<T = String> {
     pub agent: Agent,
     pub text: T,
     /// The account a prompt went to.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub account: u64,
-    #[serde(default)]
-    pub open: bool,
-    #[serde(default)]
-    pub rev: u64,
-    #[serde(default)]
-    pub checkpoint: u64,
-    #[serde(default)]
-    pub parent: Option<usize>,
-    #[serde(default)]
-    pub child: bool,
+    /// The thread whose agent wrote a prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub open: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub checkpoint: u64,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub parent: Option<usize>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub child: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
     pub exit_code: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub failed: bool,
 }
 
@@ -79,6 +86,11 @@ pub struct Thread<E = Vec<Entry>> {
     pub sessions: Vec<String>,
     /// How many entries each agent already knows, by `Agent.index`.
     pub seen: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<Fork>,
+    /// The thread this conversation was forked from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<u64>,
     #[serde(default)]
     pub phase: Phase,
     #[serde(default)]
@@ -93,6 +105,14 @@ pub struct Thread<E = Vec<Entry>> {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) source: String,
     pub score: Vec<Part>,
+    /// How the models of the score were chosen.
+    #[serde(default, skip_serializing_if = "Policy::is_default")]
+    pub policy: Policy,
+    /// The workflow the score comes from. A score of the conductor has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow: String,
+    #[serde(default, skip_serializing_if = "Lanes::is_empty")]
+    pub lanes: Lanes,
     #[serde(default)]
     pub plan: Vec<PlanStep>,
     #[serde(default)]
@@ -107,6 +127,9 @@ pub struct Thread<E = Vec<Entry>> {
     pub accepted: Vec<String>,
     #[serde(default)]
     pub worktree: Option<Worktree>,
+    /// A mark of the instructions each session has received, by session id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub told: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -135,6 +158,9 @@ pub struct Setup {
     pub conductor: Agent,
     pub account: u64,
     pub orchestra: bool,
+    /// The name of the workflow that runs the next prompt.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub workflow: String,
     #[serde(alias = "edits")]
     pub mode: Mode,
     pub folder: String,
@@ -180,6 +206,7 @@ impl Thread {
             conductor: self.conductor,
             account: self.account,
             orchestra: self.orchestra,
+            workflow: String::new(),
             mode: self.mode,
             folder: self.folder.clone(),
             model: self.model.clone(),
@@ -206,6 +233,7 @@ impl Thread {
     }
 
     pub fn session(&self, agent: Agent, account: u64) -> &str {
+        let account = agent.place(account);
         if account == 0 {
             self.sessions.get(agent.index()).map(String::as_str)
         } else {
@@ -217,7 +245,8 @@ impl Thread {
         .unwrap_or_default()
     }
 
-    fn known(&self, agent: Agent, account: u64) -> u64 {
+    pub(crate) fn known(&self, agent: Agent, account: u64) -> u64 {
+        let account = agent.place(account);
         if account == 0 {
             self.seen.get(agent.index()).copied()
         } else {
@@ -229,20 +258,33 @@ impl Thread {
         .unwrap_or_default()
     }
 
+    /// Keeps the session of the agent. A new one has seen nothing yet.
     pub fn remember(&mut self, agent: Agent, session: impl Into<String>, account: u64) {
+        let session = session.into();
+        let account = agent.place(account);
         if account != 0 {
             let i = self.place(account);
-            self.others[i].session = session.into();
+            let known = &mut self.others[i];
+            if known.session != session {
+                known.session = session;
+                known.seen = 0;
+            }
             return;
         }
         let i = agent.index();
         if self.sessions.len() <= i {
             self.sessions.resize_with(i + 1, String::new);
         }
-        self.sessions[i] = session.into();
+        if self.sessions[i] != session {
+            self.sessions[i] = session;
+            if let Some(seen) = self.seen.get_mut(i) {
+                *seen = 0
+            }
+        }
     }
 
     pub fn mark_seen(&mut self, agent: Agent, account: u64) {
+        let account = agent.place(account);
         let n = self.entries.len() as u64;
         if account != 0 {
             let i = self.place(account);
@@ -308,102 +350,48 @@ impl Thread {
         } else {
             self.known(agent, account)
         };
-        let n = self.entries.len();
-        if seen >= n as u64 {
-            return current.into();
+        self.recap(seen, current)
+    }
+
+    /// The conversation after the first `seen` entries, followed by the current request.
+    pub(crate) fn recap(&self, seen: u64, current: &str) -> String {
+        history(&self.entries, seen, current)
+    }
+
+    /// The prompt the last score answers, after the conversation before it from entry `seen` on.
+    pub(crate) fn score_request(&self, seen: u64) -> String {
+        let score = self
+            .entries
+            .iter()
+            .rposition(|e| e.kind == EntryKind::Score);
+        let before = &self.entries[..score.unwrap_or_default()];
+        match before.split_last() {
+            Some((prompt, before)) => history(before, seen, &prompt.text),
+            None => String::new(),
         }
-        let seen = seen as usize;
-        const HEAD: &str = "Earlier in this conversation:";
-        const TAIL: &str = "\n\nCurrent request:\n";
-        let mut room = HISTORY_BYTES
-            - HEAD.len()
-            - TAIL.len()
-            - format!("\nEarlier entries left out: {n}.").len();
-        let mut first_prompt = n;
-        let mut latest = n;
-        for (i, e) in self.entries.iter().enumerate().skip(seen) {
-            if e.kind == EntryKind::Prompt {
-                first_prompt = first_prompt.min(i);
-                latest = i;
-            }
-        }
-        let first_size = self.entries.get(first_prompt).map_or(0, Entry::size);
-        let last_size = if latest == first_prompt {
-            0
-        } else {
-            self.entries[latest].size()
-        };
-        let clip = first_size + last_size > room;
-        let reserved = if clip {
-            room / 2
-        } else {
-            first_size + last_size
-        };
-        let mut first = n;
-        for i in (seen..n).rev() {
-            if clip && i == latest {
-                break;
-            }
-            let e = &self.entries[i];
-            if i != first_prompt && i != latest && e.kind != EntryKind::Score {
-                let size = e.size();
-                if size + reserved > room {
-                    break;
-                }
-                room -= size;
-            }
-            first = i;
-        }
-        let first_room = first_size.min(room - last_size.min(room / 2));
-        let mut omitted = first - seen;
-        if first_prompt < first {
-            omitted -= 1;
-        }
-        if latest != first_prompt && latest < first {
-            omitted -= 1;
-        }
-        let mut out = HEAD.to_owned();
-        if omitted > 0 {
-            out.push_str(&format!("\nEarlier entries left out: {omitted}."));
-        }
-        for (i, e) in self.entries.iter().enumerate().skip(seen) {
-            if (i < first && i != first_prompt && i != latest) || e.kind == EntryKind::Score {
+    }
+
+    /// The latest prompts, replies and faults as text of at most about `room` bytes.
+    pub fn excerpt(&self, room: usize) -> String {
+        let mut parts = vec![];
+        let mut left = room;
+        for e in self.entries.iter().rev() {
+            if !matches!(
+                e.kind,
+                EntryKind::Prompt | EntryKind::Reply | EntryKind::Fault
+            ) {
                 continue;
             }
-            let heading = e.heading();
-            out.push_str(&heading);
-            if i == first_prompt || i == latest {
-                let space = if i == first_prompt {
-                    first_room
-                } else {
-                    room - first_room
-                }
-                .saturating_sub(heading.len());
-                let len = e.text.len();
-                if len > space {
-                    let end = e.text.floor_char_boundary(
-                        space.saturating_sub(format!("… [{len} bytes left out]").len()),
-                    );
-                    out.push_str(&e.text[..end]);
-                    out.push_str(&format!("… [{} bytes left out]", len - end));
-                    continue;
-                }
-            }
-            if e.kind == EntryKind::Step {
-                out.push_str(&e.text.replace(['\n', '\r'], " "));
-            } else {
-                out.push_str(&e.text);
+            let end = e.text.floor_char_boundary(left);
+            parts.push(format!("{}{}", e.heading(), &e.text[..end]));
+            left -= end;
+            if end < e.text.len() || left == 0 {
+                parts.push("Earlier text is left out.".into());
+                break;
             }
         }
-        if out == HEAD {
-            return current.into();
-        }
-        if current.starts_with('/') {
-            return format!("{current}\n\n{out}");
-        }
-        out.push_str(TAIL);
-        out.push_str(current);
-        out
+        parts.reverse();
+        parts.concat().trim().into()
     }
 
     pub fn entry_count(&self) -> u64 {
@@ -432,7 +420,9 @@ impl Thread {
         }
         self.away = Some(summary);
     }
+}
 
+impl<E> Thread<E> {
     pub fn home(&self) -> &str {
         self.worktree.as_ref().map_or(&self.folder, |w| &w.origin)
     }
@@ -459,14 +449,14 @@ impl EntrySummary {
         self.count += 1;
         self.fault = (e.kind == EntryKind::Fault).then_some(e.agent);
         if e.kind == EntryKind::Prompt {
-            let member = format!("{}:{}", e.agent.index(), e.account);
+            let member = format!("{}:{}", e.agent.index(), e.agent.place(e.account));
             *self.prompts.entry(member).or_default() += 1;
         }
     }
 }
 
 pub fn prompts_to(threads: &[Thread], m: Member) -> u64 {
-    let member = format!("{}:{}", m.agent.index(), m.account);
+    let member = format!("{}:{}", m.agent.index(), m.agent.place(m.account));
     threads
         .iter()
         .map(|t| {
@@ -482,4 +472,102 @@ pub fn prompts_to(threads: &[Thread], m: Member) -> u64 {
             }
         })
         .fold(0, u64::saturating_add)
+}
+
+/// Entries after the first `seen` ones as text, followed by the current request.
+fn history(entries: &[Entry], seen: u64, current: &str) -> String {
+    let n = entries.len();
+    if seen >= n as u64 {
+        return current.into();
+    }
+    let seen = seen as usize;
+    const HEAD: &str = "Earlier in this conversation:";
+    const TAIL: &str = "\n\nCurrent request:\n";
+    let mut room =
+        HISTORY_BYTES - HEAD.len() - TAIL.len() - format!("\nEarlier entries left out: {n}.").len();
+    let mut first_prompt = n;
+    let mut latest = n;
+    for (i, e) in entries.iter().enumerate().skip(seen) {
+        if e.kind == EntryKind::Prompt {
+            first_prompt = first_prompt.min(i);
+            latest = i;
+        }
+    }
+    let first_size = entries.get(first_prompt).map_or(0, Entry::size);
+    let last_size = if latest == first_prompt {
+        0
+    } else {
+        entries[latest].size()
+    };
+    let clip = first_size + last_size > room;
+    let reserved = if clip {
+        room / 2
+    } else {
+        first_size + last_size
+    };
+    let mut first = n;
+    for i in (seen..n).rev() {
+        if clip && i == latest {
+            break;
+        }
+        let e = &entries[i];
+        if i != first_prompt && i != latest && e.kind != EntryKind::Score {
+            let size = e.size();
+            if size + reserved > room {
+                break;
+            }
+            room -= size;
+        }
+        first = i;
+    }
+    let first_room = first_size.min(room - last_size.min(room / 2));
+    let mut omitted = first - seen;
+    if first_prompt < first {
+        omitted -= 1;
+    }
+    if latest != first_prompt && latest < first {
+        omitted -= 1;
+    }
+    let mut out = HEAD.to_owned();
+    if omitted > 0 {
+        out.push_str(&format!("\nEarlier entries left out: {omitted}."));
+    }
+    for (i, e) in entries.iter().enumerate().skip(seen) {
+        if (i < first && i != first_prompt && i != latest) || e.kind == EntryKind::Score {
+            continue;
+        }
+        let heading = e.heading();
+        out.push_str(&heading);
+        if i == first_prompt || i == latest {
+            let space = if i == first_prompt {
+                first_room
+            } else {
+                room - first_room
+            }
+            .saturating_sub(heading.len());
+            let len = e.text.len();
+            if len > space {
+                let end = e.text.floor_char_boundary(
+                    space.saturating_sub(format!("… [{len} bytes left out]").len()),
+                );
+                out.push_str(&e.text[..end]);
+                out.push_str(&format!("… [{} bytes left out]", len - end));
+                continue;
+            }
+        }
+        if e.kind == EntryKind::Step {
+            out.push_str(&e.text.replace(['\n', '\r'], " "));
+        } else {
+            out.push_str(&e.text);
+        }
+    }
+    if out == HEAD {
+        return current.into();
+    }
+    if current.starts_with('/') {
+        return format!("{current}\n\n{out}");
+    }
+    out.push_str(TAIL);
+    out.push_str(current);
+    out
 }

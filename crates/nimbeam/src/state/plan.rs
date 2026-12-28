@@ -28,6 +28,8 @@ pub fn status_available(s: &State, which: Meter) -> bool {
 pub fn poll_status(s: &mut State, now_ns: u64, visible: bool) {
     s.meters.thread = s.current;
     s.meters.quiet = if visible { quiet_seconds(s, now_ns) } else { 0 };
+    let began = s.current.and_then(|id| s.stage.began_ns.get(&id));
+    s.meters.elapsed = began.map_or(0, |&at| now_ns.saturating_sub(at) / 1_000_000_000);
     let retry = s
         .current
         .and_then(|id| s.stage.waits.get(&id))
@@ -53,8 +55,10 @@ impl State {
         let mut next = [
             self.inbox.due_ns,
             self.inbox.undo_ns,
+            self.cleanup.due_ns,
             self.cue.due_ns,
             self.composer.drafts.due_ns,
+            self.library.due_ns,
             self.guard.expiry_ns,
             self.sending.drag.as_ref().map_or(0, |d| d.scroll_ns),
         ]
@@ -62,28 +66,47 @@ impl State {
         .filter(|&at| at > 0)
         .min()
         .unwrap_or(u64::MAX);
+        for (id, &at) in &self.kept_ns {
+            if self.unsaved.contains(id)
+                || self.stage.heard_ns.get(id).is_some_and(|&heard| heard > at)
+            {
+                next = next.min(at + KEEP_NS)
+            }
+        }
         for job in &self.stage.jobs {
             if !job.checked && job.checkpoint_due != 0 {
                 next = next.min(job.checkpoint_due)
             }
         }
-        if self.front
+        if (self.front || self.meters.shown)
             && !self.in_settings
             && !self.file.open()
             && let Some(id) = self.current
             && self.stage.question(id).is_none()
         {
-            if let Some(&last) = self.stage.heard_ns.get(&id) {
+            if self.front
+                && let Some(&last) = self.stage.heard_ns.get(&id)
+            {
                 let seconds = quiet_seconds(self, now_ns);
                 next = next
                     .min(last.saturating_add((seconds + 1).max(20).saturating_mul(1_000_000_000)))
             }
-            if let Some(w) = self.stage.waits.get(&id)
+            if let Some(&at) = self.stage.began_ns.get(&id) {
+                let seconds = now_ns.saturating_sub(at) / 1_000_000_000;
+                next = next.min(at.saturating_add((seconds + 1).saturating_mul(1_000_000_000)))
+            }
+            if self.front
+                && let Some(w) = self.stage.waits.get(&id)
                 && w.retry_ms > self.now_ms
             {
                 let left = w.retry_ms - self.now_ms;
                 deadline(&mut next, now_ns, (left - 1) % 1000 + 1)
             }
+        }
+        if let Some((_, at)) = self.activity.halting
+            && at + HALT_MS > self.now_ms
+        {
+            deadline(&mut next, now_ns, at + HALT_MS - self.now_ms)
         }
         if self.cue.open || self.timeline.search.open {
             deadline(&mut next, now_ns, 60000 - self.now_ms % 60000)

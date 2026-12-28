@@ -1,5 +1,5 @@
 use crate::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Every thread and running agent, without anything the interface adds.
 /// `jobs`, `stops` and `deliveries` are taken by the engine, `saves` and `archives` by the store.
@@ -16,28 +16,54 @@ pub struct Stage {
     /// Whether the user is signed in, by `Member.key`, as far as it is known.
     pub signed: HashMap<u64, bool>,
     pub choices: Vec<Choice>,
+    /// The ranked models of all agents by the kind of work, the best one first.
+    pub ranked: HashMap<Aspect, Vec<RankedModel>>,
+    /// How the next score chooses its models.
+    pub policy: Policy,
+    /// Whether a score starts as soon as the conductor has written it.
+    pub auto_play: bool,
     pub commands: Commands,
     pub command_lists: Vec<CommandList>,
     pub offers: Vec<Models>,
     pub prompts: QueueState,
     pub live: Vec<Seat>,
+    /// The runs whose agent has received the prompt.
+    pub(crate) handed: HashSet<Seat>,
     pub heard_ns: HashMap<u64, u64>,
+    /// When the run of each busy thread began.
+    pub began_ns: HashMap<u64, u64>,
     pub waits: HashMap<u64, TurnWait>,
     pub jobs: Vec<Job>,
     pub stops: Vec<u64>,
     pub questions: Vec<Question>,
+    pub(crate) asked: u64,
     pub(crate) now_ns: u64,
     pub tools: HashMap<u64, ToolLog>,
     pub deliveries: Vec<Delivery>,
     pub saves: Vec<u64>,
+    pub saved: Vec<Saved>,
     pub archives: Vec<Thread>,
     /// Threads that received a new score.
     pub scored: Vec<u64>,
     /// What has happened since the interface last took the news.
     pub news: Vec<(u64, News)>,
+    /// Threads with a finished turn whose title an agent may write.
+    pub untitled: Vec<u64>,
+    /// Agent processes that wait for the next turn.
+    pub resting: Vec<Resting>,
     pub services: Option<Services>,
-    /// The ids of answered service requests, and whether each may start.
-    pub service_answers: Vec<(String, bool)>,
+    /// The ids of the requests of Nimbeam itself that were answered, each with the answer to a
+    /// question, no text for a service that may start, or nothing for one that may not.
+    pub service_answers: Vec<(String, Option<String>)>,
+    /// What agents are told in each project folder, and everywhere else under an empty name.
+    pub instructions: HashMap<String, String>,
+    pub servers: Vec<Server>,
+    pub workflows: Vec<Workflow>,
+    /// The work on copies that parts wait for.
+    pub preparations: Vec<Preparation>,
+    /// The prompts with files that started the workflows, by thread.
+    pub(crate) enclosed: HashMap<u64, Prompt>,
+    pub environment: Environment,
 }
 
 impl Stage {
@@ -48,6 +74,7 @@ impl Stage {
     pub fn busy(&self, thread: u64) -> bool {
         self.live.iter().any(|s| s.thread == thread)
             || self.jobs.iter().any(|j| j.seat.thread == thread)
+            || self.preparations.iter().any(|w| w.thread == thread)
     }
 }
 
@@ -86,13 +113,24 @@ impl Stage {
         t.mode = setup.mode.allowed(self.allow_bypass);
         t.model.clone_from(&setup.model);
         t.effort.clone_from(&setup.effort);
-        t.phase = if setup.orchestra {
+        t.phase = if setup.orchestra && setup.workflow.is_empty() {
             Phase::Planning
         } else {
             Phase::Idle
         };
+        if !setup.workflow.is_empty() {
+            self.threads[i].entries.push(Entry {
+                kind: EntryKind::Prompt,
+                agent: lead.agent,
+                account: lead.account,
+                text: prompt.into(),
+                ..Default::default()
+            });
+            self.begin_workflow(i, &setup.workflow, automatic);
+            return Some(id);
+        }
         if setup.orchestra {
-            let brief = conductor_brief(prompt, &self.agents());
+            let brief = self.brief(prompt);
             queue(self, i, &brief);
         } else {
             queue(self, i, prompt);
@@ -117,15 +155,46 @@ impl Stage {
         Some(id)
     }
 
+    /// Adds the instructions and MCP servers of the user to a run.
+    pub(crate) fn equip(&self, i: usize, job: &mut Job) {
+        let t = &self.threads[i];
+        let text = self.instructions.get(t.home());
+        let text = text.or_else(|| self.instructions.get(""));
+        job.instructions = text.cloned().unwrap_or_default();
+        let told = t.told.get(&job.session).map_or("", String::as_str);
+        job.told = told == told_mark(&job.instructions);
+        if job.mode == Mode::ReadOnly || job.compact || job.seat.agent == Agent::Pi {
+            return;
+        }
+        let remote = crate::remote::is_remote(&t.folder);
+        for server in self.servers.iter().filter(|s| !s.off && s.usable()) {
+            let same = |other: &Server| other.name.eq_ignore_ascii_case(&server.name);
+            if job.servers.iter().any(same) {
+                continue;
+            }
+            for name in server.variables() {
+                if job.value(name).is_none()
+                    && let Some(value) = if remote {
+                        crate::remote::variable(&t.folder, name)
+                    } else {
+                        self.environment.get(name)
+                    }
+                {
+                    job.values.push((name.into(), value))
+                }
+            }
+            job.servers.push(server.clone())
+        }
+    }
+
     pub fn agents(&self) -> Vec<Agent> {
-        ENSEMBLE
-            .into_iter()
-            .filter(|&agent| {
-                self.available
-                    .iter()
-                    .any(|&m| m.agent == agent && self.can_run(m))
-            })
-            .collect()
+        let mut agents = Vec::new();
+        for m in self.available.iter().filter(|&&m| self.can_run(m)) {
+            if !agents.contains(&m.agent) {
+                agents.push(m.agent)
+            }
+        }
+        agents
     }
 
     pub fn account_of(&self, agent: Agent, wanted: u64) -> Option<u64> {
@@ -184,10 +253,17 @@ impl Stage {
         true
     }
 
-    pub fn hear(&mut self, seat: Seat, event: Event) {
+    pub fn hear(&mut self, seat: Seat, mut event: Event) {
         let Some(i) = self.find(seat.thread) else {
             return;
         };
+        if let Event::Fault(text) = &mut event
+            && text.starts_with(&signed_out(seat.agent))
+            && let Some(host) = crate::host_of(&self.threads[i].folder)
+        {
+            let agent = seat.agent.label();
+            *text = format!("Sign in to {agent} on {} first.", host.display_name());
+        }
         let compact = self.usage.compacting.contains(&seat);
         match event {
             Event::Models(list) => {
@@ -226,9 +302,11 @@ impl Stage {
                 {
                     return;
                 }
+                self.asked += 1;
                 self.questions.push(Question {
                     seat,
                     ask,
+                    serial: self.asked,
                     ..Default::default()
                 });
                 self.news.push((seat.thread, News::Asks));
@@ -241,19 +319,33 @@ impl Stage {
         }
         let t = &mut self.threads[i];
         if let Some(p) = seat.part {
+            let flow = !t.workflow.is_empty();
+            let solving = t.resolves(p);
+            let folder = t.part_folder(p).to_owned();
+            // A report outlives the copy it was written in.
+            let merged = |text: String| {
+                let copy = crate::remote::own_path(&folder);
+                text.replace(&*copy, &crate::remote::own_path(&t.folder))
+            };
             let Some(part) = t.score.get_mut(p) else {
                 return;
             };
             match event {
-                Event::Tool(call) if !call.label.is_empty() => {
-                    part.activity = call.label.replace(&format!("{}/", t.folder), "")
+                Event::Session(id) if flow => part.session = id,
+                Event::Told(text) if flow => {
+                    t.told.insert(part.session.clone(), told_mark(&text));
                 }
-                Event::Step(text) => part.activity = text.replace(&format!("{}/", t.folder), ""),
+                Event::Tool(call) if !call.label.is_empty() => {
+                    part.activity = crate::remote::inside(&folder, &call.label)
+                }
+                Event::Step(text) => part.activity = crate::remote::inside(&folder, &text),
+                Event::Fault(text) if solving => part.activity = text,
+                Event::Message(text) if solving => part.activity = headline(&text, 120),
                 Event::Message(text) => {
                     part.activity = headline(&text, 120);
-                    part.result = text;
+                    part.result = merged(text);
                 }
-                Event::Fault(text) => part.result = text,
+                Event::Fault(text) => part.result = merged(text),
                 _ => {}
             }
             return;
@@ -268,16 +360,22 @@ impl Stage {
             Event::Steering(action) => super::steering::steering(self, i, seat, action),
             Event::Session(id) => {
                 t.remember(seat.agent, &id, seat.account);
+                t.fork
+                    .take_if(|f| f.agent == seat.agent && f.account == seat.account);
                 if seat.agent == Agent::Claude {
                     super::steering::steering(self, i, seat, Steering::Ready(id))
                 }
+            }
+            Event::Told(text) => {
+                let session = t.session(seat.agent, seat.account).to_owned();
+                t.told.insert(session, told_mark(&text));
             }
             Event::Delta(text) if t.phase != Phase::Planning => t.stream(seat.agent, &text),
             Event::Message(text) if !text.trim().is_empty() => t.settle(seat.agent, text),
             Event::Step(text) => t.push(
                 EntryKind::Step,
                 seat.agent,
-                text.replace(&format!("{}/", t.folder), ""),
+                crate::remote::inside(&t.folder, &text),
             ),
             Event::Fault(text) => {
                 t.close_reply();
@@ -303,30 +401,54 @@ impl Stage {
         self.questions.iter().position(|q| q.seat.thread == thread)
     }
 
-    pub fn answer(&mut self, seat: Seat, id: &str, answer: Answer) {
-        let Some(k) = self
+    /// The permission request with this id, if this answer may be given to it now.
+    fn permission(&self, seat: Seat, id: &str, allows: bool) -> Option<usize> {
+        let found = |q: &Question| q.seat == seat && q.ask.id == id;
+        let k = self.questions.iter().position(found)?;
+        let q = &self.questions[k];
+        let fresh = q
+            .changed_ns
+            .is_some_and(|at| self.now_ns.saturating_sub(at) < 500_000_000);
+        let asks = q.ask.form || !q.ask.questions.is_empty();
+        (!asks && !(allows && fresh)).then_some(k)
+    }
+
+    /// Answers a permission request with one of the agent's own options.
+    pub fn permit(&mut self, seat: Seat, id: &str, at: usize) {
+        let question = self
             .questions
             .iter()
-            .position(|q| q.seat == seat && q.ask.id == id)
-        else {
+            .find(|q| q.seat == seat && q.ask.id == id);
+        let Some(permit) = question.and_then(|q| q.ask.permits.get(at)).cloned() else {
+            return;
+        };
+        if let Some(k) = self.permission(seat, id, !permit.kind.starts_with("reject")) {
+            self.questions.remove(k);
+            self.deliveries.push(Delivery {
+                seat,
+                line: acp_chosen(id, Some(&permit.id)),
+            })
+        }
+    }
+
+    pub fn answer(&mut self, seat: Seat, id: &str, answer: Answer) {
+        let Some(k) = self.permission(seat, id, answer != Answer::Deny) else {
             return;
         };
         let q = &self.questions[k];
-        if q.ask.form || !q.ask.questions.is_empty() {
-            return;
-        }
         if answer == Answer::Always && (!q.confirming || q.ask.rules.is_empty()) {
             return;
         }
-        if answer != Answer::Deny
-            && q.changed_ns
-                .is_some_and(|at| self.now_ns.saturating_sub(at) < 500_000_000)
-        {
+        // Several options of the agent may allow once.
+        let once = q.ask.permits.iter().filter(|p| p.kind == "allow_once");
+        if answer == Answer::Allow && !q.ask.permits.is_empty() && once.count() != 1 {
             return;
         }
         let ask = self.questions.remove(k).ask;
         if ask.service {
-            self.service_answers.push((ask.id, answer != Answer::Deny));
+            let allowed = answer != Answer::Deny;
+            let answer = allowed.then(String::new);
+            self.service_answers.push((ask.id, answer));
             return;
         }
         self.deliveries.push(Delivery {
@@ -354,7 +476,9 @@ impl Stage {
             self.usage.request(seat.member());
         }
         self.live.retain(|&s| s != seat);
+        let handed = self.handed.remove(&seat) || done;
         if !self.busy(id) {
+            self.began_ns.remove(&id);
             self.heard_ns.remove(&id);
         }
         let wait = self.waits.remove(&id);
@@ -372,10 +496,15 @@ impl Stage {
             return outcome;
         };
         self.saves.push(id);
-        if !self.live.iter().any(|s| s.thread == id) {
+        if done {
+            self.untitled.push(id)
+        }
+        let marked = |j: &Job| j.seat.thread == id && j.mark != Mark::None;
+        if !self.live.iter().any(|s| s.thread == id) && !self.jobs.iter().any(marked) {
             self.threads[i].run = None
         }
         if let Some(p) = seat.part {
+            let solving = self.threads[i].resolves(p);
             let Some(part) = self.threads[i].score.get_mut(p) else {
                 return Outcome::Failed;
             };
@@ -384,8 +513,27 @@ impl Stage {
                 Outcome::Failed => PartStatus::Failed,
                 Outcome::Stopped => PartStatus::Stopped,
             };
+            if done && solving {
+                self.resolved(i, p);
+                return outcome;
+            }
+            if outcome == Outcome::Failed && !solving && self.retry_part(i, p) {
+                super::score::advance(self, i);
+                if self.busy(id) {
+                    return Outcome::Done;
+                }
+            }
             if done {
-                super::score::advance(self, i)
+                super::workflow::hand_over(&mut self.threads[i].score, p);
+                super::workflow::end_round(&mut self.threads[i].score, p);
+                super::score::advance(self, i);
+                if self.threads[i].workflow_done() && !self.busy(id) {
+                    self.end_workflow(i);
+                    if !self.send_next(i) {
+                        self.news.push((id, News::Finished))
+                    }
+                    return outcome;
+                }
             } else if !self.busy(id) {
                 self.threads[i].phase = Phase::Idle
             }
@@ -399,7 +547,13 @@ impl Stage {
         if self.usage.compacting.contains(&seat) {
             self.usage.compacting.retain(|&s| s != seat);
             if done && (seat.agent != Agent::OpenCode || wait.is_some_and(|w| w.compacted)) {
-                self.threads[i].push(EntryKind::Step, seat.agent, "Context compacted");
+                let t = &mut self.threads[i];
+                t.push(EntryKind::Step, seat.agent, "Context compacted");
+                // The summary of an ACP agent may have lost the instructions of the first request.
+                if !matches!(seat.agent, Agent::Claude | Agent::Codex) {
+                    let session = t.session(seat.agent, seat.account).to_owned();
+                    t.told.remove(&session);
+                }
             }
         } else {
             finish_tools(self, i, outcome == Outcome::Failed);
@@ -414,8 +568,14 @@ impl Stage {
             }
             if self.plans.contains_key(&id) {
                 return_plan(self, i, seat)
-            } else {
+            } else if handed {
                 self.threads[i].mark_seen(seat.agent, seat.account)
+            }
+        }
+        if news == News::Ready && self.auto_play {
+            self.play(id);
+            if self.busy(id) {
+                return outcome;
             }
         }
         match outcome {
@@ -424,6 +584,19 @@ impl Stage {
             _ => {}
         }
         outcome
+    }
+
+    /// Takes in how the saves of `save_later` ended.
+    pub fn hear_saves(&mut self, dir: &str) {
+        for mut saved in take_saved(dir) {
+            let waits = |j: &&mut Job| j.seat.thread == saved.id && j.mark == Mark::Waiting;
+            for job in self.jobs.iter_mut().filter(waits) {
+                job.mark = if saved.ok { Mark::Saved } else { Mark::Failed };
+                // The end of the job saves again and reports a failure.
+                saved.report = false
+            }
+            self.saved.push(saved)
+        }
     }
 
     pub fn archive(&mut self, thread: u64) -> bool {
@@ -443,7 +616,9 @@ impl Stage {
     }
 
     pub fn cut(&mut self) {
-        for seat in std::mem::take(&mut self.live) {
+        let marked = self.jobs.extract_if(.., |job| job.mark != Mark::None);
+        let marked: Vec<_> = marked.map(|job| job.seat).collect();
+        for seat in std::mem::take(&mut self.live).into_iter().chain(marked) {
             self.ended(seat, Outcome::Stopped)
         }
     }
@@ -453,18 +628,18 @@ pub(super) fn queue(g: &mut Stage, i: usize, request: &str) {
     g.threads[i].plan.clear();
     let t = &g.threads[i];
     let agent = t.conductor;
-    let session = t.session(agent, t.account);
+    let own = t.session(agent, t.account);
+    let origin = own.is_empty().then(|| g.origin(t)).flatten();
+    let session = origin.map_or(own, |f| &f.session);
     let finale = t.phase == Phase::Finale;
-    let prompt = if finale && !session.is_empty() {
+    let prompt = if finale && !own.is_empty() {
         request.into()
+    } else if let Some(f) = origin {
+        t.recap(f.seen, request)
     } else {
         t.catch_up(agent, false, t.account, request)
     };
-    let fresh_prompt = if !session.is_empty()
-        && !matches!(
-            agent,
-            Agent::Claude | Agent::Codex | Agent::Antigravity | Agent::Pi
-        ) {
+    let fresh_prompt = if !session.is_empty() {
         t.catch_up(agent, true, t.account, request)
     } else {
         String::new()
@@ -481,6 +656,7 @@ pub(super) fn queue(g: &mut Stage, i: usize, request: &str) {
         effort: t.effort.clone(),
         fresh_prompt,
         session: session.into(),
+        fork: origin.is_some(),
         folder: t.folder.clone(),
         mode: if finale || t.orchestra {
             Mode::ReadOnly
@@ -490,4 +666,12 @@ pub(super) fn queue(g: &mut Stage, i: usize, request: &str) {
         ..Default::default()
     });
     g.saves.push(t.id);
+}
+
+/// Tells one text from another without storing it. No text has an empty mark.
+fn told_mark(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    blake3::hash(text.as_bytes()).to_hex()[..16].into()
 }

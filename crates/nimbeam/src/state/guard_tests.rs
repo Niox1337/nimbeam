@@ -125,7 +125,7 @@ fn a_saved_interruption_only_continues_on_request_and_clears_when_the_run_ends()
     let job = s.stage.jobs.pop().expect("interrupted job");
     assert!(job.prompt.contains("Check parser"));
     s.stage.ended(job.seat, Outcome::Done);
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     assert!(load(dir)[0].run.is_none());
     Ok(())
 }

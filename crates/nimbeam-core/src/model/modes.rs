@@ -67,6 +67,7 @@ pub(crate) fn accept_plan(g: &mut Stage, i: usize, seat: Seat) {
         agent: seat.agent,
         account: seat.account,
         text: prompt.request(),
+        from: prompt.from,
         ..Default::default()
     });
     g.saves.push(seat.thread);

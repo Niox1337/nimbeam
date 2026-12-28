@@ -5,6 +5,9 @@ use crate::*;
 pub struct Prompt {
     pub text: String,
     pub files: Vec<String>,
+    /// The thread whose agent wrote the prompt. The user has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -23,7 +26,7 @@ impl Prompt {
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str(path);
+            out.push_str(&own_path(path));
         }
         out
     }
@@ -66,8 +69,24 @@ impl Stage {
             return Some(id);
         }
         let id = self.request(thread, &text, &setup, now_ms, cue)?;
-        self.attach(id, prompt);
+        self.sign(id, prompt.from);
+        if setup.workflow.is_empty() {
+            self.attach(id, prompt)
+        }
         Some(id)
+    }
+
+    /// Notes who wrote the prompt a thread has just received.
+    fn sign(&mut self, id: u64, from: Option<u64>) {
+        if self.plans.contains_key(&id) {
+            return;
+        }
+        if let Some(i) = self.find(id)
+            && let Some(e) =
+                (self.threads[i].entries.iter_mut()).rfind(|e| e.kind == EntryKind::Prompt)
+        {
+            e.from = from
+        }
     }
 
     fn attach(&mut self, id: u64, prompt: Prompt) {
@@ -78,10 +97,14 @@ impl Stage {
             }
             *plan = prompt.clone();
         }
-        if !prompt.files.is_empty()
-            && let Some(job) = self.jobs.last_mut()
-        {
-            job.attachment = Some(prompt);
+        if prompt.files.is_empty() {
+            return;
+        }
+        for job in self.jobs.iter_mut().filter(|j| j.seat.thread == id) {
+            job.attachment = Some(prompt.clone())
+        }
+        if self.preparations.iter().any(|w| w.thread == id) {
+            self.enclosed.insert(id, prompt);
         }
     }
 
@@ -109,7 +132,8 @@ impl Stage {
             return false;
         }
         self.threads[i].mode = mode;
-        if let Some(job) = self.jobs.last_mut() {
+        self.sign(id, next.prompt.from);
+        for job in self.jobs.iter_mut().filter(|j| j.seat.thread == id) {
             job.from_cue = next.cue
         }
         self.attach(id, next.prompt);

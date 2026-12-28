@@ -35,9 +35,19 @@ impl QueueState {
     pub fn sending(&self, thread: u64) -> Option<u64> {
         self.turns[self.active(thread)?].pending
     }
+    /// Whether Claude has a steering prompt that it did not take up before the result of a turn.
+    /// It answers that prompt in another turn.
+    pub(crate) fn answers_later(&self, seat: Seat) -> bool {
+        seat.agent == Agent::Claude
+            && self
+                .turns
+                .iter()
+                .any(|run| run.seat == seat && !run.closed && !run.request.is_empty())
+    }
+    /// Whether the agent refused a queued prompt or may already have it.
     pub fn paused(&self, thread: u64) -> bool {
         self.active(thread)
-            .is_some_and(|i| self.turns[i].pending.is_some() || self.turns[i].refused)
+            .is_some_and(|i| !self.turns[i].request.is_empty() || self.turns[i].refused)
     }
 }
 
@@ -127,6 +137,7 @@ pub(super) fn steering(g: &mut Stage, i: usize, seat: Seat, event: Steering) {
                 agent: seat.agent,
                 account: seat.account,
                 text: prompt.request(),
+                from: prompt.from,
                 ..Default::default()
             });
         }

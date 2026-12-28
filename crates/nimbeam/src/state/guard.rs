@@ -2,6 +2,8 @@ use super::*;
 #[derive(Default)]
 pub struct Guard {
     pub part: Option<usize>,
+    /// The menu of the part shows its model.
+    pub model: bool,
     pub play: Option<u64>,
     pub expiry_ns: u64,
     pub checks: HashMap<u64, u64>,
@@ -9,6 +11,9 @@ pub struct Guard {
 pub enum GuardMsg {
     Choose(usize),
     Assign(Member),
+    Compare(usize),
+    Pick(Choice),
+    Policy(Policy),
     Resume(u64),
     Star(String),
 }
@@ -27,6 +32,7 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
                 return;
             }
             s.guard.part = Some(p);
+            s.guard.model = false;
             let target = s
                 .stage
                 .available
@@ -36,16 +42,47 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
             s.focus(target)
         }
         GuardMsg::Assign(m) => {
-            let Some(p) = s.guard.part.take() else { return };
-            if t.score.get(p).is_none_or(|p| p.status == PartStatus::Done) || !s.stage.can_run(m) {
+            let choice = Choice {
+                agent: m.agent,
+                ..Default::default()
+            };
+            assign(s, i, m, choice)
+        }
+        GuardMsg::Compare(p) => {
+            if t.score.get(p).is_none_or(|p| p.status == PartStatus::Done) {
                 return;
             }
-            let thread = t.id;
-            let part = &mut s.stage.threads[i].score[p];
-            part.agent = m.agent;
-            part.account = Some(m.account);
-            s.stage.saves.push(thread);
-            s.focus(Focus::Part(thread, p))
+            s.guard.part = Some(p);
+            s.guard.model = true;
+            if let Some(kind) = t.score[p].kind {
+                s.ranks.aspect = kind
+            }
+            open_ranks(s)
+        }
+        GuardMsg::Pick(choice) => {
+            let part = s.guard.part.and_then(|p| t.score.get(p));
+            let same = part.filter(|part| part.agent == choice.agent);
+            let account = same.and_then(|part| part.account);
+            let m = match account {
+                Some(account) => Member {
+                    agent: choice.agent,
+                    account,
+                },
+                None => s.stage.member_for(t, choice.agent),
+            };
+            if let Some(p) = s.guard.part
+                && s.ranks.aspect != Aspect::Cost
+            {
+                s.stage.threads[i].score[p].kind = Some(s.ranks.aspect)
+            }
+            assign(s, i, m, choice)
+        }
+        GuardMsg::Policy(policy) => {
+            s.guard.part = None;
+            s.stage.set_policy(i, policy);
+            s.stage.policy = policy;
+            s.settings.prefs.orchestra = policy;
+            s.save_settings = true
         }
         GuardMsg::Resume(id) => {
             if id != t.id
@@ -65,6 +102,23 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
         }
         GuardMsg::Star(_) => {}
     }
+}
+/// Gives the part of the open menu to an account with this model.
+fn assign(s: &mut State, i: usize, m: Member, choice: Choice) {
+    let Some(p) = s.guard.part.take() else { return };
+    let t = &s.stage.threads[i];
+    if t.score.get(p).is_none_or(|p| p.status == PartStatus::Done) || !s.stage.can_run(m) {
+        return;
+    }
+    let thread = t.id;
+    let part = &mut s.stage.threads[i].score[p];
+    part.agent = m.agent;
+    part.account = Some(m.account);
+    part.model = choice.model;
+    part.effort = choice.effort;
+    part.named = true;
+    s.stage.saves.push(thread);
+    s.focus(Focus::Part(thread, p))
 }
 pub fn overlaps_restore(s: &State, folder: &str) -> bool {
     !s.history.restoring.is_empty() && overlaps(folder, &s.history.restoring)
@@ -86,6 +140,9 @@ pub fn check_members(s: &mut State, running: &mut Vec<Errand>, now: u64, wake: &
     let Some(i) = s.at() else { return };
     let mut members = vec![];
     let t = &s.stage.threads[i];
+    if nimbeam_core::is_remote(&t.folder) {
+        return;
+    }
     for (p, item) in t.score.iter().enumerate() {
         if item.status == PartStatus::Done {
             continue;

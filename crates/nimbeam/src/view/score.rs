@@ -1,12 +1,14 @@
 use super::{
     feed::{Sheet, working},
+    menus::{effort_label, segment, shown_model},
     reply::render_row,
+    settings::{BAR_W, RANKS_W, level_bar, ranked},
     theme::{Face, caption},
     widgets::*,
 };
 use crate::{select::Pick, *};
 use cpui::{Sizing, Ui};
-use nimbeam_core::{Part, PartStatus};
+use nimbeam_core::{Part, PartStatus, Policy};
 
 fn status_mark(status: PartStatus) -> (&'static str, Tone) {
     match status {
@@ -17,22 +19,6 @@ fn status_mark(status: PartStatus) -> (&'static str, Tone) {
         PartStatus::Stopped => ("pause.circle", FAINT),
     }
 }
-/// A main button in the colour of the text.
-pub fn solid(ui: &mut Ui<'_>, look: &Look, mark: &str, label: &str, size: f32) -> cpui::Response {
-    ui.row()
-        .h(26)
-        .px(11)
-        .items_center()
-        .rounded(look.radius(7.))
-        .bg(look.color(INK))
-        .hover(|s| s.bg(look.color(INK_HOVER)))
-        .active(|s| s.bg(look.color(SOFT)))
-        .children(|ui| {
-            symbol(ui, look, mark, size, PAPER);
-            action(ui, label, false, 26.)
-        })
-}
-
 /// The parts of the score. The open part shows its text, which is the reply at `open`.
 pub fn score_card<'a>(
     ui: &mut Ui<'_>,
@@ -54,37 +40,63 @@ pub fn score_card<'a>(
         .rounded(look.radius(12.))
         .border(1, line)
         .children(|ui| {
-            let head = ui.row().w_fill().h(44).gap(8).items_center().pl(14).pr(9);
+            let head = ui.row().w_fill().h(38).gap(6).items_center().pl(7).pr(1);
             head.children(|ui| {
-                caption(ui, look, &format!("{done}/{n}"), 12., Face::Regular, FAINT);
-                let share = ui.animate("share", done as f32 / n.max(1) as f32);
+                lead_mark(ui, |ui| symbol(ui, look, "checklist", 13., SOFT));
+                if n == 0 {
+                    caption(ui, look, "No parts", 12., Face::Regular, SOFT);
+                    return;
+                }
+                caption(ui, look, &format!("{done}/{n}"), 12., Face::Medium, SOFT)
+                    .aria_label(format!("{done} of {n} parts complete"));
+                let share = ui.animate("share", done as f32 / n as f32);
                 let full = look.color(DONE);
                 ui.canvas(72, 3).paint(|p| {
                     p.rounded(cpui::Rect::new(0., 0., 72., 3.), 1.5, line);
                     p.rounded(cpui::Rect::new(0., 0., 72. * share, 3.), 1.5, full)
                 });
                 ui.spacer();
+                if s.stage.has_policy(sheet.i) && s.guard.play != Some(t.id) {
+                    policies(ui, s, look, t.policy, |policy| {
+                        Msg::Guard(GuardMsg::Policy(policy))
+                    })
+                }
                 if s.guard.play == Some(t.id) {
                     working(ui, look, "Checking agents")
-                } else if !s.stage.busy(t.id) && done < n {
+                } else if !s.stage.busy(t.id) && (done < n || t.unmerged()) {
                     let label = if done > 0 { "Resume" } else { "Play" };
-                    let r = solid(ui, look, "play.fill", label, 9.);
+                    let r = text_button(ui, look, "play", label);
                     on(s, r, || Msg::Play)
                 }
             });
+            let lanes = if t.lanes.copies.is_empty() {
+                vec![]
+            } else {
+                t.part_lanes()
+            };
             for (p, part) in t.score.iter().enumerate() {
+                let copied = lanes.get(p).copied().flatten();
+                let copied = copied.is_some_and(|lane| t.lanes.copies.contains_key(&lane));
                 ui.row().w_fill().h(1).bg(line).children(|_| {});
                 ui.key(p, |ui| {
-                    part_row(ui, sheet, p, part);
+                    part_row(ui, sheet, p, part, copied);
                     let Some(at) = open.filter(|_| s.open_part == Some(p)) else {
                         return;
                     };
-                    let reply = sheet.texts[at];
-                    let detail = ui.column().w_fill().pl(42).pr(14).pt(2).pb(14);
+                    let reply = sheet.texts[at].reply();
+                    let detail = ui.column().w_fill().pl(29).pr(14).pt(2).pb(14);
                     detail.children(|ui| {
                         for row in 0..reply.blocks.len() {
-                            let link =
-                                ui.key(row, |ui| render_row(ui, look, pick, at, reply, row, None));
+                            let link = ui.key(row, |ui| {
+                                if matches!(
+                                    reply.blocks[row].kind,
+                                    super::markdown::Kind::Media(..)
+                                ) {
+                                    sheet.media(ui, pick, at, row)
+                                } else {
+                                    render_row(ui, look, pick, at, reply, row, None)
+                                }
+                            });
                             opened = link.or(opened)
                         }
                     })
@@ -94,8 +106,9 @@ pub fn score_card<'a>(
     opened
 }
 
-fn part_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, p: usize, part: &Part) {
-    let (s, look) = (sheet.s, sheet.look);
+fn part_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, p: usize, part: &Part, copied: bool) {
+    let (s, look, t) = (sheet.s, sheet.look, sheet.t);
+    let conflict = copied && part.status == PartStatus::Failed && t.resolves(p);
     let member = s.stage.part_member(sheet.i, p);
     let missing = part.status != PartStatus::Done && !s.stage.can_run(member);
     let (mark, tone) = status_mark(if missing {
@@ -104,14 +117,21 @@ fn part_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, p: usize, part: &Part) {
         part.status
     });
     let open = s.open_part == Some(p);
-    let row = ui.row().w_fill().px(14).py(9).gap(11).items_center();
-    row.hover(|s| s.bg(look.color(MIST)))
+    let row = ui
+        .row()
+        .w_fill()
+        .px(7)
+        .py(look.spacing(8.))
+        .gap(6)
+        .items_center();
+    row.focus_within(|s| s.ring(1, look.color(ACCENT)))
+        .hover(|s| s.bg(look.color(MIST)))
         .active(|s| s.bg(look.color(HOVER)))
         .children(|ui| {
             let r = action(ui, &part.title, open, 52.);
             on(s, r, || Msg::OpenPart(p));
-            ui.row().w(17).center().children(|ui| {
-                if part.status == PartStatus::Playing {
+            lead_mark(ui, |ui| {
+                if part.status == PartStatus::Playing && !look.reduced {
                     spinner(ui, look, 13., tone, "Working")
                 } else {
                     symbol(ui, look, mark, 13., tone)
@@ -127,8 +147,18 @@ fn part_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, p: usize, part: &Part) {
                     .items_center()
                     .children(|ui| {
                         part_agent(ui, sheet, p, part, member);
+                        if copied {
+                            let mark = ui.row().size(12, 18).center();
+                            let (_, r) = mark.children_with_response(|ui| {
+                                symbol(ui, look, "arrow.triangle.branch", 9., FAINT)
+                            });
+                            let folder = nimbeam_core::shown_folder(t.part_folder(p));
+                            hint_label(ui, look, &r, &format!("Works in {folder}"), "");
+                        }
                         if missing {
                             caption(ui, look, "Unavailable", 12., Face::Regular, FAULT);
+                        } else if conflict {
+                            caption(ui, look, &part.activity, 12., Face::Regular, FAULT).w_fill();
                         } else if part.status == PartStatus::Playing && !part.activity.is_empty() {
                             caption(ui, look, &part.activity, 12., Face::Regular, FAINT).w_fill();
                         } else if !part.cue.is_empty() {
@@ -137,10 +167,23 @@ fn part_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, p: usize, part: &Part) {
                                 part.cue.iter().map(|c| (c + 1).to_string()).collect();
                             caption(ui, look, &cues.join(", "), 12., Face::Regular, FAINT);
                         }
+                        if let Some(back) = &part.back {
+                            let open = u64::from(part.status != PartStatus::Done);
+                            let round = (back.round + open).min(back.limit);
+                            let round = format!("{round}/{}", back.limit);
+                            symbol(ui, look, "arrow.clockwise", 9., FAINT);
+                            caption(ui, look, &round, 12., Face::Regular, FAINT);
+                        }
                     })
             });
-            let fold = if open { "chevron.up" } else { "chevron.down" };
-            symbol(ui, look, fold, 9., FAINT)
+            if let Some(rank) = s.stage.part_rank(part) {
+                part_score(ui, look, part, rank)
+            }
+            if conflict && !nimbeam_core::is_remote(&t.folder) {
+                let r = icon_button(ui, look, "folder", "Open the copy");
+                on(s, r, || Msg::Read(Read::Open(Destination::Copy(p))))
+            }
+            super::steps::fold(ui, look, open)
         });
 }
 /// The agent of a part, with the menu that gives the part to another one.
@@ -154,20 +197,48 @@ fn part_agent(
     let (s, look, t) = (sheet.s, sheet.look, sheet.t);
     let free = part.status != PartStatus::Done && !s.stage.busy(t.id) && s.guard.play != Some(t.id);
     if !free {
-        ui.row().w(24).center().children(|ui| {
-            face(ui, s, look, part.agent, 18.);
-        });
+        face(ui, s, look, part.agent, 14.);
+        if !(part.model.is_empty() && part.effort.is_empty()) {
+            part_model(ui, s, look, part);
+        }
         return;
     }
     let label = format!("Change {} for part {}", s.settings.label(member), p + 1);
-    let chosen = s.guard.part == Some(p);
-    let r = ui.row().size(24, 18).center().children(|ui| {
-        face(ui, s, look, part.agent, 18.);
-        action(ui, &label, chosen, 18.)
+    let open = s.guard.part == Some(p);
+    let chosen = open && !s.guard.model;
+    let r = ui.row().size(20, 20).center().children(|ui| {
+        face(ui, s, look, part.agent, 14.);
+        action(ui, &label, chosen, 20.)
     });
     hint_label(ui, look, &r, &label, "");
     claim(ui, s, &r, Focus::Part(t.id, p));
     on(s, r, || Msg::Guard(GuardMsg::Choose(p)));
+    let compared = open && s.guard.model;
+    let r = ui.row().h(18).children(|ui| {
+        part_model(ui, s, look, part);
+        let label = format!("Change the model of part {}", p + 1);
+        action(ui, &label, compared, 18.)
+    });
+    hint_label(
+        ui,
+        look,
+        &r,
+        &format!("Change the model of part {}", p + 1),
+        "",
+    );
+    on(s, r, || Msg::Guard(GuardMsg::Compare(p)));
+    if compared {
+        let now = nimbeam_core::Choice {
+            agent: part.agent,
+            model: part.model.clone(),
+            effort: part.effort.clone(),
+        };
+        menu_at(ui, s, look, r.rect(), RANKS_W, |ui| {
+            ranked(ui, s, look, Some(&now), |choice| {
+                Msg::Guard(GuardMsg::Pick(choice))
+            })
+        })
+    }
     if !chosen {
         return;
     }
@@ -180,6 +251,54 @@ fn part_agent(
         let r = add_item(ui, look, "Add");
         on(s, r, || Msg::Settings(true))
     })
+}
+/// The ways Orchestra can choose its models, side by side.
+pub(super) fn policies(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    now: Policy,
+    pick: impl Fn(Policy) -> Msg,
+) {
+    ui.row().w(142).gap(2).children(|ui| {
+        for policy in Policy::ALL {
+            let name = policy.label();
+            let hint = match policy {
+                Policy::Best => "Highest scores",
+                Policy::Balanced => "New models worth their price",
+            };
+            let r = ui.key(name, |ui| segment(ui, look, name, name, policy == now));
+            hint_label(ui, look, &r, hint, "");
+            on(s, r, || pick(policy))
+        }
+    });
+}
+/// What the model of a part costs and its score for the work.
+fn part_score(ui: &mut Ui<'_>, look: &Look, part: &Part, rank: &nimbeam_core::RankedModel) {
+    let (Some(kind), Some(score)) = (part.kind, rank.score) else {
+        return;
+    };
+    if let Some(cost) = rank.cost {
+        digits(ui, look, &format!("${cost:.2}"), 12., Face::Regular, FAINT)
+            .aria_label(format!("${cost:.2} per task"));
+    }
+    ui.column().w(BAR_W + 40.).gap(5).children(|ui| {
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            caption(ui, look, kind.label(), 12., Face::Regular, SOFT).w_fill();
+            digits(ui, look, &format!("{score:.0}"), 12., Face::Regular, SOFT);
+        });
+        level_bar(ui, look, Some(rank.share), ACCENT, BAR_W + 40.)
+    });
+}
+/// The model and effort of a part.
+fn part_model(ui: &mut Ui<'_>, s: &State, look: &Look, part: &Part) {
+    let model = if part.model.is_empty() {
+        "Default"
+    } else {
+        shown_model(s, part.agent, &part.model)
+    };
+    let text = [model, effort_label(&part.effort)].join(" ");
+    caption(ui, look, text.trim(), 12., Face::Regular, FAINT);
 }
 /// A row of a menu that names an agent.
 pub fn member_row(

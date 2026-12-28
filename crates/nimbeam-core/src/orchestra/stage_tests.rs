@@ -105,20 +105,35 @@ fn a_score_plays_its_parts_in_order_and_ends_with_the_conductor() {
     assert!(g.jobs.len() == 1 && g.jobs[0].mode == Mode::ReadOnly);
     let lead = g.jobs[0].seat;
     g.jobs.clear();
+    g.threads[0].cues.push(Cue {
+        trigger: Trigger::After(7),
+        ..Default::default()
+    });
     g.hear(lead,Event::Message("Plan.\n```score\n[{\"agent\":\"claude\",\"prompt\":\"a\"},{\"agent\":\"codex\",\"prompt\":\"b\",\"after\":[0]}]\n```".into()));
     g.ended(lead, Done);
     assert!(g.threads[0].score.len() == 2 && g.jobs.is_empty());
+    // A plan that waits for the user is not the end of the thread.
+    assert!(g.goes_on(7) && g.threads[0].cues[0].trigger == Trigger::After(7));
     assert!(g.news.len() == 1 && g.news[0].1 == News::Ready);
     g.play(7);
     assert!(g.jobs.len() == 1 && g.jobs[0].seat.part == Some(0) && g.jobs[0].mode == Mode::Ask);
     let first = g.jobs[0].seat;
     g.jobs.clear();
     g.ended(first, Failed);
+    // Another agent tries once more before the score rests.
+    let again = g.jobs.remove(0);
+    assert!(again.seat.agent == Codex && again.prompt.contains("failed"));
+    assert!(g.jobs.is_empty() && g.news.len() == 1);
+    assert_eq!(g.threads[0].cues[0].trigger, Trigger::After(7));
+    let first = again.seat;
+    g.ended(first, Failed);
     assert!(
         g.threads[0].score[0].status == PartStatus::Failed
             && g.threads[0].phase == Phase::Idle
             && g.jobs.is_empty()
     );
+    assert_eq!(g.threads[0].cues[0].trigger, Trigger::Waiting);
+    g.threads[0].cues[0].trigger = Trigger::After(7);
     g.play(7);
     g.jobs.clear();
     g.ended(first, Done);
@@ -130,8 +145,10 @@ fn a_score_plays_its_parts_in_order_and_ends_with_the_conductor() {
         g.threads[0].phase == Phase::Finale && g.jobs.len() == 1 && g.jobs[0].seat.part.is_none()
     );
     assert!(g.news.len() == 2 && g.news[1].1 == News::Failed);
-    g.ended(g.jobs[0].seat, Done);
+    let finale = g.jobs.remove(0).seat;
+    g.ended(finale, Done);
     assert!(g.news.len() == 3 && g.news[2].1 == News::Finished);
+    assert!(matches!(g.threads[0].cues[0].trigger, Trigger::Instant(_)));
 }
 
 #[test]
@@ -205,4 +222,100 @@ fn another_account_of_the_same_agent_takes_over_with_a_session_of_its_own() -> s
     );
     assert!(prompts_to(&g.threads, own) == 1 && prompts_to(&g.threads, work) == 0);
     Ok(())
+}
+
+#[test]
+fn a_fork_continues_a_copy_of_the_session_and_never_the_original() -> serde_json::Result<()> {
+    use crate::agents::{claude::claude_arguments, codex::codex_session};
+    for agent in [Claude, Codex] {
+        let mut g = stage();
+        let mut setup = Setup {
+            folder: "/work".into(),
+            mode: Mode::ReadOnly,
+            ..Default::default()
+        };
+        setup.conductor = agent;
+        let mut t = Thread::new(7, "Fix", setup.clone());
+        t.push(Request, agent, "Question");
+        t.push(Reply, agent, "Answer");
+        t.remember(agent, "original", 0);
+        t.mark_seen(agent, 0);
+        t.push(EntryKind::Score, agent, "Workflow");
+        t.score.push(Part {
+            session: "original".into(),
+            ..Default::default()
+        });
+        g.restore(t);
+        for id in [8, 9] {
+            let copy = g.fork(0, None, id).expect("a fork");
+            assert!(copy.score[0].session.is_empty());
+            g.restore(serde_json::from_slice(&serde_json::to_vec(&copy)?)?);
+            g.threads.sort_by_key(|t| t.id)
+        }
+        assert_eq!(g.request(Some(8), "Go on", &setup, 10, false), Some(8));
+        let job = g.jobs.remove(0);
+        assert!(job.fork && job.session == "original" && job.prompt == "Go on");
+        assert!(job.fresh_prompt.contains("Answer"));
+        if agent == Claude {
+            let args = claude_arguments(job.clone());
+            assert!(
+                args.windows(3)
+                    .any(|a| a == ["--resume", "original", "--fork-session"])
+            )
+        } else {
+            let line = codex_session(&job);
+            assert!(line.contains("thread/fork") && !line.contains("thread/resume"))
+        }
+        g.live.push(job.seat);
+        g.hear(job.seat, Event::Session("own".into()));
+        g.ended(job.seat, Done);
+        let i = g.find(8).expect("the fork");
+        assert!(g.threads[i].fork.is_none() && g.threads[i].session(agent, 0) == "own");
+        let i = g.find(7).expect("the original");
+        assert_eq!(g.threads[i].session(agent, 0), "original");
+        g.threads[i].push(Request, agent, "More");
+        g.threads[i].mark_seen(agent, 0);
+        assert_eq!(g.request(Some(9), "Go on", &setup, 11, false), Some(9));
+        assert!(!g.jobs[0].fork && g.jobs[0].session.is_empty());
+        assert!(g.jobs[0].prompt.contains("Answer"))
+    }
+    Ok(())
+}
+
+#[test]
+fn a_prompt_counts_as_known_only_once_the_agent_has_it() {
+    for agent in [Claude, Codex] {
+        let mut g = stage();
+        let mut setup = Setup {
+            folder: "/work".into(),
+            ..Default::default()
+        };
+        setup.conductor = agent;
+        let mut t = Thread::new(7, "Fix", setup.clone());
+        t.push(Request, agent, "Question");
+        t.remember(agent, "old", 0);
+        t.mark_seen(agent, 0);
+        g.restore(t);
+        for (text, handed) in [("One", false), ("Two", true), ("Three", false)] {
+            g.request(Some(7), text, &setup, 10, false);
+            let job = g.jobs.remove(0);
+            assert!(!job.prompt.contains("Question") && job.fresh_prompt.contains("Question"));
+            assert_eq!(job.prompt.contains("One"), text != "Three");
+            if handed {
+                g.handed.insert(job.seat);
+            }
+            g.ended(job.seat, Failed);
+        }
+        let seat = Seat {
+            thread: 7,
+            agent,
+            ..Default::default()
+        };
+        g.hear(seat, Event::Session("new".into()));
+        assert!(
+            g.threads[0]
+                .catch_up(agent, false, 0, "Four")
+                .contains("Question")
+        );
+    }
 }
