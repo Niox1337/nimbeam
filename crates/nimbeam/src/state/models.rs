@@ -27,7 +27,9 @@ pub enum ModelMsg {
     Apply,
 }
 pub fn model_list(s: &State) -> Models {
-    let agent = s.setup.conductor;
+    models_of(s, s.setup.conductor)
+}
+pub fn models_of(s: &State, agent: Agent) -> Models {
     let mut list = s
         .models
         .cached
@@ -48,6 +50,12 @@ pub fn model_list(s: &State) -> Models {
         }
     }
     list
+}
+/// A model of an agent, when the lists have it.
+pub fn known_model<'a>(s: &'a State, agent: Agent, model: &str) -> Option<&'a ModelItem> {
+    let lists = s.models.listed.iter().chain(s.models.cached.iter().rev());
+    let mut names = lists.filter(|l| l.agent == agent).flat_map(|l| &l.names);
+    names.find(|m| m.id == model)
 }
 pub fn has_models(s: &State) -> bool {
     let a = s.setup.conductor;
@@ -145,9 +153,13 @@ pub fn keep_models(s: &mut State, dir: &str) {
             changed = true
         }
     }
-    if changed && save_models(dir, cached).is_err() {
+    if !changed {
+        return;
+    }
+    if save_models(dir, cached).is_err() {
         s.notice = "The model list could not be saved.".into()
     }
+    rank_models(s)
 }
 pub fn find_models(s: &mut State, result: Option<Models>) -> Option<Agent> {
     if let Some(list) = result {
@@ -156,7 +168,8 @@ pub fn find_models(s: &mut State, result: Option<Models>) -> Option<Agent> {
         if list.names.is_empty() {
             s.notice = format!("Could not list models for {}.", agent.label())
         } else {
-            s.models.listed.push(list)
+            s.models.listed.push(list);
+            rank_models(s)
         }
         if s.models.wanted == Some(agent) {
             s.models.wanted = None
@@ -165,7 +178,7 @@ pub fn find_models(s: &mut State, result: Option<Models>) -> Option<Agent> {
     if s.models.searching {
         return None;
     }
-    let agent = s.models.wanted.take()?;
+    let agent = s.models.wanted.take().or_else(|| s.ranks.asking.pop())?;
     s.models.searching = true;
     Some(agent)
 }
