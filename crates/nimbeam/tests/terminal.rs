@@ -133,7 +133,7 @@ fn closing_a_tab_also_ends_a_foreground_job_that_ignores_hangup() {
         stdin.write_all(&bytes).unwrap();
         stdin.flush().unwrap();
     };
-    let job = r#"$SIG{HUP} = "IGNORE"; $| = 1; print "$$\n"; sleep 100"#;
+    let job = r#"$SIG{HUP} = sub { print "ignored\n" }; $| = 1; print "$$\n"; sleep 100 while 1"#;
     send(ToHelper::Spawn {
         tab: 1,
         program: Some(b"/bin/sh".to_vec()),

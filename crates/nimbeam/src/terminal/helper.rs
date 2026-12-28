@@ -304,7 +304,7 @@ impl Helper {
         let kills = self.closing.iter().filter_map(|c| c.kill_at);
         let stops = (self.tabs.values()).filter_map(|t| t.stopping.map(|(_, at)| at));
         let jobs = (self.closing.iter())
-            .filter(|c| c.reaped)
+            .filter(|c| cfg!(unix) || c.reaped)
             .map(|_| now + JOB_POLL);
         let processes = (self.tabs.values())
             .filter(|t| t.process_due)
@@ -575,6 +575,17 @@ impl Helper {
     }
 
     fn settle_closing(&mut self) {
+        // A program cannot finish exiting while the terminal still holds its output.
+        #[cfg(unix)]
+        for closing in &self.closing {
+            let mut left = READ_BUDGET;
+            while let Ok(n @ 1..) = closing.pty.read(&mut self.buf) {
+                left = left.saturating_sub(n);
+                if left == 0 {
+                    break;
+                }
+            }
+        }
         self.closing.retain_mut(|closing| {
             closing.reaped = closing.reaped || closing.pty.try_wait().is_some();
             !closing.reaped
