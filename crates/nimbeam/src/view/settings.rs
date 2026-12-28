@@ -157,7 +157,7 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     });
     let send = shortcuts::send_value(s);
     setting_value_row(ui, s, look, Setting::Send, &send);
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         let editor = if p.editor.is_empty() {
             "System default"
         } else {
@@ -189,7 +189,7 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         ui.row().w(Sizing::Fit).gap(6).children(|ui| {
             let edit = icon_button(ui, look, "square.and.pencil", "Open in editor");
             on(s, edit, || Msg::Preference(Preference::OpenConfig));
-            let reveal = icon_button(ui, look, "folder", "Reveal in Finder");
+            let reveal = icon_button(ui, look, "folder", crate::REVEAL);
             on(s, reveal, || Msg::Preference(Preference::RevealConfig));
         });
     });
@@ -344,7 +344,7 @@ fn about_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         ink(ui, look, TAGLINE, 13., Face::Regular, SOFT, false).w_fill();
     });
     setting_row(ui, look, "Data folder", |ui| {
-        let r = icon_button(ui, look, "folder", "Reveal in Finder");
+        let r = icon_button(ui, look, "folder", crate::REVEAL);
         on(s, r, || Msg::Preference(Preference::Reveal));
     });
     ui.row().w_fill().px(8).children(|ui| {

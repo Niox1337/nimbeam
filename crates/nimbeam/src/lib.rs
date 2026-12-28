@@ -9,6 +9,8 @@ pub mod select;
 pub mod state;
 pub mod terminal;
 pub mod view;
+#[cfg(windows)]
+pub mod windows;
 pub use app::*;
 pub use editor_area::*;
 pub use file_io::*;
@@ -26,6 +28,8 @@ pub use view::logos::Logos;
 pub use view::palettes::*;
 pub use view::theme::{AppearanceExt, Face, Look};
 pub use view::window::window;
+#[cfg(windows)]
+pub use windows::*;
 mod work;
 pub use work::*;
 #[cfg(test)]

@@ -309,6 +309,7 @@ pub fn preference(s: &mut State, action: Preference) {
     }
     s.save_settings = true
 }
+#[cfg(not(windows))]
 fn installed_editors() -> Vec<String> {
     if !cfg!(target_os = "macos") {
         return Vec::new();

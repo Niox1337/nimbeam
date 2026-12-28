@@ -86,7 +86,7 @@ fn thread_actions(s: &State, i: usize, add: &mut impl FnMut(&str, &'static str, 
             Msg::Read(Read::Open(Destination::Terminal)),
         );
         add(
-            "Reveal in Finder",
+            crate::REVEAL,
             "folder",
             Msg::Read(Read::Open(Destination::Finder)),
         )

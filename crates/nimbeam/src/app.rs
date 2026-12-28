@@ -108,6 +108,17 @@ impl App for Nimbeam {
             s.settle()
         }
         let focus = s.focus.clone();
+        #[cfg(windows)]
+        {
+            if ui.elapsed().is_zero() {
+                window_icon(ui);
+            }
+            ui.set_appearance(match s.settings.prefs.theme {
+                nimbeam_core::Theme::System => cpui::Appearance::System,
+                nimbeam_core::Theme::Light => cpui::Appearance::Light,
+                nimbeam_core::Theme::Dark => cpui::Appearance::Dark,
+            });
+        }
         self.scene.refresh(s, ui);
         window(s, ui, &mut self.scene);
         view::window::escape(s, ui);
@@ -176,17 +187,22 @@ pub fn launch() -> Result<(), cpui::Error> {
     let folder = folder.map(|path| {
         std::fs::canonicalize(path)
             .ok()
-            .and_then(|p| p.into_os_string().into_string().ok())
+            .and_then(|p| p.to_str().map(|p| plain(p).to_owned()))
             .unwrap_or_default()
     });
     let (s, dir, file) = start(folder, environment);
     let app = Nimbeam::new(s, Some((dir, file)));
+    let size = (1080., 720.);
+    #[cfg(windows)]
+    let size = fitting(size);
     let options = Options::new(NAME)
-        .size(1080, 720)
+        .size(size.0, size.1)
         .min_size(760, 460)
         .integrated_title_bar(true)
         .app_id("dev.nimbeam.app")
         .fonts(app.scene.look.fonts.clone())
         .theme(app.scene.look.theme());
+    #[cfg(windows)]
+    let options = options.centered();
     cpui::run(options, app)
 }

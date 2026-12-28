@@ -263,12 +263,7 @@ fn folder_menu(ui: &mut Ui<'_>, s: &State, look: &Look, at: cpui::Rect) {
                 Read::Open(Destination::Terminal),
                 "",
             ),
-            (
-                "folder",
-                "Reveal in Finder",
-                Read::Open(Destination::Finder),
-                "",
-            ),
+            ("folder", crate::REVEAL, Read::Open(Destination::Finder), ""),
             ("doc.on.doc", "Copy path", Read::Path, ""),
         ] {
             let r = ui.key(label, |ui| menu_line(ui, look, mark, label, keys));

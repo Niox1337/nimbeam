@@ -1,5 +1,5 @@
 use crate::*;
-use nimbeam_core::EntryKind;
+use nimbeam_core::{EntryKind, runtime::locate};
 use std::{
     collections::HashSet,
     fs,
@@ -59,7 +59,7 @@ pub fn local_file(folder: &str, link: &str) -> Option<String> {
     if path == root || !path.starts_with(&root) {
         return None;
     }
-    let name = path.to_str()?;
+    let name = plain(path.to_str()?);
     (path.is_file() || path.is_dir() && bundle(name)).then(|| name.into())
 }
 pub fn viewable(path: &str) -> bool {
@@ -86,15 +86,14 @@ fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
     }
     let Some(mut path) = fs::canonicalize(folder)
         .ok()
-        .and_then(|p| p.into_os_string().into_string().ok())
+        .and_then(|p| p.to_str().map(|p| plain(p).to_owned()))
     else {
         return false;
     };
     if matches!(dest, Destination::Editor) && editor.is_empty() && bundle(&path) {
         return reveal(&path);
     }
-    let mut app = editor;
-    let mut cmd = Command::new("/usr/bin/open");
+    let mut text = false;
     match &dest {
         Destination::Link(link) | Destination::DefaultApp(link) => {
             let Some(file) = local_file(&path, link) else {
@@ -110,21 +109,15 @@ fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
                 #[cfg(windows)]
                 return open_document(&path);
                 #[cfg(target_os = "macos")]
-                {
-                    app = ""
-                }
-            } else if app.is_empty() {
-                cmd.arg("-t");
+                return open_with(&path, "", false);
             }
+            text = true
         }
         Destination::Finder => return reveal(&path),
-        Destination::Terminal => app = "Terminal",
+        Destination::Terminal => return open_terminal(&path),
         Destination::Editor => {}
     }
-    if !app.is_empty() {
-        cmd.args(["-a", app]);
-    }
-    start_task(cmd.arg(path))
+    open_with(&path, editor, text)
 }
 #[derive(Default)]
 pub struct Files {
@@ -214,7 +207,16 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         if s.reading.refresh {
             let folder = s.stage.threads[i].folder.clone();
             if !enqueue(running, notify, s.current, move || {
-                match Command::new("/usr/bin/git")
+                let Some(git) = locate("git") else {
+                    return Branch(String::new());
+                };
+                let mut command = Command::new(git);
+                #[cfg(windows)]
+                std::os::windows::process::CommandExt::creation_flags(
+                    &mut command,
+                    windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+                );
+                match command
                     .args(["-C", &folder, "symbolic-ref", "--short", "-q", "HEAD"])
                     .stdin(Stdio::null())
                     .stderr(Stdio::null())

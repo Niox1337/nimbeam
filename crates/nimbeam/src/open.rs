@@ -4,6 +4,14 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
+
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else if cfg!(windows) {
+    "Show in File Explorer"
+} else {
+    "Show in Files"
+};
 fn extension(path: &str) -> String {
     Path::new(path)
         .extension()
@@ -171,11 +179,10 @@ pub(crate) fn start_task(command: &mut Command) -> bool {
 pub fn gio_open(target: &str) -> bool {
     start_task(Command::new("/usr/bin/gio").args(["open", target]))
 }
+#[cfg(not(windows))]
 pub fn reveal(path: &str) -> bool {
     #[cfg(target_os = "macos")]
     return start_task(Command::new("/usr/bin/open").args(["-R", path]));
-    #[cfg(windows)]
-    return start_task(Command::new("explorer.exe").arg(format!("/select,{path}")));
     #[cfg(target_os = "linux")]
     {
         use std::fmt::Write;
@@ -197,6 +204,27 @@ pub fn reveal(path: &str) -> bool {
             "string:",
         ]))
     }
+}
+/// Opens a file or folder in `app`, or in the default one, a text editor for `text`.
+#[cfg(not(windows))]
+pub fn open_with(path: &str, app: &str, text: bool) -> bool {
+    let mut command = Command::new("/usr/bin/open");
+    if !app.is_empty() {
+        command.args(["-a", app]);
+    } else if text {
+        command.arg("-t");
+    }
+    start_task(command.arg(path))
+}
+#[cfg(not(windows))]
+pub fn open_terminal(folder: &str) -> bool {
+    open_with(folder, "Terminal", false)
+}
+/// The path without the `\\?\` prefix of Windows, which other programs do not accept.
+pub fn plain(path: &str) -> &str {
+    path.strip_prefix(r"\\?\")
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+        .unwrap_or(path)
 }
 #[cfg(windows)]
 pub fn open_document(path: &str) -> bool {
