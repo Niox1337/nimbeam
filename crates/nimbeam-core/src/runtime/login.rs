@@ -8,7 +8,7 @@ pub struct Login {
 pub(crate) const PATH_BEGIN: &str = "__NIMBEAM_PATH_BEGIN__";
 pub(crate) const PATH_END: &str = "__NIMBEAM_PATH_END__";
 pub(crate) const LOGIN_NS: u64 = 10000000000;
-pub(crate) const LOGIN_BYTES: u64 = 65536;
+pub(crate) const LOGIN_BYTES: u64 = 1048576;
 
 use super::{
     Wake,
@@ -18,7 +18,7 @@ use super::{
 use crate::{Usage, valid_token};
 use std::{env, path::Path, process::Command};
 
-fn login_shell() -> String {
+pub(super) fn login_shell() -> String {
     if let Ok(shell) = env::var("SHELL")
         && Path::new(&shell).is_absolute()
         && Path::new(&shell).is_file()
@@ -52,14 +52,24 @@ pub(super) fn login_path(text: &str, inherited: Option<&str>) -> Option<String> 
     Some(format!("{prefix}:{}", dirs.join(":")))
 }
 
-fn login_token(bytes: &[u8]) -> Vec<u8> {
-    if let Some(end) = bytes.iter().position(|&b| b == 0)
-        && let Some(value) = bytes[..end].strip_suffix(b"\n")
-        && valid_token(value)
-    {
-        return value.to_vec();
+/// The variables of the login shell, for those this process was started without.
+#[derive(Default)]
+pub struct Environment(Secret);
+
+impl Environment {
+    pub(crate) fn login(&self, name: &str) -> Option<&str> {
+        let bytes = &self.0.0;
+        let end = if bytes.contains(&0) { 0 } else { b'\n' };
+        bytes.split(|&b| b == end).find_map(|line| {
+            let value = std::str::from_utf8(line).ok()?.strip_prefix(name)?;
+            value.strip_prefix('=').filter(|v| !v.is_empty())
+        })
     }
-    Vec::new()
+
+    pub fn get(&self, name: &str) -> Option<String> {
+        let own = env::var(name).ok().filter(|v| !v.is_empty());
+        own.or_else(|| self.login(name).map(Into::into))
+    }
 }
 
 pub fn poll_login(
@@ -67,18 +77,16 @@ pub fn poll_login(
     now_ns: u64,
     path: &mut Option<String>,
     usage: &mut Usage,
+    environment: &mut Environment,
     wake: &Wake,
 ) -> Option<Login> {
     let mut login = match pending {
         Some(login) => login,
         None => {
             let mut cmd = Command::new(login_shell());
-            let mut read = format!(
-                "printf '\\n{PATH_BEGIN}\\n' && /usr/bin/printenv PATH && printf '{PATH_END}\\n\\000'"
+            let read = format!(
+                "printf '\\n{PATH_BEGIN}\\n' && /usr/bin/printenv PATH && printf '{PATH_END}\\n\\000' && /usr/bin/env -0 || /usr/bin/printenv || true"
             );
-            if usage.deepseek.environment.is_empty() {
-                read.push_str(" && /usr/bin/printenv DEEPSEEK_API_KEY && printf '\\000' || true");
-            }
             cmd.args(["-ilc", &read])
                 .env_remove(crate::DEEPSEEK_VARIABLE);
             let child = Process::spawn(
@@ -117,9 +125,57 @@ pub fn poll_login(
             std::str::from_utf8(&bytes[..end]).unwrap_or_default(),
             env::var("PATH").ok().as_deref(),
         );
-        if usage.deepseek.environment.is_empty() && end < bytes.len() {
-            usage.deepseek.environment = login_token(&bytes[end + 1..]);
+        if end < bytes.len() {
+            *environment = Environment(Secret(bytes[end + 1..].to_vec()));
+        }
+        if usage.deepseek.environment.is_empty()
+            && let Some(key) = environment.login(crate::DEEPSEEK_VARIABLE)
+            && valid_token(key.as_bytes())
+        {
+            usage.deepseek.environment = key.into();
         }
     }
     None
+}
+
+/// A program on Windows starts with the variables that a login shell gives elsewhere.
+#[cfg(windows)]
+pub(crate) fn read_login() -> Vec<(String, String)> {
+    env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| !name.starts_with('='))
+        .collect()
+}
+
+/// Waits for the variables of the login shell. The list is empty when it gives none.
+#[cfg(not(windows))]
+pub(crate) fn read_login() -> Vec<(String, String)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let notify = std::sync::Arc::new(move || {
+        let _ = tx.send(());
+    });
+    let wake = Wake::new(notify, 0);
+    let mut path = None;
+    let mut environment = Environment::default();
+    let start = std::time::Instant::now();
+    let mut login = None;
+    loop {
+        let now = start.elapsed().as_nanos() as u64;
+        wake.begin_pass();
+        let usage = &mut Usage::default();
+        login = poll_login(login, now, &mut path, usage, &mut environment, &wake);
+        let Some(login) = &login else { break };
+        let rest = std::time::Duration::from_nanos(login.until_ns.saturating_sub(now));
+        let _ = rx.recv_timeout(rest);
+    }
+    let lines = environment.0.0.split(|&b| b == 0);
+    let mut all: Vec<_> = lines
+        .filter_map(|line| {
+            let (name, value) = std::str::from_utf8(line).ok()?.split_once('=')?;
+            let own = matches!(name, "" | "PATH" | "PWD" | "OLDPWD" | "SHLVL" | "_");
+            (!own).then(|| (name.into(), value.into()))
+        })
+        .collect();
+    all.extend(path.map(|path| ("PATH".into(), path)));
+    all
 }

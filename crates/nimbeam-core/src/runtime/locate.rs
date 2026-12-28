@@ -1,4 +1,4 @@
-use crate::{Agent, DEEPSEEK_VARIABLE, ENSEMBLE, Member, data_dir};
+use crate::{Agent, DEEPSEEK_VARIABLE, Member, data_dir};
 use std::{
     cell::RefCell,
     env, fs, io,
@@ -32,7 +32,7 @@ pub(super) fn dirs() -> Vec<PathBuf> {
     })
 }
 
-pub(super) fn home_dir() -> Option<String> {
+pub(crate) fn home_dir() -> Option<String> {
     #[cfg(windows)]
     if let Ok(home) = env::var("USERPROFILE")
         && !home.is_empty()
@@ -157,7 +157,15 @@ pub(crate) fn locate_in(program: &str, dirs: &[PathBuf]) -> Option<String> {
         return found.into_os_string().into_string().ok();
     }
     #[cfg(windows)]
-    let names = [format!("{program}.exe"), format!("{program}.cmd")];
+    let names = if Path::new(program).extension().is_some_and(|e| {
+        ["exe", "cmd", "bat"]
+            .iter()
+            .any(|known| e.eq_ignore_ascii_case(known))
+    }) {
+        vec![program.to_owned()]
+    } else {
+        vec![format!("{program}.exe"), format!("{program}.cmd")]
+    };
     #[cfg(not(windows))]
     let names = [program];
     for dir in dirs.iter().filter(|d| !d.as_os_str().is_empty()) {
@@ -200,10 +208,11 @@ pub(crate) fn command(
         .collect::<Vec<_>>()
         .join(if cfg!(windows) { ";" } else { ":" });
     cmd.env("PATH", path);
+    super::use_proxy(&mut cmd);
     Ok(cmd)
 }
 
-pub(super) fn account_dir(m: Member) -> Option<String> {
+pub(crate) fn account_dir(m: Member) -> Option<String> {
     (m.account != 0).then(|| format!("{}/accounts/{}", data_dir(), m.account))
 }
 
@@ -251,6 +260,21 @@ pub(super) fn batch_line(path: &str, args: &[String]) -> io::Result<String> {
 }
 
 #[cfg(windows)]
+pub(super) fn windows_shell() -> PathBuf {
+    env::var("ComSpec")
+        .ok()
+        .filter(|p| fully_qualified(p))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let root = env::var("SystemRoot")
+                .ok()
+                .filter(|p| fully_qualified(p))
+                .unwrap_or_else(|| r"C:\Windows".into());
+            Path::new(&root).join(r"System32\cmd.exe")
+        })
+}
+
+#[cfg(windows)]
 fn windows_command(path: &str, args: Vec<String>, direct: bool) -> io::Result<Command> {
     use std::os::windows::process::CommandExt;
     if !is_batch(path) {
@@ -261,18 +285,7 @@ fn windows_command(path: &str, args: Vec<String>, direct: bool) -> io::Result<Co
     if direct {
         return crate::deepseek_node(path, args);
     }
-    let shell = env::var("ComSpec")
-        .ok()
-        .filter(|p| fully_qualified(p))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let root = env::var("SystemRoot")
-                .ok()
-                .filter(|p| fully_qualified(p))
-                .unwrap_or_else(|| r"C:\Windows".into());
-            Path::new(&root).join(r"System32\cmd.exe")
-        });
-    let mut cmd = Command::new(shell);
+    let mut cmd = Command::new(windows_shell());
     cmd.raw_arg(format!("/d /s /c \"{}\"", batch_line(path, &args)?));
     Ok(cmd)
 }
@@ -284,9 +297,10 @@ pub(crate) fn is_batch(path: &str) -> bool {
         .is_some_and(|(_, s)| s.eq_ignore_ascii_case("cmd") || s.eq_ignore_ascii_case("bat"))
 }
 
-pub fn installed() -> Vec<Agent> {
+/// The agents whose program is on this computer.
+pub fn installed(agents: Vec<Agent>) -> Vec<Agent> {
     let dirs = dirs();
-    ENSEMBLE
+    agents
         .into_iter()
         .filter(|a| locate_in(a.program(), &dirs).is_some())
         .collect()

@@ -98,7 +98,7 @@ pub fn open_sign_in(m: Member, dir: &str, now_ns: u64, wake: &Wake) -> Option<Er
         &program,
         m.agent.profile().sign_in,
         &dirs,
-        &account_lines(m),
+        &(account_lines(m) + &proxy_lines()),
     );
     let mut cmd = Command::new("/bin/sh");
     cmd.env_remove(DEEPSEEK_VARIABLE).args(["-c", r#"mkdir -p "$1" && cd "$1/.." && printf '%s' "$2" > sign-in.command && chmod 700 sign-in.command && exec /usr/bin/open sign-in.command"#, "sh", dir, &script]);
@@ -116,6 +116,18 @@ fn account_lines(m: Member) -> String {
         profile.account_var,
         quoted(&dir)
     )
+}
+
+/// The terminal starts with the variables of the shell, so those are not written to the script.
+fn proxy_lines() -> String {
+    let mut out = String::new();
+    for (name, value) in super::proxy::added_variables() {
+        out += &match value {
+            Some(value) => format!("export {name}={}\n", quoted(&value)),
+            None => format!("unset {name}\n"),
+        };
+    }
+    out
 }
 
 pub(super) fn sign_in_script(program: &str, args: &[&str], dirs: &[&str], account: &str) -> String {

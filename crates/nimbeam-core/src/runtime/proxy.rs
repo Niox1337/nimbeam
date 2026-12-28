@@ -1,0 +1,428 @@
+//! The proxy that agents, Git and other programs reach the network through.
+
+use super::Environment;
+use std::{
+    process::Command,
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// The value of the setting that keeps every proxy away.
+pub const PROXY_OFF: &str = "off";
+
+const NAMES: [&str; 3] = ["http_proxy", "https_proxy", "all_proxy"];
+const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+const FRESH: Duration = Duration::from_secs(10);
+#[cfg(any(target_os = "macos", windows))]
+const READ_LIMIT: Duration = Duration::from_secs(2);
+
+/// Proxies by the order of `NAMES`, and the hosts that are reached without one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Proxies {
+    to: [Option<String>; 3],
+    bypass: Vec<String>,
+}
+
+#[derive(Default)]
+struct Current {
+    setting: String,
+    shell: Proxies,
+    system: Option<(Instant, Proxies)>,
+}
+
+static CURRENT: Mutex<Current> = Mutex::new(Current {
+    setting: String::new(),
+    shell: Proxies {
+        to: [None, None, None],
+        bypass: Vec::new(),
+    },
+    system: None,
+});
+
+fn current() -> MutexGuard<'static, Current> {
+    CURRENT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes over the setting and the proxy variables of the login shell.
+pub fn configure_proxy(setting: &str, environment: &Environment) {
+    let read = |name: &str| {
+        let upper = name.to_ascii_uppercase();
+        environment.get(name).or_else(|| environment.get(&upper))
+    };
+    let mut now = current();
+    now.setting = setting.into();
+    now.shell = Proxies {
+        to: NAMES.map(read),
+        bypass: hosts(&read("no_proxy").unwrap_or_default(), &[',', ' ']),
+    };
+}
+
+/// The address in the form programs take, or `None` when it is not one of a proxy.
+pub fn proxy_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (scheme, rest) = text.split_once("://").unwrap_or(("http", text));
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = rest.rsplit_once(':')?;
+    let named = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
+    let numbered = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .is_some_and(|h| h.parse::<std::net::Ipv6Addr>().is_ok());
+    let known = matches!(scheme, "http" | "https" | "socks5" | "socks5h");
+    let port: u16 = port.parse().ok().filter(|&p| p > 0)?;
+    (known && (named || numbered)).then(|| format!("{scheme}://{host}:{port}"))
+}
+
+fn hosts(text: &str, ends: &[char]) -> Vec<String> {
+    let hosts = text.split(ends).map(str::trim);
+    hosts.filter(|h| !h.is_empty()).map(Into::into).collect()
+}
+
+/// Rewrites an exception of the system, such as `*.example.com` or `192.168.*`, for `no_proxy`.
+#[cfg(any(target_os = "macos", windows, test))]
+fn exception(entry: &str) -> Option<String> {
+    let (prefix, bits) = match entry.split_once('/') {
+        Some((prefix, bits)) => (prefix, bits.parse::<u8>().ok()),
+        None => (entry.strip_suffix(".*").unwrap_or_default(), None),
+    };
+    let octets: Option<Vec<u8>> = prefix.split('.').map(|o| o.parse().ok()).collect();
+    if let Some(mut octets) = octets.filter(|o| o.len() <= 4) {
+        let bits = bits.unwrap_or(8 * octets.len() as u8);
+        octets.resize(4, 0);
+        let [a, b, c, d] = octets[..] else {
+            return None;
+        };
+        return Some(format!("{a}.{b}.{c}.{d}/{bits}"));
+    }
+    let host = entry.trim_start_matches('*');
+    (!host.is_empty() && !host.contains(['*', '/', '<'])).then(|| host.into())
+}
+
+#[cfg(any(target_os = "macos", windows, test))]
+fn bare(address: &str) -> &str {
+    let address = address.split_once("://").map_or(address, |(_, a)| a);
+    address.trim_end_matches('/')
+}
+
+impl Proxies {
+    fn is_empty(&self) -> bool {
+        self.to.iter().all(Option::is_none)
+    }
+
+    /// The bridge takes the place of the addresses that `replaced` names. Many programs do not read
+    /// the last address, so it also stands in for the others.
+    fn through(
+        mut self,
+        replaced: impl Fn(&String) -> bool,
+        bridge: impl FnOnce() -> Option<String>,
+    ) -> Self {
+        let all = self.to[2].clone();
+        for address in &mut self.to {
+            *address = address.take().or_else(|| all.clone())
+        }
+        if self.to.iter().flatten().any(&replaced)
+            && let Some(bridge) = bridge()
+        {
+            for address in self.to.iter_mut().flatten().filter(|a| replaced(a)) {
+                address.clone_from(&bridge)
+            }
+        }
+        self
+    }
+
+    /// Not every program supports SOCKS, so those proxies are reached through the bridge.
+    fn for_programs(self) -> Self {
+        static BRIDGE: OnceLock<Option<String>> = OnceLock::new();
+        let start = || BRIDGE.get_or_init(|| super::bridge::start().ok()).clone();
+        self.through(|a| a.starts_with("socks"), start)
+    }
+
+    /// The addresses of the system have no scheme. SOCKS only counts without another proxy.
+    #[cfg(any(target_os = "macos", windows, test))]
+    fn from_system(http: Option<&str>, https: Option<&str>, socks: Option<&str>) -> Self {
+        let address = |a: &str| format!("http://{}", bare(a));
+        let to = [http.map(address), https.map(address), None];
+        let mut proxies = Self { to, bypass: vec![] };
+        if proxies.is_empty() {
+            proxies.to[2] = socks.map(|a| format!("socks5h://{}", bare(a)))
+        }
+        proxies
+    }
+
+    /// Reads the output of `scutil --proxy`.
+    #[cfg(any(target_os = "macos", test))]
+    fn from_scutil(text: &str) -> Self {
+        let pairs: Vec<_> = text
+            .lines()
+            .filter_map(|l| l.trim().split_once(" : "))
+            .collect();
+        let value = |name: String| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
+        let read = |name: &str| {
+            value(format!("{name}Enable")).filter(|&v| v == "1")?;
+            let host = value(format!("{name}Proxy"))?;
+            Some(format!("{}:{}", bare(host), value(format!("{name}Port"))?))
+        };
+        let [http, https, socks] = ["HTTP", "HTTPS", "SOCKS"].map(read);
+        let mut proxies = Self::from_system(http.as_deref(), https.as_deref(), socks.as_deref());
+        proxies.bypass = pairs
+            .iter()
+            .filter(|(k, _)| k.parse::<u32>().is_ok())
+            .filter_map(|(_, v)| exception(v))
+            .collect();
+        proxies
+    }
+
+    /// Reads the output of `reg query` for the Internet Settings of Windows.
+    #[cfg(any(windows, test))]
+    fn from_registry(text: &str) -> Self {
+        let value = |name: &str| {
+            text.lines().find_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next()? == name).then(|| words.nth(1))?
+            })
+        };
+        let server = value("ProxyServer").filter(|_| value("ProxyEnable") == Some("0x1"));
+        let Some(server) = server else {
+            return Self::default();
+        };
+        let part = |name: &str| {
+            let mut parts = server.split(';').filter_map(|p| p.split_once('='));
+            parts.find(|(k, _)| *k == name).map(|(_, v)| v)
+        };
+        let mut proxies = if server.contains('=') {
+            Self::from_system(part("http"), part("https"), part("socks"))
+        } else if server.starts_with("socks") {
+            Self::from_system(None, None, Some(server))
+        } else {
+            Self::from_system(Some(server), Some(server), None)
+        };
+        let bypass = hosts(value("ProxyOverride").unwrap_or_default(), &[';']);
+        proxies.bypass = bypass.iter().filter_map(|h| exception(h)).collect();
+        proxies
+    }
+
+    #[cfg(target_os = "macos")]
+    fn system() -> Option<Self> {
+        read_system(Command::new("/usr/sbin/scutil").arg("--proxy")).map(|t| Self::from_scutil(&t))
+    }
+
+    #[cfg(windows)]
+    fn system() -> Option<Self> {
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        read_system(Command::new("reg.exe").args(["query", key])).map(|t| Self::from_registry(&t))
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    fn system() -> Option<Self> {
+        None
+    }
+
+    /// The variables for a program, in both spellings. `None` takes one away.
+    fn variables(&self) -> Vec<(String, Option<String>)> {
+        let mut out = Vec::new();
+        let mut add = |name: &str, value: Option<String>| {
+            out.push((name.to_owned(), value.clone()));
+            if cfg!(not(windows)) {
+                out.push((name.to_ascii_uppercase(), value))
+            }
+        };
+        for (name, address) in NAMES.iter().zip(&self.to) {
+            add(name, address.clone())
+        }
+        if !self.is_empty() {
+            let mut bypass = self.bypass.clone();
+            for host in LOOPBACK {
+                if !bypass.iter().any(|h| h == host || h == "*") {
+                    bypass.push(host.into())
+                }
+            }
+            add("no_proxy", Some(bypass.join(",")));
+            // Node reads the variables above only when it is told to.
+            out.push(("NODE_USE_ENV_PROXY".into(), Some("1".into())));
+        }
+        out
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn read_system(cmd: &mut Command) -> Option<String> {
+    let out = nimbeam_git::process::run_limited(cmd, READ_LIMIT, 1 << 16).ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+impl Current {
+    fn proxies(&mut self) -> Proxies {
+        if self.setting == PROXY_OFF {
+            return Proxies::default();
+        }
+        if let Some(address) = proxy_address(&self.setting) {
+            return Proxies {
+                to: NAMES.map(|_| Some(address.clone())),
+                bypass: self.shell.bypass.clone(),
+            };
+        }
+        if !self.shell.is_empty() {
+            return self.shell.clone();
+        }
+        if self
+            .system
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= FRESH)
+        {
+            self.system = Some((Instant::now(), Proxies::system().unwrap_or_default()))
+        }
+        self.system
+            .as_ref()
+            .map(|s| s.1.clone())
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) fn proxy_variables() -> Vec<(String, Option<String>)> {
+    current().proxies().for_programs().variables()
+}
+
+/// The variables that a login shell does not set by itself.
+pub(super) fn added_variables() -> Vec<(String, Option<String>)> {
+    let mut now = current();
+    let proxies = now.proxies().for_programs();
+    if now.setting.is_empty() && proxies == now.shell {
+        return vec![];
+    }
+    proxies.variables()
+}
+
+/// Lets a program reach the network through the chosen proxy.
+pub fn use_proxy(cmd: &mut Command) {
+    for (name, value) in proxy_variables() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
+}
+
+/// The proxy for a connection of the bridge.
+pub(super) fn upstream(tunnel: bool) -> Option<String> {
+    let [http, https, all] = current().proxies().to;
+    if tunnel { https } else { http }.or(all)
+}
+
+/// Whether a computer with these variables reaches the network through a proxy of its own.
+pub(crate) fn has_proxy(variables: &[(String, String)]) -> bool {
+    variables
+        .iter()
+        .any(|(name, value)| is_proxy(name) && !value.is_empty())
+        || !current().proxies().is_empty()
+}
+
+fn is_proxy(name: &str) -> bool {
+    NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+/// What programs on a host are told about the proxy.
+pub(crate) enum HostProxy {
+    /// The host uses its own, if it has one.
+    Own,
+    Off,
+    /// The one of this computer, by the variables that name it. `bridge` gives the address under
+    /// which the host reaches this computer.
+    Carried(Vec<(String, String)>),
+}
+
+pub(crate) fn host_proxy(own: bool, bridge: impl FnOnce() -> Option<String>) -> HostProxy {
+    let mut now = current();
+    if now.setting == PROXY_OFF {
+        return HostProxy::Off;
+    }
+    let proxies = now.proxies();
+    if proxies.is_empty() || (own && now.setting.is_empty()) {
+        return HostProxy::Own;
+    }
+    drop(now);
+    // A host reaches a proxy with an encrypted connection by itself.
+    let direct = |a: &String| a.starts_with("https://");
+    let proxies = proxies.through(|a| !direct(a), bridge);
+    if proxies.to.iter().flatten().any(|a| a.starts_with("socks")) {
+        return HostProxy::Own;
+    }
+    let to = NAMES.iter().zip(proxies.to);
+    let mut out: Vec<_> = to.filter_map(|(n, a)| Some(((*n).into(), a?))).collect();
+    out.push(("no_proxy".into(), proxies.bypass.join(",")));
+    HostProxy::Carried(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_need_a_host_and_a_port_and_never_a_password() {
+        for (text, used) in [
+            ("127.0.0.1:7890", "http://127.0.0.1:7890"),
+            (" http://proxy.example:8080/ ", "http://proxy.example:8080"),
+            ("socks5h://[::1]:1080", "socks5h://[::1]:1080"),
+        ] {
+            assert_eq!(proxy_address(text).as_deref(), Some(used));
+        }
+        for text in [
+            "",
+            "proxy.example",
+            "http://:80",
+            "ftp://a:1",
+            "a:0",
+            "a:80/path",
+            "http://me:secret@proxy.example:80",
+            "a b:80",
+        ] {
+            assert_eq!(proxy_address(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_setting_goes_before_the_shell_and_loopback_stays_direct() {
+        let at = |setting: &str| Current {
+            setting: setting.into(),
+            shell: Proxies {
+                to: [None, Some("http://shell:1".into()), None],
+                bypass: vec!["corp".into()],
+            },
+            system: None,
+        };
+        let find = |setting: &str, name: &str| {
+            let vars = at(setting).proxies().variables();
+            vars.into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
+        };
+        assert_eq!(find("", "https_proxy"), Some(Some("http://shell:1".into())));
+        assert_eq!(find("", "http_proxy"), Some(None));
+        let direct = "corp,localhost,127.0.0.1,::1";
+        assert_eq!(find("", "no_proxy"), Some(Some(direct.into())));
+        let own = Some(Some("http://own:2".into()));
+        assert_eq!(find("own:2", "https_proxy"), own);
+        assert_eq!(find(PROXY_OFF, "https_proxy"), Some(None));
+        assert_eq!(find(PROXY_OFF, "no_proxy"), None);
+    }
+
+    #[test]
+    fn system_settings_become_variables() {
+        let mac = Proxies::from_scutil(
+            "<dictionary> {\n  ExceptionsList : <array> {\n    0 : *.local\n    1 : 169.254/16\n    2 : 10.*\n    3 : 172.2*\n  }\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n  HTTPEnable : 0\n  HTTPPort : 1\n  HTTPProxy : old\n  SOCKSEnable : 1\n  SOCKSPort : 7891\n  SOCKSProxy : 127.0.0.1\n}",
+        );
+        assert_eq!(mac.to, [None, Some("http://127.0.0.1:7890".into()), None]);
+        assert_eq!(mac.bypass, [".local", "169.254.0.0/16", "10.0.0.0/8"]);
+        let windows = |server: &str| {
+            Proxies::from_registry(&format!(
+                "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    {server}\r\n    ProxyOverride    REG_SZ    192.168.*;<local>\r\n"
+            ))
+        };
+        let both = windows("127.0.0.1:7890");
+        assert_eq!(both.to[0], both.to[1]);
+        assert_eq!(both.bypass, ["192.168.0.0/16"]);
+        let socks = windows("socks=127.0.0.1:7891");
+        let address = Some("socks5h://127.0.0.1:7891".into());
+        assert_eq!(socks.to, [None, None, address]);
+    }
+}
