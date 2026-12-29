@@ -62,7 +62,8 @@ fn a_line_comment_survives_a_fresh_diff_and_joins_the_draft_without_sending() {
     assert!(s.review.writing.is_none() && s.stage.stops.is_empty());
     s.update(write());
     s.update(Msg::Review(ReviewMsg::Edit("Why?".into())));
-    s.update(Msg::Review(ReviewMsg::Keep));
+    s.update(write());
+    s.update(Msg::Review(ReviewMsg::Cancel));
     s.show_report(report(&diff.replace("+8", "+9")));
     assert_eq!(s.history.comments[0].line.number, 9);
     s.update(Msg::Review(ReviewMsg::Collect));

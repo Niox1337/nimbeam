@@ -1,5 +1,8 @@
 use crate::*;
-use nimbeam_core::{Change, Comparison, DiffHit, EntryKind, GitError, Report, Sources, reader};
+use nimbeam_core::{
+    Change, Comparison, DiffHit, EntryKind, GitError, Report, Sources, list_changes, load_change,
+    search_changes,
+};
 #[derive(Default)]
 pub struct DiffFind {
     pub open: bool,
@@ -27,24 +30,18 @@ pub enum ReviewResult {
     Failed(String),
 }
 fn read_changes(folder: String, action: ReviewRequest) -> ReviewResult {
-    let Ok(repo) = reader(&folder) else {
-        return ReviewResult::Failed("Could not start the review.".into());
-    };
     let run = || -> Result<ReviewResult, GitError> {
         Ok(match action {
-            ReviewRequest::List(src) => ReviewResult::List(repo.list_changes(&src)?),
+            ReviewRequest::List(src) => ReviewResult::List(list_changes(&folder, &src)?),
             ReviewRequest::File(c, k, file) => {
-                let change = repo.load_change(&c, &file)?;
+                let change = load_change(&folder, &c, &file)?;
                 let mut grid = DiffGrid::default();
                 grid.read(&change);
                 ReviewResult::File(k, change, grid)
             }
             ReviewRequest::Find(c, query, first, files) => {
-                let mut hits = Vec::new();
                 let needle = query.to_ascii_lowercase();
-                for (i, file) in files.iter().enumerate() {
-                    repo.search_change(&c, file, (first + i) as u64, &needle, &mut hits)?
-                }
+                let hits = search_changes(&folder, &c, &needle, first as u64, &files)?;
                 ReviewResult::Found(query, first + files.len(), hits)
             }
         })
@@ -148,7 +145,12 @@ pub fn scanned(s: &mut State, result: ReviewResult) {
         }
         ReviewResult::Failed(message) => {
             if r.loading {
-                s.show_report(untracked())
+                let scope = r.scope;
+                s.show_report(Report {
+                    scope,
+                    ..untracked()
+                });
+                s.review.failed = true
             }
             s.review.find.next = s.review.report.changes.len();
             s.notice = message

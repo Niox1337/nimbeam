@@ -8,6 +8,8 @@ pub struct Review {
     pub writing: Option<NoteField>,
     pub wanted: bool,
     pub scanning: bool,
+    /// Whether the last attempt to list the changes has failed.
+    pub failed: bool,
     pub report: Report,
     pub loading: bool,
     pub load: Option<usize>,
@@ -45,6 +47,7 @@ impl Default for Review {
             writing: None,
             wanted: false,
             scanning: false,
+            failed: false,
             report: untracked(),
             loading: false,
             load: None,
@@ -135,6 +138,7 @@ impl State {
         r.load = None;
         r.grid.clear();
         r.loading = false;
+        r.failed = false;
         if let Some(path) = r.open_file.take() {
             r.unfold(&path)
         }

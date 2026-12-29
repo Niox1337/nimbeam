@@ -166,6 +166,7 @@ fn an_imported_picture_survives_moving_the_original_and_a_broken_replacement() {
             fit: 2,
             scale: 1.,
             blur: 0,
+            dark: false,
         },
         data: dir.path("nimbeam"),
         source: path.clone(),
@@ -193,6 +194,40 @@ fn an_imported_picture_survives_moving_the_original_and_a_broken_replacement() {
     assert!(blurred.pixels[0] < 255 && blurred.pixels[0] > 0);
 }
 #[test]
+fn an_svg_icon_is_whole_and_follows_the_theme() {
+    let dir = TempDir::new();
+    let path = dir.path("icon.svg");
+    let text = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><path d="M0 0h2v1H0z"/></svg>"#;
+    fs::write(&path, text).expect("icon");
+    let draw = |use_for, dark| {
+        read_picture(PictureWork {
+            spec: PictureSpec {
+                use_for,
+                path: path.clone(),
+                w: 4,
+                h: 4,
+                fit: 1,
+                scale: 1.,
+                blur: 0,
+                dark,
+            },
+            data: dir.path("nimbeam"),
+            source: path.clone(),
+            original: Some(String::new()),
+            pixels: vec![],
+        })
+    };
+    let light = draw(PictureUse::Icon, false);
+    assert!(light.spec.path.ends_with(".svg"));
+    assert_eq!(light.pixels[..4], [0; 4]);
+    assert_eq!(light.pixels[16..20], [0x15, 0x17, 0x1c, 255]);
+    assert_eq!(
+        draw(PictureUse::Icon, true).pixels[16..20],
+        [0xe6, 0xe8, 0xec, 255]
+    );
+    assert!(draw(PictureUse::Background(false), false).pixels.is_empty());
+}
+#[test]
 fn the_background_popup_edits_settings_and_escape_returns_to_appearance() {
     let mut s = State::default();
     s.settings.pictures.background = "wall.png".into();
@@ -215,10 +250,10 @@ fn the_background_popup_edits_settings_and_escape_returns_to_appearance() {
             && s.settings.pictures.background_fit == "tile"
             && s.settings.pictures.background_area == "window"
     );
-    assert_eq!(s.picture_side(), 0.);
+    assert_eq!(s.picture_place(900., 700.).w, 900.);
     escape(&mut s);
     assert!(s.in_settings && s.pictures.edit.is_none());
     escape(&mut s);
     s.settings.pictures.background_area = "conversation".into();
-    assert_eq!(s.picture_side(), 233.);
+    assert_eq!(s.picture_place(900., 700.).w, 644.);
 }

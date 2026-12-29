@@ -76,3 +76,24 @@ fn late_checkpoints_are_discarded_and_a_busy_folder_blocks_restore_across_thread
     s.update(Msg::Dismiss);
     assert!(!s.history.asking && s.stage.stops.is_empty());
 }
+#[test]
+fn checkpoints_of_a_removed_thread_are_kept_in_mind_until_they_are_gone() {
+    let mut s = sample();
+    let (requests, sent) = std::sync::mpsc::channel();
+    s.history.forget(7, "/work");
+    prune_next(&mut s, &requests, None, 1);
+    prune_next(&mut s, &requests, None, 1);
+    assert_eq!(sent.try_iter().count(), 1);
+    pruned(&mut s, "locked", 1);
+    prune_next(&mut s, &requests, None, 2);
+    assert_eq!(sent.try_iter().count(), 0);
+    let later = s.history.prune_after;
+    prune_next(&mut s, &requests, None, later);
+    assert!(matches!(
+        sent.try_recv().map(|r| r.work),
+        Ok(GitWork::Prune(7))
+    ));
+    pruned(&mut s, "", later);
+    prune_next(&mut s, &requests, None, u64::MAX);
+    assert_eq!(sent.try_iter().count(), 0);
+}

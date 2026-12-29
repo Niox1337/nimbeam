@@ -1,6 +1,7 @@
 use super::{
     code::pigment,
     common::*,
+    diff_pick::{DiffPick, DiffPiece},
     palettes::*,
     theme::{Face, caption},
     widgets::*,
@@ -21,9 +22,9 @@ pub fn diff_cell(
     s: &State,
     path: &str,
     row: DiffRow,
-    ix: usize,
-    right: bool,
+    (ix, right): (usize, bool),
     look: &Look,
+    pick: &mut DiffPick,
 ) {
     let Some(thread) = s.current else { return };
     let source = &s.review.grid.lines[ix];
@@ -46,22 +47,35 @@ pub fn diff_cell(
             .bg(look.color(ground))
             .overflow_hidden()
             .children(|ui| {
-                let clicked = ui.row().w_fill().h(step).items_center().children(|ui| {
+                let (from, part) = piece(&source.raw, row, s.review.grid.columns);
+                let piece = DiffPiece {
+                    line: ix,
+                    right,
+                    from,
+                    text: part,
+                    font: look.font(12., Face::Mono, false),
+                };
+                let code = ui.row().w_fill().h(step).items_center();
+                let ((clicked, text), line) = code.children_with_response(|ui| {
                     ui.row().size(20, 18).children(|_| {});
                     let label = if row.part == 0 && number != 0 {
                         number.to_string()
                     } else {
                         String::new()
                     };
-                    caption(ui, look, &label, 11., Face::Mono, FAINT).w(52);
-                    draw_diff_line(ui, look, &s.review, row, ix, step);
-                    if comment {
+                    ui.row().w(52).pr(12).justify_end().children(|ui| {
+                        digits(ui, look, &label, 11., Face::Mono, SOFT).w_fill();
+                    });
+                    let (_, text) = ui.row().w_fill().children_with_response(|ui| {
+                        draw_diff_line(ui, look, &s.review, row, ix, step);
+                        pick.mark(ui, look, &piece, step);
+                    });
+                    let clicked = if comment {
                         let side = if source.kind == LineKind::Removed {
                             "removed "
                         } else {
                             ""
                         };
-                        let (_, part) = piece(&source.raw, row, s.review.grid.columns);
                         let r = action(
                             ui,
                             &format!("Comment on {side}line {number}, {part}"),
@@ -81,9 +95,16 @@ pub fn diff_cell(
                         Some(r)
                     } else {
                         None
-                    }
+                    };
+                    (clicked, text.rect())
                 });
-                if let Some(r) = clicked {
+                if line.hovered() && ui.pointer().is_some_and(|(x, _)| x >= text.x) {
+                    ui.set_cursor(cpui::CursorIcon::Text);
+                }
+                pick.observe(ui, &piece, &line, text);
+                if let Some(r) = clicked
+                    && !pick.dragged(ui)
+                {
                     on(s, r, || {
                         Msg::Review(ReviewMsg::Write {
                             thread,
@@ -110,7 +131,11 @@ pub fn diff_cell(
                                 .bg(look.color(HOVER))
                                 .opacity(alpha)
                                 .children(|ui| {
-                                    caption(ui, look, &c.text, 13., Face::Regular, INK).w_fill();
+                                    symbol(ui, look, "text.bubble", 13., SOFT);
+                                    let note = caption(ui, look, &c.text, 13., Face::Regular, INK)
+                                        .w_fill()
+                                        .response();
+                                    hint_label(ui, look, &note, &c.text, "");
                                     let r = icon_button(ui, look, "xmark", "Remove comment");
                                     on(s, r, || Msg::Review(ReviewMsg::Remove(k)));
                                 });
@@ -131,7 +156,10 @@ pub fn diff_cell(
                         .rounded(look.radius(7.))
                         .border(1, look.color(LINE))
                         .bg(look.color(PAPER))
+                        .gap(6)
+                        .focus_within(|st| st.border(1, look.color(ACCENT)))
                         .children(|ui| {
+                            symbol(ui, look, "text.bubble", 13., SOFT);
                             field(ui, look, "Comment", &note.field, |text| {
                                 s.send(Msg::Review(ReviewMsg::Edit(text)))
                             })
@@ -213,7 +241,13 @@ fn piece(text: &str, row: DiffRow, columns: usize) -> (usize, &str) {
     (from, &text[from..end])
 }
 
-fn diff_spans<'a>(r: &'a Review, row: DiffRow, ix: usize, look: &Look) -> Vec<DiffSpan<'a>> {
+fn diff_spans<'a>(
+    ui: &mut Ui<'_>,
+    r: &'a Review,
+    row: DiffRow,
+    ix: usize,
+    look: &Look,
+) -> Vec<DiffSpan<'a>> {
     let line = &r.grid.lines[ix];
     let tone = match line.kind {
         LineKind::Added => DONE,
@@ -234,7 +268,7 @@ fn diff_spans<'a>(r: &'a Review, row: DiffRow, ix: usize, look: &Look) -> Vec<Di
         }];
     }
     let mark_color = look.color(tone);
-    let marked = mark_color.alpha(mark_color.a * 0.20);
+    let marked = mark_color.alpha(mark_color.a * 0.16);
     let wait_color = look.color(WAIT);
     let found = wait_color.alpha(wait_color.a * 0.38);
     let tokens = words(part);
@@ -242,7 +276,9 @@ fn diff_spans<'a>(r: &'a Review, row: DiffRow, ix: usize, look: &Look) -> Vec<Di
         && let Some(mate) = r.grid.lines.get(j)
     {
         let (_, other) = piece(&mate.raw, row, r.grid.columns);
-        changed_words(&tokens, &words(other))
+        ui.local(("changed", part, other), || {
+            changed_words(&tokens, &words(other))
+        })
     } else {
         vec![false; tokens.len()]
     };
@@ -267,14 +303,17 @@ fn diff_spans<'a>(r: &'a Review, row: DiffRow, ix: usize, look: &Look) -> Vec<Di
                     end = end.min(pos + line.spans[next].from + 1 - at);
                 }
             }
-            let mut bg = (changed[i] && at != 0).then_some(marked);
+            let mut bg = (changed[i] && at != 0 && !token.trim().is_empty()).then_some(marked);
+            if bg.is_some() {
+                span_tone = INK;
+            }
             if highlight && let Some(hit) = selected {
                 let hit_at = hit.at as usize;
                 let finish = hit_at.saturating_add(r.find.field.len());
                 if at < hit_at {
                     end = end.min(pos + hit_at - at);
                 } else if at < finish {
-                    span_tone = tone;
+                    span_tone = INK;
                     bg = Some(found);
                     end = end.min(pos + finish - at);
                 }
@@ -310,7 +349,7 @@ fn diff_spans<'a>(r: &'a Review, row: DiffRow, ix: usize, look: &Look) -> Vec<Di
 }
 
 fn draw_diff_line(ui: &mut Ui<'_>, look: &Look, r: &Review, row: DiffRow, ix: usize, step: f32) {
-    let spans = diff_spans(r, row, ix, look);
+    let spans = diff_spans(ui, r, row, ix, look);
     let f = look.font(12., Face::Mono, false);
     ui.rich_text::<()>(|t| {
         for span in &spans {

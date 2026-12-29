@@ -238,7 +238,17 @@ pub fn update_file(s: &mut State, msg: FileMsg) {
         || s.file.closing
             && !matches!(
                 msg,
-                Cancel | Escape | Close | Quit | Discard | Save | Finish | Keep | Reload | External
+                Cancel
+                    | Escape
+                    | Close
+                    | Quit
+                    | Discard
+                    | Save
+                    | Finish
+                    | Keep
+                    | Reload
+                    | External
+                    | Input(EditorMsg::Focus(_))
             )
     {
         return;

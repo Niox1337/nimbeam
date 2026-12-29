@@ -1,32 +1,42 @@
 use super::{
     common::*,
-    theme::{Face, caption},
+    theme::{Face, caption, ink},
     widgets::*,
 };
 use crate::*;
-use cpui::{Key, Place, Rect, Sizing, Ui};
+use cpui::{Key, Rect, Ui};
 
 pub const FILE_TAG: u32 = 0x4649_4C45;
 
 /// Opens the file editor popup over the window.
 pub fn file_panel(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
-    let scrim = ui.overlay(Place::Fill).children(|ui| {
-        ui.canvas(Sizing::FILL, Sizing::FILL)
-            .aria_role(cpui::accesskit::Role::Button)
-            .aria_label("Close file")
-            .paint(|_| {})
-    });
-    if scrim.clicked() {
+    let shown = slide(ui, "file", s.file.open());
+    if !s.file.open() {
+        if shown > 0. {
+            ui.row()
+                .absolute()
+                .inset(0)
+                .bg(veil_color(look))
+                .opacity(shown)
+                .children(|_| {});
+        }
+        return;
+    }
+    if veil(ui, look, "Close file").clicked() {
         s.send(Msg::File(FileMsg::Close));
     }
     let (w, h) = ui.window_size();
     let width = (w - 48.).max(200.);
-    let height = (h - MENU_TOP - 24. - 2. * MENU_PAD - 38.).max(60.);
+    let height = (h - MENU_TOP - 24. - 2. * MENU_PAD - 45.).max(60.);
     popup(ui, look, 24., MENU_TOP, width, false, |ui| {
         file_bar(ui, s, look);
+        ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
+        ui.row().w_fill().h(6).children(|_| {});
         if !s.file.message.is_empty() {
-            ui.row().w_fill().h(height).center().children(|ui| {
-                caption(ui, look, &s.file.message, 13., Face::Regular, SOFT);
+            ui.row().w_fill().h(height).px(24).center().children(|ui| {
+                ink(ui, look, &s.file.message, 13., Face::Regular, SOFT, false)
+                    .w_fill()
+                    .text_align(cpui::Align::Center);
             });
             return;
         }
@@ -74,16 +84,30 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
             } else {
                 dot(ui, look, PAPER, 6.);
             }
-            ui.column().max_w(170).children(|ui| {
-                caption(ui, look, folder_name(&f.path), 13., Face::Medium, INK);
+            let (_, bar) = ui.row().absolute().inset(0).children_with_response(|_| {});
+            let shown = ui.pointer().is_some_and(|(x, y)| bar.rect().contains(x, y));
+            let width = if f.search.open || f.other.is_some() {
+                132.
+            } else {
+                208.
+            };
+            let title = ui.row().max_w(width).children(|ui| {
+                caption(ui, look, folder_name(&f.path), 13., Face::Semibold, INK)
+                    .aria_role(cpui::accesskit::Role::Heading)
+                    .response()
             });
+            hint_label(ui, look, &title, &f.path, "");
             if f.other.is_some() && (!f.closing || f.resolving) {
                 let text = if s.notice.is_empty() {
                     "File changed on disk"
                 } else {
                     &s.notice
                 };
-                caption(ui, look, text, 12., Face::Regular, SOFT).w_fill();
+                symbol(ui, look, "exclamationmark.circle.fill", 14., WAIT);
+                let warning = caption(ui, look, text, 13., Face::Medium, INK)
+                    .w_fill()
+                    .response();
+                hint_label(ui, look, &warning, text, "");
                 let r = chip(ui, look, "Reload", |_| {});
                 claim(ui, s, &r, Focus::Menu("reload"));
                 on(s, r, || Msg::File(FileMsg::Reload));
@@ -96,8 +120,8 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     on(s, r, || Msg::File(FileMsg::Cancel));
                 }
             } else if f.closing {
-                caption(ui, look, "Save changes?", 12., Face::Regular, SOFT).w_fill();
-                let r = chip(ui, look, "Save", |_| {});
+                caption(ui, look, "Save changes?", 13., Face::Medium, INK).w_fill();
+                let r = main_button(ui, look, "Save", INK);
                 on(s, r, || Msg::File(FileMsg::Save));
                 let r = chip(ui, look, "Discard", |_| {});
                 on(s, r, || Msg::File(FileMsg::Discard));
@@ -106,6 +130,9 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 on(s, r, || Msg::File(FileMsg::Cancel));
             } else if f.search.open {
                 ui.row().w_fill().children(|_| {});
+                if f.search.count == 0 && !f.search.field.is_empty() {
+                    caption(ui, look, "No match", 12., Face::Regular, SOFT);
+                }
                 let r = ui
                     .row()
                     .w(170)
@@ -114,6 +141,7 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     .items_center()
                     .rounded(look.radius(6.))
                     .bg(look.color(MIST))
+                    .focus_within(|st| st.ring(1, look.color(ACCENT)))
                     .children(|ui| {
                         field(ui, look, "Find in file", &f.search.field, |text| {
                             s.send(Msg::File(FileMsg::Query(text)))
@@ -130,12 +158,6 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         }
                     }
                 }
-                let result = if f.search.count == 0 && !f.search.field.is_empty() {
-                    "No match"
-                } else {
-                    ""
-                };
-                caption(ui, look, result, 12., Face::Regular, SOFT).w(62);
                 let r = icon_button(ui, look, "chevron.up", "Previous match");
                 on(s, r, || Msg::File(FileMsg::Next(true)));
                 let r = icon_button(ui, look, "chevron.down", "Next match");
@@ -143,7 +165,8 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 let r = icon_button(ui, look, "xmark", "Close find");
                 on(s, r, || Msg::File(FileMsg::Escape));
             } else {
-                let parent = std::path::Path::new(&f.path)
+                let path = nimbeam_core::shown_folder(&f.path);
+                let parent = std::path::Path::new(path.as_ref())
                     .parent()
                     .and_then(|p| p.to_str())
                     .unwrap_or("");
@@ -152,7 +175,16 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 } else {
                     &s.notice
                 };
-                caption(ui, look, text, 12., Face::Regular, SOFT).w_fill();
+                let width = (ui.window_size().0 - if f.readonly { 654. } else { 512. }).max(80.);
+                ui.row().max_w(width).children(|ui| {
+                    caption(ui, look, text, 13., Face::Regular, SOFT);
+                });
+                ui.row().size(32, 34).children(|ui| {
+                    if corner(ui, look, shown, &[("doc.on.doc", "Copy path")]).is_some() {
+                        ui.copy_text(&f.path);
+                    }
+                });
+                ui.row().w_fill().children(|_| {});
                 if f.readonly {
                     caption(
                         ui,
@@ -164,16 +196,25 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     );
                 }
             }
-            ui.row().size(28, 26).children(|ui| {
-                if !f.doc.sel.empty() && !f.closing {
+            if !f.closing && !f.doc.sel.empty() {
+                ui.row().size(28, 26).children(|ui| {
                     let alpha = arriving(ui);
                     let r = ui.row().opacity(alpha).children(|ui| {
                         icon_button(ui, look, "paperclip", "Add selected lines to prompt")
                     });
                     on(s, r, || Msg::File(FileMsg::Reference));
-                }
-            });
+                });
+            }
             if !f.closing {
+                if !f.search.open && f.message.is_empty() && f.other.is_none() && !f.readonly {
+                    ui.row().size(32, 34).children(|ui| {
+                        if corner(ui, look, shown, &[("doc.on.doc", "Copy file contents")])
+                            .is_some()
+                        {
+                            ui.copy_text(f.doc.text());
+                        }
+                    });
+                }
                 let r = icon_button(ui, look, "square.and.arrow.up", "Open in default app");
                 on(s, r, || Msg::File(FileMsg::DefaultApp));
             }

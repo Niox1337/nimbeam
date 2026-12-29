@@ -11,7 +11,7 @@ fn file_save_checks_the_symlink_target_and_preserves_disk_edits_until_a_choice()
     symlink(&path, dir.path("link")).expect("link");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
     let mut f = FilePanel::default();
-    assert!(open_local(&mut f, dir.root(), "link:2", &path));
+    assert!(open_file(&mut f, dir.root(), "link:2"));
     assert_eq!(f.page.mark, Some(1));
     f.doc.insert("#", None);
     fs::write(&path, "changed").expect("disk edit");
@@ -37,6 +37,28 @@ fn file_save_checks_the_symlink_target_and_preserves_disk_edits_until_a_choice()
     );
 }
 #[test]
+fn text_undone_during_a_save_is_not_taken_for_the_saved_one() {
+    let dir = TempDir::new();
+    fs::write(dir.path("a.txt"), "one").expect("file");
+    let mut s = State::default();
+    assert!(open_file(&mut s.file, dir.root(), "a.txt"));
+    s.file.doc.insert("no ", None);
+    let revision = s.file.doc.current;
+    let job = file_io::begin_save(&mut s.file);
+    s.file.doc.history(false);
+    s.update(Msg::File(FileMsg::Close));
+    assert!(s.file.open() && s.file.closing);
+    assert!(file_io::complete(
+        &mut s.file,
+        job.perform(),
+        true,
+        false,
+        revision
+    ));
+    assert!(s.file.doc.dirty() && save_file(&mut s.file) && !s.file.doc.dirty());
+    assert_eq!(fs::read_to_string(dir.path("a.txt")).expect("saved"), "one");
+}
+#[test]
 fn file_undo_restores_mixed_endings_and_a_selection_across_lines() {
     let mut d = document("a\r\n  中\nc\r\n");
     d.go(Position { row: 1, col: 2 }, false);
@@ -56,6 +78,7 @@ impl cpui::App for EditorWindow {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
         self.1 += 1;
         let s = &mut self.0;
+        view::window::keys(s, ui, false);
         let area = file_body(s, ui, 0, self.1);
         s.settle();
         if prepare_file(s, file_rect(area.rect()), ui.font_system(), self.1) {
@@ -150,7 +173,7 @@ fn default_app_opens_only_saved_documents_and_refuses_runnable_files() {
     fs::write(&path, "<html>").expect("page");
     assert!(reveal_only(&dir.path("script.png")) && !reveal_only(&path));
     let mut s = sample();
-    assert!(open_local(&mut s.file, dir.root(), "page.html:1", &path));
+    assert!(open_file(&mut s.file, dir.root(), "page.html:1"));
     s.file.doc.insert("a", None);
     s.update(Msg::File(FileMsg::DefaultApp));
     assert!(!s.notice.is_empty() && s.file.external.is_none() && !s.reading.pending);

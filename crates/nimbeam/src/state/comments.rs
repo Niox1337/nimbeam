@@ -28,6 +28,19 @@ pub enum ReviewMsg {
     Remove(usize),
     Collect,
 }
+/// Stores the comment that is being written unless it is empty.
+pub fn keep_comment(s: &mut State) {
+    let Some(note) = s.review.writing.take() else {
+        return;
+    };
+    let text = note.field.trim();
+    if !text.is_empty() {
+        s.history.comments.push(Comment {
+            line: note.line,
+            text: text.into(),
+        })
+    }
+}
 pub fn update_review(s: &mut State, action: ReviewMsg) {
     let Some(i) = s.at() else { return };
     let thread = s.stage.threads[i].id;
@@ -64,6 +77,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
                 removed: source.kind == LineKind::Removed,
                 text: text.into(),
             };
+            keep_comment(s);
             s.review.writing = Some(NoteField {
                 line,
                 part,
@@ -77,18 +91,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
             }
             return;
         }
-        ReviewMsg::Keep => {
-            let Some(note) = s.review.writing.take() else {
-                return;
-            };
-            let text = note.field.trim();
-            if !text.is_empty() {
-                s.history.comments.push(Comment {
-                    line: note.line,
-                    text: text.into(),
-                })
-            }
-        }
+        ReviewMsg::Keep => keep_comment(s),
         ReviewMsg::Cancel => s.review.writing = None,
         ReviewMsg::Remove(k) => {
             if s.history

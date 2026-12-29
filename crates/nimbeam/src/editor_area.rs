@@ -47,7 +47,7 @@ fn editor_input(s: &mut State, ui: &mut Ui<'_>, area: &Response, now: u64) {
     let msg = |action| Msg::File(FileMsg::Input(action));
     let p = &s.file.page;
     let (focused, drag, due) = (p.focused, p.drag.map(|d| (d.x, d.y)), p.scroll_ns);
-    let active = area.focused() && s.front;
+    let active = area.focused() && s.front && s.git.untrusted.is_empty();
     if active != focused {
         s.send(msg(EditorMsg::Focus(active)))
     }
@@ -63,7 +63,7 @@ fn editor_input(s: &mut State, ui: &mut Ui<'_>, area: &Response, now: u64) {
         let rect = area.rect();
         let x = x - rect.x - GUTTER;
         let y = y - rect.y;
-        if area.pressed() {
+        if input.pressed && area.pressed() {
             s.send(msg(EditorMsg::Down(x, y, area.clicks(), input.shift)))
         } else if drag.is_some_and(|old| old != (x, y)) && !input.cancel {
             s.send(msg(EditorMsg::Drag(x, y)))
@@ -88,6 +88,7 @@ fn editor_input(s: &mut State, ui: &mut Ui<'_>, area: &Response, now: u64) {
     if old != marked || !marked.is_empty() && cursor != caret {
         s.send(msg(EditorMsg::Mark(marked.into(), caret, now)))
     }
+    let mut composing = false;
     for &key in &ui.input().shortcuts {
         if !text.is_empty()
             && (key.key == KeyCode::Named(Key::Space)
@@ -97,13 +98,18 @@ fn editor_input(s: &mut State, ui: &mut Ui<'_>, area: &Response, now: u64) {
         }
         match file_key(s, key.key, key.mods, now) {
             Reply::Send(m) => s.send(m),
+            // The window has already read the keys that this area does not claim.
+            Reply::Pass if ui.shortcut_pressed(key) => {}
             Reply::Pass => {
                 if let Some(m) = window_keys(s, key) {
                     s.send(m)
                 }
             }
-            Reply::Take => {}
+            Reply::Take => composing = true,
         }
+    }
+    if composing {
+        ui.take_key(Key::Escape);
     }
 }
 
@@ -235,10 +241,20 @@ pub fn prompt_hint(s: &State) -> String {
         "Edit queued prompt".into()
     } else if s.current.is_none() && s.setup.folder.is_empty() {
         "Choose a folder first".into()
+    } else if s.halting() {
+        format!("Press {} again to stop", shortcut(s, "Close or stop"))
+    } else if s.current.is_some_and(|id| s.stage.question(id).is_some()) {
+        "Waiting for your answer".into()
+    } else if s.current.is_some_and(|id| s.stage.busy(id)) {
+        "Queue a prompt".into()
+    } else if !s.setup.workflow.is_empty() {
+        format!("Run {}", s.setup.workflow)
     } else if s.setup.orchestra {
         "Describe the piece".into()
     } else if s.stage.available.contains(&s.setup.lead()) {
         format!("Ask {}", s.settings.label(s.setup.lead()))
+    } else if !s.stage.available.is_empty() {
+        "Choose another agent".into()
     } else {
         "Add an agent first".into()
     }

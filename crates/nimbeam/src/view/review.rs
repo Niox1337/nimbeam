@@ -2,6 +2,7 @@ pub use super::file::file_panel;
 pub use super::review_scope::{own_copy, remove_copy, restore_dialog};
 use super::{
     common::*,
+    diff_pick::DiffPick,
     feed::working,
     review_scope::{commit_bar, review_scope},
     review_words::diff_cell,
@@ -10,17 +11,18 @@ use super::{
 };
 use crate::*;
 use cpui::Ui;
-use nimbeam_core::{LineKind, Scope};
+use nimbeam_core::{Change, Comparison, LineKind, Scope, load_change};
 
 /// Draws the changed files view and diff viewer for the active thread.
-pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look) {
+pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut DiffPick) {
     let mut surface = ui.column().fill();
     if let Some(paper) = picture_paper(s, look) {
         surface = surface.bg(paper);
     }
     surface.children(|ui| {
-        review_scope(ui, s, i, look);
+        let copy_all = review_scope(ui, s, i, look);
         let alpha = arriving(ui);
+        pick.begin(ui, s);
         let (_, area) = ui
             .scroll()
             .fill()
@@ -31,6 +33,13 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look) {
                     if !report.tracked {
                         if s.review.loading || s.review.wanted {
                             working(ui, look, "Looking for changes");
+                        } else if s.review.failed {
+                            ui.row().gap(4).items_center().children(|ui| {
+                                let label = "Couldn't read changes";
+                                ink(ui, look, label, 13., Face::Regular, FAINT, false);
+                                let r = icon_button(ui, look, "arrow.clockwise", "Try again");
+                                on(s, r, || Msg::Inspect(Inspect::Scope(s.review.scope)));
+                            });
                         } else {
                             ink(
                                 ui,
@@ -45,10 +54,12 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look) {
                     } else if report.changes.is_empty() {
                         ink(ui, look, "No changes", 13., Face::Regular, FAINT, false);
                     } else {
-                        visible_files(ui, s, i, look);
+                        visible_files(ui, s, i, look, pick);
                     }
                 });
             });
+        pick.finish(ui, &s.review.grid, &area);
+        export_patch(ui, s, i, pick.export_file.take(), copy_all);
         if let Some(rect) = ui.scroll_viewport(&area)
             && rect.w > 0.
             && rect.h > 0.
@@ -73,7 +84,10 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look) {
                 ui.request_repaint();
             }
         }
-        let pad = column_pad(ui, look, 0., 0., 0.);
+        if s.review.scope != Scope::Working || !s.review.report.tracked {
+            return;
+        }
+        let pad = column_pad(look, 0., 0., 0.);
         ui.column()
             .w_fill()
             .h(44)
@@ -81,10 +95,8 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look) {
             .pr(pad.right)
             .gap(6)
             .children(|ui| {
-                if s.review.scope == Scope::Working && s.review.report.tracked {
-                    ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
-                    commit_bar(ui, s, i, look);
-                }
+                ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
+                commit_bar(ui, s, i, look);
             });
     });
 }
@@ -109,7 +121,7 @@ pub fn collect_comments(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look) {
     on(s, r, || Msg::Review(ReviewMsg::Collect));
 }
 
-fn visible_files(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
+fn visible_files(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, pick: &mut DiffPick) {
     let files = &s.review.report.changes;
     let top = (s.review.offset - 12.).max(0.);
     let view_h = if s.review.height > 0. {
@@ -138,7 +150,7 @@ fn visible_files(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let mut k = start;
     while k < files.len() && y < bottom {
         let card_h = 38. + if k == open { extra } else { 0. };
-        file_card(ui, s, i, k, open == k, card_h, look);
+        file_card(ui, s, i, k, (open == k, card_h), look, pick);
         ui.row().w_fill().h(8).children(|_| {});
         y += FILE_STEP + if k == open { extra } else { 0. };
         k += 1;
@@ -149,7 +161,15 @@ fn visible_files(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     }
 }
 
-fn file_card(ui: &mut Ui<'_>, s: &State, i: usize, k: usize, open: bool, card_h: f32, look: &Look) {
+fn file_card(
+    ui: &mut Ui<'_>,
+    s: &State,
+    i: usize,
+    k: usize,
+    (open, card_h): (bool, f32),
+    look: &Look,
+    pick: &mut DiffPick,
+) {
     let change = &s.review.report.changes[k];
     let included = !s.review.excluded.contains(&change.path);
     let accepted = &s.stage.threads[i].accepted;
@@ -163,21 +183,10 @@ fn file_card(ui: &mut Ui<'_>, s: &State, i: usize, k: usize, open: bool, card_h:
             .children(|ui| {
                 ui.row().w_fill().h(38).px(4).items_center().children(|ui| {
                     if s.review.scope == Scope::Working {
-                        let mark = if included {
-                            "checkmark.square.fill"
-                        } else {
-                            "square"
-                        };
-                        let tone = if included { ACCENT } else { FAINT };
-                        let r = toggle(
-                            ui,
-                            look,
-                            mark,
-                            &format!("Include {}", change.path),
-                            false,
-                            tone,
-                        );
-                        on(s, r, || Msg::Git(GitMsg::Include(change.path.clone())));
+                        let label = format!("Include {}", change.path);
+                        if check_box(ui, look, &label, included).changed() {
+                            s.send(Msg::Git(GitMsg::Include(change.path.clone())))
+                        }
                     }
                     let head = ui
                         .row()
@@ -190,7 +199,37 @@ fn file_card(ui: &mut Ui<'_>, s: &State, i: usize, k: usize, open: bool, card_h:
                         .hover(|st| st.bg(look.color(MIST)))
                         .active(|st| st.bg(look.color(HOVER)))
                         .children(|ui| {
+                            let label = if open {
+                                format!("Fold {}", change.path)
+                            } else {
+                                format!("Expand {}", change.path)
+                            };
+                            let head = action(ui, &label, open, 38.);
+                            let fold = if open {
+                                "chevron.down"
+                            } else {
+                                "chevron.right"
+                            };
+                            symbol(ui, look, fold, 9., FAINT);
                             caption(ui, look, &change.path, 13., Face::Mono, INK).w_fill();
+                            if !change.large
+                                && !s.review.loading
+                                && !s.review.wanted
+                                && (!change.loaded() || !change.hunks.is_empty())
+                            {
+                                let copy = format!("Copy patch for {}", change.path);
+                                let save = format!("Save patch for {}", change.path);
+                                let buttons = [
+                                    ("doc.on.doc", copy.as_str()),
+                                    ("square.and.arrow.down", save.as_str()),
+                                ];
+                                let hit = ui.row().size(60, 34).children(|ui| {
+                                    corner(ui, look, head.hovered() || head.focused(), &buttons)
+                                });
+                                if let Some(action) = hit {
+                                    pick.export_file = Some((k, action == 1));
+                                }
+                            }
                             if s.review.scope == Scope::Working
                                 && !change.hunks.is_empty()
                                 && change
@@ -220,15 +259,12 @@ fn file_card(ui: &mut Ui<'_>, s: &State, i: usize, k: usize, open: bool, card_h:
                                     FAULT,
                                 );
                             }
-                            let fold = if open { "chevron.up" } else { "chevron.down" };
-                            symbol(ui, look, fold, 9., FAINT);
-                            let label = if open {
-                                format!("Fold {}", change.path)
-                            } else {
-                                format!("Expand {}", change.path)
-                            };
-                            action(ui, &label, open, 38.)
+                            if look.page >= 720. && (change.added > 0 || change.removed > 0) {
+                                change_bar(ui, look, change);
+                            }
+                            head
                         });
+                    hint_label(ui, look, &head, &change.path, "");
                     on(s, head, || Msg::OpenFile(change.path.clone()));
                     if let Some(name) = change.path.strip_prefix(&s.review.report.comparison.prefix)
                     {
@@ -243,13 +279,13 @@ fn file_card(ui: &mut Ui<'_>, s: &State, i: usize, k: usize, open: bool, card_h:
                     }
                 });
                 if open {
-                    file_lines(ui, s, i, k, look);
+                    file_lines(ui, s, i, k, look, pick);
                 }
             });
     });
 }
 
-fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look) {
+fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pick: &mut DiffPick) {
     let change = &s.review.report.changes[file];
     let grid = &s.review.grid;
     if grid.rows.is_empty() {
@@ -320,7 +356,15 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look) {
                                     };
                                     ui.column().w_fill().min_w(0).h_fill().children(|ui| {
                                         if let Some(ix) = at {
-                                            diff_cell(ui, s, &change.path, row, ix, right, look);
+                                            diff_cell(
+                                                ui,
+                                                s,
+                                                &change.path,
+                                                row,
+                                                (ix, right),
+                                                look,
+                                                pick,
+                                            );
                                         }
                                     });
                                     if !right {
@@ -334,7 +378,7 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look) {
                             });
                         });
                     } else {
-                        diff_cell(ui, s, &change.path, row, row.line, true, look);
+                        diff_cell(ui, s, &change.path, row, (row.line, true), look, pick);
                     }
                 }
             });
@@ -358,7 +402,9 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
         .items_center()
         .bg(look.color(MIST))
         .children(|ui| {
-            caption(ui, look, &line.raw, 12., Face::Mono, SOFT).w_fill();
+            caption(ui, look, &line.raw, 12., Face::Mono, SOFT)
+                .tabular_nums(true)
+                .w_fill();
             if s.review.scope == Scope::Working
                 && let Some(h) = change.hunks.get(hunk)
                 && !h.id.is_empty()
@@ -388,4 +434,134 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
                 });
             }
         });
+}
+
+struct PatchJob {
+    context: (u64, Scope, bool),
+    save: Option<String>,
+    worker: Worker<Result<String, String>>,
+}
+
+fn export_patch(
+    ui: &mut Ui<'_>,
+    s: &mut State,
+    i: usize,
+    file: Option<(usize, bool)>,
+    copy_all: bool,
+) {
+    let thread = &s.stage.threads[i];
+    let context = (thread.id, s.review.scope, s.review.ignore);
+    let report = &s.review.report;
+    let pending = ui.local_mut("patch_job", || None::<PatchJob>, Option::take);
+    let (result, save) = if file.is_some() || copy_all {
+        let (files, save) = if let Some((index, save)) = file {
+            let file = &report.changes[index];
+            let name = save.then(|| format!("{}.patch", folder_name(&file.path)));
+            (std::slice::from_ref(file), name)
+        } else {
+            (report.changes.as_slice(), None)
+        };
+        if files.iter().any(needs_patch) {
+            let folder = thread.folder.clone();
+            let comparison = report.comparison.clone();
+            let files = files.to_vec();
+            let waker = ui.waker();
+            let notify: Notify = std::sync::Arc::new(move || waker.wake());
+            let worker = Worker::start(&notify, move || patch_text(&folder, &comparison, &files));
+            match worker {
+                Ok(worker) => ui.local_mut(
+                    "patch_job",
+                    || None,
+                    |job| {
+                        *job = Some(PatchJob {
+                            context,
+                            save,
+                            worker,
+                        })
+                    },
+                ),
+                Err(e) => s.notice = e.to_string(),
+            }
+            return;
+        }
+        (patch_text(&thread.folder, &report.comparison, files), save)
+    } else {
+        let Some(job) = pending.filter(|job| job.context == context) else {
+            return;
+        };
+        match job.worker.result() {
+            Ok(result) => (result, job.save),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ui.local_mut("patch_job", || None, |slot| *slot = Some(job));
+                return;
+            }
+            Err(_) => (Err("Could not prepare the patch.".into()), None),
+        }
+    };
+    match result {
+        Ok(text) => {
+            if let Some(name) = save {
+                s.send(Msg::Export(Export {
+                    name,
+                    bytes: text.into_bytes(),
+                }));
+            } else {
+                ui.copy_text(text);
+            }
+        }
+        Err(message) => s.notice = message,
+    }
+}
+
+fn needs_patch(file: &Change) -> bool {
+    file.runs.is_empty() && !file.large
+}
+
+fn patch_text(folder: &str, comparison: &Comparison, files: &[Change]) -> Result<String, String> {
+    let mut text = String::new();
+    for file in files {
+        if needs_patch(file) {
+            let change =
+                load_change(folder, comparison, &file.summary()).map_err(|e| e.to_string())?;
+            append_patch(&mut text, &change)?;
+        } else {
+            append_patch(&mut text, file)?;
+        }
+    }
+    Ok(text)
+}
+
+fn append_patch(out: &mut String, change: &Change) -> Result<(), String> {
+    if change.large || change.hunks.is_empty() || change.hunks.iter().any(|h| h.id.is_empty()) {
+        return Err(format!("No complete text patch for {}.", change.path));
+    }
+    for (i, hunk) in change.hunks.iter().enumerate() {
+        let patch = change.patch(hunk);
+        let Some(start) = patch.find("\n@@ ") else {
+            return Err(format!("Could not read the patch for {}.", change.path));
+        };
+        out.push_str(if i == 0 { &patch } else { &patch[start + 1..] });
+    }
+    Ok(())
+}
+
+fn change_bar(ui: &mut Ui<'_>, look: &Look, change: &Change) {
+    let added = change.added as f32;
+    let removed = change.removed as f32;
+    let total = added + removed;
+    let width = (total.sqrt() * 4.).round().clamp(8., 32.);
+    let left = (width * added / total)
+        .round()
+        .clamp(added.min(1.), width - removed.min(1.));
+    ui.canvas(32, 4).pointer_events_none().paint(|p| {
+        for (x, w, tone) in [
+            (0., left, DONE),
+            (left, width - left, FAULT),
+            (width, 32. - width, LINE),
+        ] {
+            if w > 0. {
+                p.rect(cpui::Rect::new(x, 0., w, 4.), look.color(tone));
+            }
+        }
+    });
 }

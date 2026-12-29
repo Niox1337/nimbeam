@@ -1,6 +1,7 @@
 use super::{
     common::*,
     feed::working,
+    pull::pull_status,
     theme::{Face, caption},
     widgets::*,
 };
@@ -27,12 +28,13 @@ pub fn scope_name(scope: Scope, t: &Thread) -> String {
 }
 
 /// Draws the review toolbar with scope picker, split toggle and find bar.
-pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
-    let side = if s.timeline.hidden { 0. } else { look.side };
+pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) -> bool {
+    let mut copy = false;
     ui.row()
         .w_fill()
-        .h(30)
-        .px(24)
+        .h(38)
+        .pt(8)
+        .px(16)
         .gap(4)
         .items_center()
         .children(|ui| {
@@ -67,9 +69,9 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 on(s, source, || Msg::Inspect(Inspect::Menu));
             }
             if s.review.menu {
-                scope_menu(ui, s, i, look, source.rect());
+                copy = scope_menu(ui, s, i, look, source.rect());
             }
-            if ui.window_size().0 - side >= 900. {
+            if look.page >= 900. {
                 let r = toggle(
                     ui,
                     look,
@@ -81,10 +83,14 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 on(s, r, || Msg::Inspect(Inspect::Split));
             }
             ui.row().w_fill().children(|_| {});
+            if !s.review.find.open || look.page >= 900. {
+                pull_status(ui, s, look);
+            }
             if s.review.find.open {
                 find_changes(ui, s, look);
             }
         });
+    copy
 }
 
 fn find_changes(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -120,7 +126,7 @@ fn find_changes(ui: &mut Ui<'_>, s: &State, look: &Look) {
     } else {
         format!("{}/{}", f.current + 1, f.hits.len())
     };
-    caption(ui, look, &count, 12., Face::Regular, SOFT).w(56);
+    digits(ui, look, &count, 13., Face::Regular, SOFT);
     let r = icon_button(ui, look, "chevron.up", "Previous match");
     on(s, r, || Msg::Inspect(Inspect::Move(true)));
     let r = icon_button(ui, look, "chevron.down", "Next match");
@@ -129,7 +135,8 @@ fn find_changes(ui: &mut Ui<'_>, s: &State, look: &Look) {
     on(s, r, || Msg::Inspect(Inspect::Close));
 }
 
-fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) {
+fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) -> bool {
+    let mut copy = false;
     let t = &s.stage.threads[i];
     let report = &s.review.report;
     menu_at(ui, s, look, at, 334., |ui| {
@@ -143,6 +150,9 @@ fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) {
         }
         if !report.merge_base.is_empty() {
             scope_item(ui, s, look, Scope::Branch, t);
+        }
+        if report.checkpoints.iter().any(|&n| n != t.last_checkpoint) {
+            menu_rule(ui, look);
         }
         for &n in &report.checkpoints {
             if n != t.last_checkpoint {
@@ -159,7 +169,15 @@ fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) {
                 s.send(Msg::Inspect(Inspect::Whitespace));
             }
         });
+        if !report.changes.is_empty() && !s.review.loading && !s.review.wanted {
+            let r = menu_line(ui, look, "doc.on.doc", "Copy all changes", "");
+            if r.clicked() {
+                copy = true;
+                s.send(Msg::Dismiss);
+            }
+        }
     });
+    copy
 }
 
 fn scope_item(ui: &mut Ui<'_>, s: &State, look: &Look, scope: Scope, t: &Thread) -> Response {
@@ -178,7 +196,7 @@ fn scope_item(ui: &mut Ui<'_>, s: &State, look: &Look, scope: Scope, t: &Thread)
         menu_check(ui, look, active);
         menu_text(ui, look, &name, INK, Face::Regular);
         if !time.is_empty() {
-            caption(ui, look, &time, 11., Face::Regular, FAINT);
+            digits(ui, look, &time, 12., Face::Regular, SOFT);
         }
         action(ui, label.trim(), active, MENU_H)
     });
@@ -235,14 +253,15 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 .px(8)
                 .items_center()
                 .rounded(look.radius(6.))
-                .hover(|st| st.bg(look.color(MIST)))
-                .active(|st| st.bg(look.color(MIST)))
+                .bg(look.color(MIST))
+                .border(1, look.color(LINE))
+                .focus_within(|st| st.ring(1, look.color(ACCENT)))
                 .children(|ui| {
                     field(ui, look, "Commit message", &s.review.message, |text| {
                         s.send(Msg::Git(GitMsg::Message(text)))
                     })
                 });
-            if r.focused() && pressed(ui, s, "field_confirm") {
+            if r.focused() && pressed(ui, s, "field_confirm") && ready {
                 s.send(Msg::Git(GitMsg::Commit));
             }
             let r = icon_button(ui, look, "wand.and.stars", "Draft from title");
@@ -253,6 +272,7 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 .center()
                 .when(ready, |st| {
                     st.rounded(look.radius(7.))
+                        .bg(look.color(ACCENT).alpha(0.09))
                         .hover(|h| h.bg(look.color(HOVER)))
                         .active(|a| a.bg(look.color(LINE)))
                 })
@@ -283,12 +303,28 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
             if ready {
                 on(s, commit, || Msg::Git(GitMsg::Commit));
             }
-            if report.ahead > 0 {
-                let r = menu_item(ui, look, false, 8.).h(26).gap(5).children(|ui| {
+            if report.ahead > 0
+                && let Some((remote, target)) = &report.push
+            {
+                let target = target.strip_prefix("refs/heads/").unwrap_or(target);
+                let label = format!("Push {} to {remote}/{target}", report.ahead);
+                let shown = if target == report.branch {
+                    report.ahead.to_string()
+                } else if look.page < 620. {
+                    format!("{} to {target}", report.ahead)
+                } else {
+                    format!("Push {} to {target}", report.ahead)
+                };
+                let item = menu_item(ui, look, false, 8.)
+                    .max_w((look.page - 374.).clamp(96., 240.))
+                    .h(26)
+                    .gap(5);
+                let r = item.children(|ui| {
                     symbol(ui, look, "arrow.up", 12., SOFT);
-                    caption(ui, look, &report.ahead.to_string(), 12., Face::Medium, SOFT);
-                    action(ui, &format!("Push {}", report.ahead), false, 26.)
+                    caption(ui, look, &shown, 12., Face::Medium, SOFT);
+                    action(ui, &label, false, 26.)
                 });
+                hint_label(ui, look, &r, &label, "");
                 on(s, r, || Msg::Git(GitMsg::Push));
             }
             if s.stage.threads[i].worktree.is_some() {
@@ -302,7 +338,7 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
 
 /// Draws the confirmation dialog for removing a repository copy.
 pub fn remove_copy(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    if outside(ui) {
+    if outside_dialog(ui, look) {
         s.send(Msg::Dismiss);
     }
     let (w, h) = ui.window_size();
@@ -324,17 +360,18 @@ pub fn remove_copy(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
 /// Draws the checkpoint restore preview and confirmation dialog.
 pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    if outside(ui) {
+    if outside_dialog(ui, look) {
         s.send(Msg::Dismiss);
     }
     let (w, h) = ui.window_size();
     let side = if s.timeline.hidden { 0. } else { look.side };
     let width = 480.0_f32.min((w - 24.).max(0.));
-    let height = (h - MENU_TOP - 108.).clamp(RESTORE_ROW, 8. * RESTORE_ROW);
+    let rows = s.history.preview.as_ref().map_or(3, |p| p.files.len());
+    let most = (h * 0.75 - 108.).clamp(RESTORE_ROW, 8. * RESTORE_ROW);
+    let height = (rows as f32 * RESTORE_ROW).min(most);
     let busy = !s.history.restoring.is_empty();
     let left = (w + side - width) / 2.;
-    let top = (h - height - 88.) / 2.;
-    popup(ui, look, left, top, width, false, |ui| {
+    popup(ui, look, left, h / 4., width, false, |ui| {
         ui.row()
             .w_fill()
             .h(42)
@@ -368,20 +405,31 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
         } else {
             ui.row().w_fill().h(height).children(|_| {});
         }
-        ui.row().w_fill().justify_end().gap(8).p(6).children(|ui| {
-            let cancel = chip(ui, look, if busy { "Close" } else { "Cancel" }, |_| {});
-            claim(ui, s, &cancel, Focus::Menu("cancel"));
-            on(s, cancel, || Msg::Dismiss);
-            ui.row().size(70, 26).justify_end().children(|ui| {
-                if let Some(p) = &s.history.preview
-                    && p.count > 0
-                    && s.can_restore(&s.setup.folder)
-                {
-                    let accept = chip(ui, look, "Restore", |_| {});
-                    on(s, accept, || Msg::Review(ReviewMsg::Restore));
-                }
+        ui.row()
+            .w_fill()
+            .justify_end()
+            .gap(8)
+            .px(12)
+            .py(8)
+            .children(|ui| {
+                let cancel = chip(ui, look, if busy { "Close" } else { "Cancel" }, |_| {});
+                claim(ui, s, &cancel, Focus::Menu("cancel"));
+                on(s, cancel, || Msg::Dismiss);
+                ui.row().size(74, 26).justify_end().children(|ui| {
+                    if let Some(p) = &s.history.preview
+                        && (p.count > 0 || s.history.cut.is_some())
+                        && s.can_restore(&s.setup.folder)
+                    {
+                        let label = if s.history.cut.is_some() {
+                            "Rewind"
+                        } else {
+                            "Restore"
+                        };
+                        let accept = main_button(ui, look, label, INK);
+                        on(s, accept, || Msg::Review(ReviewMsg::Restore));
+                    }
+                });
             });
-        });
     });
 }
 
