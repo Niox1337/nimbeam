@@ -9,12 +9,15 @@ publish = false
 
 [workspace.dependencies]
 nimbeam-core = { path = "crates/nimbeam-core" }
+nimbeam-link = { path = "crates/nimbeam-link" }
+nimbeam-style = { path = "crates/nimbeam-style" }
 cpui = "0.4.3"
 cpui-render = "0.4.3"
 cpui-test = "0.4.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+winc-backend = { git = "https://github.com/DEEIX-AI/Winc", rev = "4e925d2d3b485be9db0362f7020f90342d1a25d0" }
 winc-pty = { git = "https://github.com/DEEIX-AI/Winc", rev = "4e925d2d3b485be9db0362f7020f90342d1a25d0" }
 winc-emoji = { git = "https://github.com/DEEIX-AI/Winc", rev = "4e925d2d3b485be9db0362f7020f90342d1a25d0" }
 winc-core = { git = "https://github.com/DEEIX-AI/Winc", rev = "4e925d2d3b485be9db0362f7020f90342d1a25d0" }
@@ -25,15 +28,12 @@ plinth-markdown = { git = "https://github.com/DEEIX-AI/plinth", rev = "740a499a5
 [profile.dev.package."*"]
 opt-level = 2
 
+# Drawing, text and colouring stay fast, everything else is built small.
 [profile.release]
-opt-level = 2
-lto = "thin"
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = true
-
-# Drawing, text and colouring stay fast, everything else is built small.
-[profile.release.package."*"]
-opt-level = "s"
 
 [profile.release.package.cpui]
 opt-level = 2

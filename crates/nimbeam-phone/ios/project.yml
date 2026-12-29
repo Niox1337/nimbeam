@@ -1,0 +1,77 @@
+# The Xcode project of the app, for XcodeGen: `xcodegen generate` writes `Nimbeam.xcodeproj`,
+# which is not kept in the repository.
+name: Nimbeam
+
+options:
+  deploymentTarget:
+    # CPUI's minimum.
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    # Where the build phase below leaves the Rust library.
+    RUST_LIBRARY_DIR: $(TARGET_TEMP_DIR)/rust
+    # Set your team to run on a device or upload: Xcode then signs and provisions the app.
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  Nimbeam:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Nimbeam
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.nimbeam.phone
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes: [nimbeam]
+        NSLocalNetworkUsageDescription: Nimbeam connects to your computer on the local network to show threads and send replies.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Nimbeam
+                UISceneDelegateClassName: NimbeamScene
+        LSRequiresIPhoneOS: true
+        # An empty launch screen: the app draws its first frame at once.
+        UILaunchScreen: {}
+        # Lets an iPhone with a 120 Hz display animate above 60 Hz.
+        CADisableMinimumFrameDurationOnPhone: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.nimbeam.phone
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CLANG_ENABLE_OBJC_ARC: true
+        LIBRARY_SEARCH_PATHS: '"$(RUST_LIBRARY_DIR)"'
+        OTHER_LDFLAGS: >-
+          $(inherited) -lnimbeam_phone -liconv -framework UIKit -framework Foundation
+          -framework CoreFoundation -framework CoreGraphics -framework CoreText
+          -framework QuartzCore -framework IOSurface -framework PhotosUI -framework ImageIO
+        # The build phase runs Cargo, which reads and writes outside the project.
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+    preBuildScripts:
+      - name: Build the Rust library
+        script: '"$SRCROOT/build-rust.sh"'
+        outputFiles:
+          - $(RUST_LIBRARY_DIR)/libnimbeam_phone.a
+        # Cargo decides what is out of date.
+        basedOnDependencyAnalysis: false
