@@ -1,7 +1,8 @@
+#[path = "console.rs"]
+pub(super) mod console;
 use super::{
-    code::{code_block, code_line},
-    inline::{Files, inline_text},
-    markdown::{Block, Kind, MarkdownCache, Reply},
+    markdown::{Kind, MarkdownCache, Shown, Source, Text, read_all},
+    question::Asked,
     reply::{piece_at, pieces, render_row},
     review::collect_comments,
     score::score_card,
@@ -11,40 +12,67 @@ use super::{
     widgets::*,
 };
 use crate::{
-    lexer::{LexState, file_language},
     select::{Pick, matches},
     *,
 };
+use console::{Detail, Step, expand_id};
 use cpui::{Response, Ui};
-use nimbeam_core::{Entry, EntryKind, Phase, Thread, Tool, ToolLog};
-use std::collections::HashMap;
+use nimbeam_core::{Entry, EntryKind, Part, Phase, Thread, Tool, ToolLog};
+use std::{collections::HashMap, ops::Range};
 
 /// What the transcript of the open thread keeps between two passes.
 #[derive(Default)]
 pub struct Feed {
     pub pick: Pick,
-    thread: Option<u64>,
+    thread: Option<(u64, u64)>,
     newest: Option<usize>,
     text: MarkdownCache,
-    /// Prompts, faults and details of steps, each with the stamp of its source.
-    plain: HashMap<u64, (u64, Reply)>,
+    steps: HashMap<usize, Step>,
+    search: StepSearch,
+    plain: HashMap<u64, (u64, Shown)>,
+    /// The number of passes, by which texts that are out of use are found.
+    pass: u64,
+    rows: Vec<Row>,
+    past: Past,
     found: Option<(String, u64)>,
     hovered: Option<usize>,
     shown: f32,
     drawn_at: f32,
     /// The height of the question that lies over the transcript.
     pub question: f32,
+    pub asked: Asked,
+}
+/// The rows before the newest prompt. They stay until something they show changes.
+#[derive(Default)]
+struct Past {
+    stamp: u64,
+    rows: usize,
+    texts: Vec<u64>,
+}
+/// Where the entries end that only change in rare cases.
+fn past_end(t: &Thread) -> usize {
+    let end = t.entries.iter().rposition(|e| e.kind == EntryKind::Prompt);
+    end.filter(|&end| {
+        let mut parents = t.entries[end..].iter().filter_map(|e| e.parent);
+        parents.all(|p| p >= end)
+    })
+    .unwrap_or(0)
+}
+fn mix(stamp: &mut u64, value: u64) {
+    *stamp = (stamp.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95)
 }
 /// One row of the virtual list.
 pub enum Row {
     Gap(f32),
     Head(usize),
     /// A row of the reply at the first position.
-    Text(usize, usize, Option<(f32, usize)>),
+    Text(u32, u32, Option<(f32, u32)>),
     Prompt(usize, usize),
     Restored(usize),
     Fault(usize),
-    Group(Vec<usize>, bool),
+    /// The button that goes on with an interrupted run.
+    Resume,
+    Group(Box<[usize]>, bool),
     Step(usize, usize, bool, bool),
     Score(Option<usize>),
 }
@@ -71,50 +99,60 @@ pub fn fold_id(thread: u64, first: usize, group: bool) -> u64 {
 }
 
 impl Feed {
-    fn plain(&mut self, id: u64, stamp: u64, make: impl FnOnce() -> Reply) {
+    fn plain(&mut self, id: u64, stamp: u64, make: impl FnOnce() -> Shown) {
         if self.plain.get(&id).is_none_or(|(old, _)| *old != stamp) {
             self.plain.insert(id, (stamp, make()));
         }
     }
     /// Parses what has changed since the last pass.
-    fn read(&mut self, t: &Thread, log: &ToolLog, files: &Files, newest: Option<usize>) {
-        for (e, item) in t.entries.iter().enumerate() {
+    fn read(
+        &mut self,
+        s: &State,
+        t: &Thread,
+        log: &ToolLog,
+        newest: Option<usize>,
+        steps: &Steps,
+        part: Range<usize>,
+    ) {
+        let (files, open) = (&s.reading.files, &s.activity.open);
+        for (e, item) in part.clone().zip(&t.entries[part]) {
             let id = e as u64;
             match item.kind {
                 EntryKind::Reply => {
-                    let text = if newest == Some(e) {
-                        &item.text[..item.text.floor_char_boundary(self.shown as usize)]
-                    } else {
-                        &item.text
-                    };
+                    let text = shown_text(t, e, newest, self.shown);
                     self.text
                         .update(id, (item.rev << 32) ^ text.len() as u64, text, files);
+                    if newest != Some(e) {
+                        self.text.settle(id)
+                    }
                 }
                 EntryKind::Prompt | EntryKind::Fault => {
-                    let tone = if item.kind == EntryKind::Fault {
-                        FAULT
-                    } else {
-                        INK
-                    };
                     self.plain(id, item.rev ^ files.generation << 32, || {
-                        lines(id, &item.text, files, tone)
+                        Shown::lines(id, &item.text)
                     })
                 }
                 EntryKind::Step => {
-                    if let Some(call) = log.details.get(&e)
-                        && has_detail(call)
+                    let call = log.details.get(&e);
+                    if call.is_none() && super::steps::step_mark(&item.text) != "terminal" {
+                        continue;
+                    }
+                    let step = self.steps.entry(e).or_default();
+                    step.read(item, call);
+                    let found = steps.detail.contains(&e);
+                    if let Some(call) = call.filter(|c| has_detail(c))
+                        && (found || open.contains(&fold_id(t.id, e, false)))
                     {
-                        let stamp = item.rev << 32 ^ (call.output.len() + call.diffs.len()) as u64;
-                        self.plain(id | DETAIL, stamp, || detail(id | DETAIL, call))
+                        let full = found || open.contains(&expand_id(t.id, e));
+                        if step.detail.as_ref().is_none_or(|d| d.full != full) {
+                            step.detail = Some(Box::new(Detail::new(id | DETAIL, call, full)))
+                        }
+                    } else {
+                        step.detail = None
                     }
                 }
                 EntryKind::Score => {
                     for (p, part) in t.score.iter().enumerate() {
-                        let text = if part.result.is_empty() {
-                            &part.prompt
-                        } else {
-                            &part.result
-                        };
+                        let text = part_text(part);
                         self.text.update(
                             id | PART | (p as u64) << 24,
                             text.len() as u64,
@@ -126,6 +164,53 @@ impl Feed {
             }
         }
     }
+    /// Lets go of the rows of texts that no pass from `pass` on has used.
+    fn rest(&mut self, pass: u64) {
+        self.text.rest(pass);
+        let lines = self.plain.iter_mut();
+        lines.for_each(|(_, (_, text))| text.rest(pass))
+    }
+    /// Tells whether the rows of the entries before `end` are still right.
+    fn stamp(
+        &self,
+        s: &State,
+        t: &Thread,
+        look: &Look,
+        width: f32,
+        newest: Option<usize>,
+        end: usize,
+    ) -> u64 {
+        let mut stamp = end as u64;
+        for e in &t.entries[..end] {
+            mix(&mut stamp, e.rev << 32 ^ e.text.len() as u64);
+            mix(&mut stamp, e.checkpoint);
+            let parent = e.parent.map_or(0, |p| p as u64 + 1);
+            let flags = (e.kind as u64) << 2 | (e.child as u64) << 1 | e.failed as u64;
+            mix(&mut stamp, parent << 8 | flags)
+        }
+        let open = s.activity.open.iter();
+        mix(&mut stamp, open.fold(0, |sum, id| sum.wrapping_add(*id)));
+        for part in &t.score {
+            mix(&mut stamp, part.result.len() as u64);
+            mix(&mut stamp, part.prompt.len() as u64)
+        }
+        for byte in s.reading.search.field.bytes() {
+            mix(&mut stamp, byte.into())
+        }
+        for value in [
+            s.stage.tools.get(&t.id).map_or(0, |log| log.details.len()) as u64,
+            s.open_part.map_or(0, |p| p as u64 + 1),
+            s.reading.files.generation,
+            look.revision,
+            width.to_bits().into(),
+            look.size.to_bits().into(),
+            look.spacing(100.).to_bits().into(),
+            newest.filter(|&e| e < end).map_or(0, |_| self.shown as u64),
+        ] {
+            mix(&mut stamp, value)
+        }
+        stamp
+    }
     /// Lets the newest reply run in instead of appearing in lumps.
     fn run_in(&mut self, ui: &mut Ui<'_>, look: &Look, length: usize) {
         let now = ui.elapsed().as_secs_f32();
@@ -136,70 +221,46 @@ impl Feed {
             self.shown = length as f32;
             return;
         }
-        self.shown += (left * (1. - (-10. * passed).exp())).clamp(1., left);
+        let step = left * (1. - (-2.5 * passed).exp());
+        self.shown += step.max(90. * passed).min(left);
         ui.request_repaint_after(std::time::Duration::from_millis(33))
     }
 }
-fn has_detail(call: &Tool) -> bool {
-    !call.command.is_empty() || !call.output.is_empty() || call.code != 0 || !call.diffs.is_empty()
-}
-fn lines(id: u64, text: &str, files: &Files, tone: Tone) -> Reply {
-    let mut reply = Reply::new(id);
-    reply.blocks.extend(
-        text.split('\n')
-            .map(|line| Block::one(Kind::Line(tone), inline_text(line, files, tone))),
-    );
-    reply
-}
-/// The command, output and changes of a tool call.
-fn detail(id: u64, call: &Tool) -> Reply {
-    let source = step_text(call);
-    let mut reply = if source.is_empty() {
-        Reply::new(id)
+fn part_text(part: &Part) -> &str {
+    if part.result.is_empty() {
+        &part.prompt
     } else {
-        code_block(id, "", &source, &call.output)
-    };
-    for diff in &call.diffs {
-        let path = inline_text(&diff.path, &Files::default(), SOFT);
-        reply.blocks.push(Block::one(Kind::Line(SOFT), path));
-        let old: Vec<&str> = split(&diff.before);
-        let new: Vec<&str> = split(&diff.after);
-        let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-        let rest = old.len().min(new.len()) - head;
-        let tail = old.iter().rev().zip(new.iter().rev());
-        let tail = tail.take(rest).take_while(|(a, b)| a == b).count();
-        let language = file_language(&diff.path);
-        for (side, lines) in [
-            (REMOVED, &old[head..old.len() - tail]),
-            (ADDED, &new[head..new.len() - tail]),
-        ] {
-            let mut state = LexState::default();
-            reply.blocks.extend(
-                lines.iter().map(|l| {
-                    Block::one(Kind::Diff(side), code_line(l, language, &mut state, false))
-                }),
-            )
-        }
-    }
-    reply
-}
-fn split(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        vec![]
-    } else {
-        text.split('\n').collect()
+        &part.result
     }
 }
-
+pub(crate) fn has_detail(call: &Tool) -> bool {
+    !call.command.is_empty()
+        || !call.output.is_empty()
+        || call.bad_code().is_some()
+        || !call.diffs.is_empty()
+}
+/// The part of a reply that has run in so far.
+fn shown_text(t: &Thread, e: usize, newest: Option<usize>, shown: f32) -> &str {
+    let text = &t.entries[e].text;
+    if newest == Some(e) {
+        &text[..text.floor_char_boundary(shown as usize)]
+    } else {
+        text
+    }
+}
 /// The rows of a thread and the texts they show.
 struct Plan<'a> {
     s: &'a State,
     t: &'a Thread,
     log: &'a ToolLog,
     steps: Steps,
+    parsed: &'a HashMap<usize, Step>,
     text: &'a MarkdownCache,
-    plain: &'a HashMap<u64, (u64, Reply)>,
-    texts: Vec<&'a Reply>,
+    plain: &'a HashMap<u64, (u64, Shown)>,
+    newest: Option<usize>,
+    shown: f32,
+    pass: u64,
+    texts: Vec<Text<'a>>,
     rows: Vec<Row>,
 }
 impl<'a> Plan<'a> {
@@ -210,22 +271,35 @@ impl<'a> Plan<'a> {
             .contains(&fold_id(self.t.id, first, group))
     }
     fn reply(&mut self, id: u64) -> Option<usize> {
-        let reply = self
-            .text
-            .get(id)
-            .or_else(|| self.plain.get(&id).map(|(_, r)| r))?;
-        self.texts.push(reply);
+        let (t, files) = (self.t, &self.s.reading.files);
+        let e = (id & (PARTS - 1)) as usize;
+        let kind = t.entries.get(e)?.kind;
+        let (text, source) = if id & DETAIL != 0 {
+            (&self.parsed.get(&e)?.detail.as_ref()?.text, Source::Kept)
+        } else if id & PART != 0 {
+            let part = t.score.get((id >> 24) as usize & 0xffff)?;
+            (self.text.get(id)?, Source::Markdown(part_text(part), files))
+        } else if kind == EntryKind::Reply {
+            let text = shown_text(t, e, self.newest, self.shown);
+            (self.text.get(id)?, Source::Markdown(text, files))
+        } else {
+            let tone = if kind == EntryKind::Fault { FAULT } else { INK };
+            let text = &t.entries[e].text;
+            (&self.plain.get(&id)?.1, Source::Lines(text, files, tone))
+        };
+        self.texts.push(text.text(source, self.pass));
         Some(self.texts.len() - 1)
     }
     fn body(&mut self, ui: &Ui<'_>, look: &Look, id: u64, width: f32) {
         if let Some(at) = self.reply(id) {
             let rows = &mut self.rows;
             pieces(ui, look, self.texts[at], width, |row, part| {
-                rows.push(Row::Text(at, row, part))
+                let part = part.map(|(width, part)| (width, part as u32));
+                rows.push(Row::Text(at as u32, row as u32, part))
             })
         }
     }
-    fn step(&mut self, ui: &Ui<'_>, look: &Look, e: usize, depth: usize, width: f32) {
+    fn step(&mut self, e: usize, depth: usize) {
         let call = self.log.details.get(&e).filter(|call| has_detail(call));
         let children = self.steps.children.get(&e).cloned().unwrap_or_default();
         let open = self.open(e, false) || self.steps.detail.contains(&e);
@@ -233,33 +307,37 @@ impl<'a> Plan<'a> {
         self.rows.push(Row::Step(e, depth, open, more));
         for &child in children.iter().rev() {
             if open || !self.t.entries[e].child && self.steps.keep.contains(&child) {
-                self.step(ui, look, child, depth + 1, width)
+                self.step(child, depth + 1)
             }
         }
         if open && call.is_some() {
-            self.body(ui, look, e as u64 | DETAIL, width)
+            self.rows.push(Row::Gap(4.));
+            if let Some(at) = self.reply(e as u64 | DETAIL) {
+                let count = self.texts[at].count();
+                let extra = self.parsed[&e]
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.status_after(count));
+                for row in 0..count + usize::from(extra) {
+                    self.rows.push(Row::Text(at as u32, row as u32, None))
+                }
+            }
+            self.rows.push(Row::Gap(8.))
         }
     }
-    fn batch(
-        &mut self,
-        ui: &Ui<'_>,
-        look: &Look,
-        batch: &mut Vec<usize>,
-        settled: bool,
-        width: f32,
-    ) {
+    fn batch(&mut self, batch: &mut Vec<usize>) {
         let batch = std::mem::take(batch);
         let Some(&first) = batch.first() else { return };
-        let grouped = settled && batch.len() > 1;
+        let grouped = batch.len() > 1;
         let open = !grouped
             || self.open(first, true)
             || batch.iter().any(|e| self.steps.found.contains(e));
         if grouped {
-            self.rows.push(Row::Group(batch.clone(), open))
+            self.rows.push(Row::Group(batch.as_slice().into(), open))
         }
         for e in batch {
             if open || self.steps.keep.contains(&e) {
-                self.step(ui, look, e, 0, width)
+                self.step(e, 0)
             }
         }
     }
@@ -273,10 +351,11 @@ impl<'a> Plan<'a> {
                 || item.text.contains("  ")
                 || self.steps.children.contains_key(&e))
     }
-    fn collect(&mut self, ui: &Ui<'_>, look: &Look, width: f32) {
+    fn collect(&mut self, ui: &Ui<'_>, look: &Look, width: f32, part: Range<usize>) {
         let t = self.t;
+        let last = part.end == t.entries.len();
         let mut batch = vec![];
-        for (e, item) in t.entries.iter().enumerate() {
+        for (e, item) in part.clone().zip(&t.entries[part]) {
             if self.is_call(e, item) {
                 if item
                     .parent
@@ -284,15 +363,18 @@ impl<'a> Plan<'a> {
                 {
                     continue;
                 }
+                if e > 0 && batch.is_empty() && t.entries[e - 1].kind != EntryKind::Step {
+                    self.rows.push(Row::Gap(look.spacing(8.)))
+                }
                 if item.child {
-                    self.batch(ui, look, &mut batch, true, width);
-                    self.step(ui, look, e, 0, width)
+                    self.batch(&mut batch);
+                    self.step(e, 0)
                 } else {
                     batch.push(e)
                 }
                 continue;
             }
-            self.batch(ui, look, &mut batch, true, width);
+            self.batch(&mut batch);
             let gap = match (e, item.kind) {
                 (0, _) => 0.,
                 (_, EntryKind::Prompt) => 16.,
@@ -327,8 +409,12 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        let settled = !self.s.stage.busy(t.id);
-        self.batch(ui, look, &mut batch, settled, width)
+        let settled = !last || !self.s.stage.busy(t.id);
+        self.batch(&mut batch);
+        if last && settled && t.run.is_some() {
+            self.rows.push(Row::Gap(look.spacing(10.)));
+            self.rows.push(Row::Resume)
+        }
     }
 }
 
@@ -337,9 +423,11 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     let Scene { look, feed, .. } = scene;
     let look = &*look;
     let id = s.stage.threads[i].id;
-    if feed.thread != Some(id) {
+    let shown = Some((id, s.history.cuts));
+    let opened_now = feed.thread != shown;
+    if opened_now {
         *feed = Feed {
-            thread: Some(id),
+            thread: shown,
             shown: f32::MAX,
             ..Feed::default()
         }
@@ -362,22 +450,55 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     feed.run_in(ui, look, length);
     let t = &s.stage.threads[i];
     let log = s.stage.tools.get(&id).unwrap_or(&empty);
-    feed.read(t, log, &s.reading.files, newest);
     let edge = paper_edge(s, look);
-    let pad = column_pad(ui, look, 0., 0., 0.);
+    let pad = column_pad(look, 0., 0., 0.);
     let width = ui.available_width() - pad.left - pad.right;
     let query = &s.reading.search.field;
+    feed.pass += 1;
+    let searched = feed.found.as_ref().is_some_and(|(q, _)| !q.is_empty());
+    if query.is_empty() && (searched || feed.pass.is_multiple_of(64)) {
+        feed.rest(feed.pass.saturating_sub(if searched { 1 } else { 64 }))
+    }
+    let end = past_end(t);
+    let stamp = feed.stamp(s, t, look, width, newest, end);
+    let changed = feed.past.stamp != stamp || feed.rows.is_empty();
+    let parts = [0..if changed { end } else { 0 }, end..t.entries.len()];
+    let [before, now] = parts.map(|part| {
+        let steps = feed.search.tree(t, log, query, part.clone());
+        feed.read(s, t, log, newest, &steps, part.clone());
+        (steps, part)
+    });
     let mut plan = Plan {
         s,
         t,
         log,
-        steps: step_tree(t, log, query),
+        steps: before.0,
+        parsed: &feed.steps,
+        texts: vec![],
         text: &feed.text,
         plain: &feed.plain,
-        texts: vec![],
-        rows: vec![Row::Gap(12.)],
+        newest,
+        shown: feed.shown,
+        pass: feed.pass,
+        rows: std::mem::take(&mut feed.rows),
     };
-    plan.collect(ui, look, width);
+    if changed {
+        plan.rows.clear();
+        plan.rows.push(Row::Gap(12.));
+        plan.collect(ui, look, width, before.1);
+        feed.past = Past {
+            stamp,
+            rows: plan.rows.len(),
+            texts: plan.texts.iter().map(|text| text.id()).collect(),
+        }
+    } else {
+        plan.rows.truncate(feed.past.rows);
+        for &text in &feed.past.texts {
+            plan.reply(text);
+        }
+    }
+    plan.steps = now.0;
+    plan.collect(ui, look, width, now.1);
     let Plan {
         texts, mut rows, ..
     } = plan;
@@ -390,12 +511,20 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
 
     let pick = &mut feed.pick;
     pick.copy |= s.pick.copy;
-    let stamp = rows.len() as u64 ^ (length as u64) << 32;
+    let mut stamp = rows.len() as u64 ^ (length as u64) << 32;
+    if !query.is_empty() {
+        for item in &t.entries {
+            mix(&mut stamp, item.rev)
+        }
+    }
     if feed
         .found
         .as_ref()
         .is_none_or(|(q, at)| q != query || *at != stamp)
     {
+        if !query.is_empty() {
+            read_all(&texts)
+        }
         pick.hits = matches(&texts, query);
         feed.found = Some((query.clone(), stamp))
     }
@@ -403,13 +532,15 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     let place_of = s.timeline.search.locate.filter(|&e| e < t.entries.len());
     let found = place_of.and_then(|e| {
         let of =
-            |(node, _): &(crate::select::Node, _)| texts[node.entry].id & (PARTS - 1) == e as u64;
+            |(node, _): &(crate::select::Node, _)| texts[node.entry].id() & (PARTS - 1) == e as u64;
         pick.hits.iter().position(of)
     });
     pick.current = found
         .unwrap_or(s.reading.search.current)
         .min(pick.hits.len().saturating_sub(1));
     pick.begin(ui);
+    let generation = s.reading.files.generation;
+    pick.media.enter(id, &t.folder, generation);
     let paper = picture_paper(s, look);
     let hovered = feed.hovered.take();
     let sheet_of = Sheet {
@@ -418,6 +549,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         i,
         t,
         log,
+        steps: &feed.steps,
         texts: &texts,
         hovered,
     };
@@ -460,11 +592,18 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         && let Some((node, hit)) = pick.hits.get(pick.current)
     {
         let row = rows.iter().position(|row| match row {
-            Row::Text(at, row, part) => {
-                *at == node.entry
-                    && *row == node.row
+            &Row::Text(at, row, part) => {
+                at as usize == node.entry
+                    && row as usize == node.row
                     && part.is_none_or(|(width, part)| {
-                        part == piece_at(ui, look, texts[*at], *row, width, hit.start)
+                        part == piece_at(
+                            ui,
+                            look,
+                            texts[at as usize].reply(),
+                            row as usize,
+                            width,
+                            hit.start,
+                        ) as u32
                     })
             }
             Row::Prompt(_, at) => *at == node.entry,
@@ -475,7 +614,14 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
             ui.scroll_to_row(&list, row)
         }
     }
+    feed.rows = rows;
     pick.finish(ui, &texts, &list);
+    if let Some(text) = pick.quoted(ui, look, &texts, &list) {
+        s.send(Msg::Read(Read::Quote(text)))
+    }
+    if opened_now || searched && query.is_empty() {
+        crate::memory::give_back_memory()
+    }
     if let Some(link) = opened {
         s.send(Msg::Read(Read::Open(Destination::Link(link.to_owned()))))
     }
@@ -513,17 +659,21 @@ fn place(ui: &mut Ui<'_>, s: &mut State, list: &Response, count: usize) {
     s.reading.above |= offset + 8. < end;
     track_passage(s, Passage { row, top }, offset, end)
 }
-fn row_key(row: &Row, texts: &[&Reply], k: usize) -> (u8, u64, usize, usize) {
+fn row_key(row: &Row, texts: &[Text<'_>], k: usize) -> (u8, u64, usize, usize) {
     match row {
         Row::Gap(_) => (0, 0, k, 0),
         Row::Head(e) => (1, *e as u64, 0, 0),
-        Row::Text(at, row, part) => (2, texts[*at].id, *row, part.map_or(0, |(_, part)| part)),
+        &Row::Text(at, row, part) => {
+            let part = part.map_or(0, |(_, part)| part as usize);
+            (2, texts[at as usize].id(), row as usize, part)
+        }
         Row::Prompt(e, _) => (3, *e as u64, 0, 0),
         Row::Restored(e) => (4, *e as u64, 0, 0),
         Row::Fault(e) => (5, *e as u64, 0, 0),
         Row::Group(batch, _) => (6, batch[0] as u64, 0, 0),
         Row::Step(e, ..) => (7, *e as u64, 0, 0),
         Row::Score(_) => (8, 0, 0, 0),
+        Row::Resume => (9, 0, 0, 0),
     }
 }
 /// What the rows of one pass are drawn from.
@@ -533,7 +683,8 @@ pub struct Sheet<'a, 'b> {
     pub i: usize,
     pub t: &'a Thread,
     pub log: &'a ToolLog,
-    pub texts: &'b [&'a Reply],
+    pub steps: &'a HashMap<usize, Step>,
+    pub texts: &'b [Text<'a>],
     hovered: Option<usize>,
 }
 impl<'a> Sheet<'a, '_> {
@@ -547,13 +698,62 @@ impl<'a> Sheet<'a, '_> {
         let (s, look) = (self.s, self.look);
         match row {
             Row::Gap(height) => ui.row().size(1, *height).children(|_| {}),
-            Row::Text(at, row, part) => {
-                return (
-                    render_row(ui, look, pick, *at, self.texts[*at], *row, *part),
-                    None,
-                );
+            &Row::Text(at, row, part) => {
+                let (at, row) = (at as usize, row as usize);
+                let part = part.map(|(width, part)| (width, part as usize));
+                let reply = self.texts[at].reply();
+                if reply.id & DETAIL != 0 {
+                    return (self.console(ui, pick, at, row), None);
+                }
+                if matches!(reply.blocks[row].kind, Kind::Media(..)) {
+                    return (self.media(ui, pick, at, row), None);
+                }
+                if self
+                    .t
+                    .entries
+                    .get(reply.id as usize)
+                    .is_some_and(|item| item.kind == EntryKind::Fault)
+                {
+                    let spot = (reply.id, 0);
+                    let (link, r) = ui
+                        .row()
+                        .w_fill()
+                        .pr(38)
+                        .gap(6)
+                        .items_start()
+                        .when(row == 0, |r| r.min_h(34).pt(7))
+                        .children_with_response(|ui| {
+                            lead_mark(ui, |ui| {
+                                if row == 0 {
+                                    symbol(ui, look, "exclamationmark.circle.fill", 13., FAULT)
+                                }
+                            });
+                            let link = render_row(ui, look, pick, at, reply, row, part);
+                            if row == 0
+                                && corner(
+                                    ui,
+                                    look,
+                                    pick.over(spot),
+                                    &[("doc.on.doc", "Copy error")],
+                                )
+                                .is_some()
+                            {
+                                ui.copy_text(&self.t.entries[reply.id as usize].text)
+                            }
+                            link
+                        });
+                    if r.hovered() {
+                        pick.next_code = Some(spot)
+                    }
+                    return (link, None);
+                }
+                let (link, r) = ui
+                    .column()
+                    .w_fill()
+                    .children_with_response(|ui| render_row(ui, look, pick, at, reply, row, part));
+                return (link, r.hovered().then_some(reply.id as usize));
             }
-            Row::Head(e) => self.head(ui, *e),
+            Row::Head(e) => return (None, self.head(ui, *e).then_some(*e)),
             Row::Prompt(e, at) => return self.prompt(ui, pick, *e, *at),
             Row::Restored(e) => {
                 ui.row().h(26).gap(6).items_center().children(|ui| {
@@ -572,27 +772,39 @@ impl<'a> Sheet<'a, '_> {
                 });
             }
             Row::Fault(e) => self.fault(ui, *e),
+            Row::Resume => self.resume(ui),
             Row::Group(batch, open) => group_row(ui, self, batch, *open),
             Row::Step(e, depth, open, more) => step_row(ui, self, *e, *depth, *open, *more),
             Row::Score(at) => return (score_card(ui, self, pick, *at), None),
         }
         (None, None)
     }
-    fn head(&self, ui: &mut Ui<'_>, e: usize) {
+    fn head(&self, ui: &mut Ui<'_>, e: usize) -> bool {
         let item = &self.t.entries[e];
-        ui.row()
+        let (_, r) = ui
+            .row()
             .w_fill()
-            .h(26)
-            .gap(7)
+            .h(34)
             .items_center()
-            .justify_between()
-            .children(|ui| {
+            .children_with_response(|ui| {
                 face(ui, self.s, self.look, item.agent, 16.);
                 if !item.open {
-                    let r = text_button(ui, self.look, "doc.on.doc", "Copy reply");
-                    on(self.s, r, || Msg::Copy(e))
+                    match corner(
+                        ui,
+                        self.look,
+                        self.hovered == Some(e),
+                        &[
+                            ("doc.on.doc", "Copy reply"),
+                            ("arrow.triangle.branch", "Fork from here"),
+                        ],
+                    ) {
+                        Some(0) => ui.copy_text(&item.text),
+                        Some(1) => self.s.send(Msg::Fork(self.t.id, Some(e))),
+                        _ => (),
+                    }
                 }
             });
+        r.hovered()
     }
     fn prompt(
         &self,
@@ -602,9 +814,9 @@ impl<'a> Sheet<'a, '_> {
         at: usize,
     ) -> (Option<&'a str>, Option<usize>) {
         let (s, look) = (self.s, self.look);
-        let reply = self.texts[at];
+        let reply = self.texts[at].reply();
         let font = look.font(look.size, Face::Regular, true);
-        let most = (ui.available_width() - 90.).clamp(60., 560.) - 28.;
+        let most = 532.;
         let mut width = 8.0_f32;
         for body in reply.blocks.iter().filter_map(|b| b.cells.first()) {
             // A line this long fills the bubble at every text size.
@@ -617,8 +829,18 @@ impl<'a> Sheet<'a, '_> {
                 break;
             }
         }
+        let from = self.t.entries[e].from.map(|id| (id, s.sender(id)));
+        if let Some((_, name)) = from {
+            let font = look.font(12., Face::Medium, false);
+            width = width.max(ui.font_system().measure(font, name).ceil() + 22.)
+        }
         let mut opened = None;
-        let shown = if self.hovered == Some(e) { 1. } else { 0. };
+        let menu = s.history.menu == Some(e);
+        let shown = if self.hovered == Some(e) || menu {
+            1.
+        } else {
+            0.
+        };
         let (_, area) = ui
             .row()
             .w_fill()
@@ -627,29 +849,50 @@ impl<'a> Sheet<'a, '_> {
             .children_with_response(|ui| {
                 ui.row()
                     .w(90)
-                    .py(5)
-                    .pr(3)
+                    .h(34)
+                    .pr(60)
+                    .items_center()
                     .justify_end()
                     .opacity(shown)
                     .focus_within(|s| s.opacity(1.))
                     .children(|ui| {
-                        if s.can_restore(&self.t.folder) && self.t.entries[e].checkpoint != 0 {
-                            let label = "Restore files to before this";
-                            let r = text_button(ui, look, "arrow.uturn.backward", label);
-                            on(s, r, || Msg::Review(ReviewMsg::Ask(e)))
+                        let r = square(ui, look, "Rewind to here", menu, |ui| {
+                            symbol(ui, look, "arrow.uturn.backward", 12., FAINT)
+                        });
+                        on(s, r, || Msg::Rewind(RewindMsg::Open(e)));
+                        if menu {
+                            rewind_menu(ui, self, e, r.rect())
                         }
-                        let r = text_button(ui, look, "doc.on.doc", "Copy prompt");
-                        on(s, r, || Msg::Copy(e));
-                        let r = text_button(ui, look, "pencil", "Edit and send again");
-                        on(s, r, || Msg::Read(Read::Edit(e)))
+                        match corner(
+                            ui,
+                            look,
+                            shown > 0.,
+                            &[
+                                ("doc.on.doc", "Copy prompt"),
+                                ("arrow.triangle.branch", "Fork from here"),
+                            ],
+                        ) {
+                            Some(0) => ui.copy_text(&self.t.entries[e].text),
+                            Some(1) => s.send(Msg::Fork(self.t.id, Some(e))),
+                            _ => (),
+                        }
                     });
                 ui.column()
-                    .w(width.min(most) + 28.)
+                    .w_fill()
+                    .max_w(width.min(most) + 28.)
                     .px(14)
-                    .py(10)
+                    .py(look.spacing(9.))
                     .rounded(look.radius(14.))
                     .bg(look.color(MIST))
                     .children(|ui| {
+                        if let Some((id, name)) = from {
+                            let r = ui.row().h(20).gap(5).items_center().children(|ui| {
+                                symbol(ui, look, "arrow.turn.down.right", 11., FAINT);
+                                caption(ui, look, name, 12., Face::Medium, SOFT);
+                                action(ui, &format!("From {name}"), false, 20.)
+                            });
+                            on(s, r, || Msg::Open(id))
+                        }
                         for row in 0..reply.blocks.len() {
                             let link =
                                 ui.key(row, |ui| render_row(ui, look, pick, at, reply, row, None));
@@ -659,6 +902,26 @@ impl<'a> Sheet<'a, '_> {
             });
         (opened, area.hovered().then_some(e))
     }
+    fn resume(&self, ui: &mut Ui<'_>) {
+        let look = self.look;
+        let r = ui
+            .row()
+            .h(28)
+            .pl(10)
+            .pr(13)
+            .gap(7)
+            .items_center()
+            .rounded(look.radius(14.))
+            .bg(look.color(MIST))
+            .hover(|s| s.bg(look.color(LINE)))
+            .children(|ui| {
+                symbol(ui, look, "play.fill", 10., ACCENT);
+                caption(ui, look, "Continue", 12., Face::Medium, INK);
+                action(ui, "Continue the interrupted run", false, 28.)
+            });
+        hint_label(ui, look, &r, "The run was interrupted", "");
+        on(self.s, r, || Msg::Guard(GuardMsg::Resume(self.t.id)))
+    }
     fn fault(&self, ui: &mut Ui<'_>, e: usize) {
         let (s, look, t) = (self.s, self.look, self.t);
         let g = &s.stage;
@@ -667,36 +930,81 @@ impl<'a> Sheet<'a, '_> {
         if !restore && !retry {
             return;
         }
-        ui.row().pt(4).gap(2).items_center().children(|ui| {
-            if restore {
-                let r = icon_button(ui, look, "arrow.counterclockwise", "Undo restore");
-                on(s, r, || Msg::Review(ReviewMsg::Ask(e)))
-            }
-            if !retry {
-                return;
-            }
-            let r = icon_button(ui, look, "arrow.clockwise", "Try again");
-            on(s, r, || Msg::Read(Read::Retry));
-            if t.limit_reset(&g.usage).is_some() {
-                let r = icon_button(ui, look, "clock", "Continue when the limit resets");
-                on(s, r, || Msg::Cue(CueMsg::Resume(t.id)))
-            }
-            for m in g.alternatives(self.i) {
-                let label = format!("Continue with {}", s.settings.label(m));
-                let r = ui.key(member_key(m), |ui| {
-                    square(ui, look, &label, false, |ui| {
-                        face(ui, s, look, m.agent, 18.);
-                    })
-                });
-                let (thread, member) = (t.id, m);
-                on(s, r, || Msg::Continue { thread, member })
-            }
-        })
+        ui.row()
+            .w_fill()
+            .pl(24)
+            .gap(2)
+            .items_center()
+            .children(|ui| {
+                if restore {
+                    let r = icon_button(ui, look, "arrow.counterclockwise", "Undo restore");
+                    on(s, r, || Msg::Review(ReviewMsg::Ask(e)))
+                }
+                if !retry {
+                    return;
+                }
+                let r = icon_button(ui, look, "arrow.clockwise", "Try again");
+                on(s, r, || Msg::Read(Read::Retry));
+                if t.limit_reset(&g.usage).is_some() {
+                    let r = icon_button(ui, look, "clock", "Continue when the limit resets");
+                    on(s, r, || Msg::Cue(CueMsg::Resume(t.id)))
+                }
+                for m in g.alternatives(self.i) {
+                    let label = format!("Continue with {}", s.settings.label(m));
+                    let r = ui.key(member_key(m), |ui| {
+                        square(ui, look, &label, false, |ui| {
+                            face(ui, s, look, m.agent, 18.);
+                        })
+                    });
+                    let (thread, member) = (t.id, m);
+                    on(s, r, || Msg::Continue { thread, member })
+                }
+            })
+    }
+}
+
+/// What goes back to the point before a prompt. The files are only offered with a checkpoint.
+fn rewind_menu(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, e: usize, at: cpui::Rect) {
+    let (s, look, t) = (sheet.s, sheet.look, sheet.t);
+    let files = t.entries[e].checkpoint != 0 && s.can_restore(&t.folder);
+    menu_at(ui, s, look, at, 216., |ui| {
+        if files {
+            let r = menu_line(
+                ui,
+                look,
+                "arrow.uturn.backward",
+                "Conversation and files",
+                "",
+            );
+            claim(ui, s, &r, Focus::Menu("rewind"));
+            on(s, r, || Msg::Rewind(RewindMsg::Both(e)));
+        }
+        let r = menu_line(ui, look, "text.bubble", "Conversation", "");
+        if !files {
+            claim(ui, s, &r, Focus::Menu("rewind"))
+        }
+        on(s, r, || Msg::Rewind(RewindMsg::Conversation(e)));
+        if files {
+            let r = menu_line(ui, look, "doc", "Files", "");
+            on(s, r, || Msg::Rewind(RewindMsg::Files(e)))
+        }
+    })
+}
+
+fn run_time(seconds: u64) -> String {
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, s) => format!("{m}m {s:02}s"),
+        (h, m, _) => format!("{h}h {m:02}m"),
     }
 }
 
 /// A turning mark. What goes on is read out.
 pub fn working(ui: &mut Ui<'_>, look: &Look, text: &str) {
+    if look.reduced {
+        lead_mark(ui, |ui| symbol(ui, look, "ellipsis", 12., ACCENT));
+        return;
+    }
     let alpha = arriving(ui);
     ui.row()
         .opacity(alpha)
@@ -707,9 +1015,10 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let t = &s.stage.threads[i];
     let busy = s.stage.busy(t.id);
     let at_work = busy && s.stage.question(t.id).is_none();
-    let shown = !t.plan.is_empty() || at_work || s.review.open || t.run.is_some() && !busy;
+    let preparing = s.project.preparing(t.id);
+    let shown = !t.plan.is_empty() || at_work || preparing || s.review.open;
     let edge = paper_edge(s, look);
-    let pad = column_pad(ui, look, 0., 0., 0.);
+    let pad = column_pad(look, 0., 0., 0.);
     let paper = picture_paper(s, look).filter(|_| shown);
     let line = ui
         .row()
@@ -720,7 +1029,7 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     line.children(|ui| {
         let sheet = ui.row().fill().items_center().px(edge);
         sheet
-            .when_some(paper, |c, paper| c.bg(paper).rounded(8))
+            .when_some(paper, |c, paper| c.bg(paper).rounded(look.radius(8.)))
             .children(|ui| {
                 if at_work && !retry_button(ui, s, look, t.id) {
                     let name = t.conductor.label();
@@ -732,21 +1041,31 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                     };
                     working(ui, look, &text)
                 }
+                if at_work && s.meters.thread == Some(t.id) && s.meters.elapsed > 0 {
+                    let time = run_time(s.meters.elapsed);
+                    digits(ui, look, &time, 12., Face::Regular, FAINT);
+                }
                 if at_work && s.meters.thread == Some(t.id) && s.meters.quiet > 0 {
                     quiet_time(ui, look, s.meters.quiet)
                 }
-                if !s.review.open && t.run.is_some() && !busy {
-                    caption(ui, look, "Run interrupted", 12., Face::Regular, FAINT);
+                if preparing {
+                    let text = "Setting up the copy";
+                    working(ui, look, text);
+                    caption(ui, look, text, 12., Face::Regular, SOFT);
                     ui.row().size(8, 1).children(|_| {});
-                    let r = chip(ui, look, "Continue", |_| {});
-                    on(s, r, || Msg::Guard(GuardMsg::Resume(t.id)))
+                    let r = chip(ui, look, "Stop", |_| {});
+                    on(s, r, || Msg::Project(ProjectMsg::Stop(t.id)))
                 }
                 ui.spacer();
                 if s.review.open {
                     collect_comments(ui, s, t.id, look)
                 }
                 if !t.plan.is_empty() {
-                    plan_button(ui, s, look, &t.plan)
+                    ui.row()
+                        .pr(look.spacing(2.))
+                        .items_center()
+                        .focus_within(|r| r.ring(1, look.color(ACCENT)))
+                        .children(|ui| plan_button(ui, s, look, &t.plan))
                 }
             })
     })

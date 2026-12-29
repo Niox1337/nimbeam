@@ -144,8 +144,18 @@ fn a_codex_request_shows_what_it_does_and_gets_a_matching_answer() {
         )
         .contains(r#""error""#)
     );
-    let command = "rm a; sh -lc 'ls'";
-    assert_eq!(shell_body(command), command);
+    for command in [
+        "rm a; sh -lc 'ls'",
+        "/tmp/evil/bash -lc 'ls'",
+        "./zsh -lc 'ls'",
+        "notash -lc 'ls'",
+        "/bin/../tmp/sh -lc 'ls'",
+    ] {
+        assert_eq!(shell_body(command), command);
+    }
+    for command in ["bash -lc 'ls'", "/bin/zsh -lc 'ls'", "/usr/bin/sh -lc ls"] {
+        assert_eq!(shell_body(command), "ls");
+    }
 }
 
 #[test]
@@ -179,6 +189,16 @@ fn an_ask_shows_the_whole_input_and_is_answered_with_it() {
             .detail
             .contains("dangerouslyDisableSandbox")
     );
+    let edit = r#"{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"/a.rs","old_string":"x\ny","new_string":"x\nz","replace_all":true}}}"#;
+    let ask = decode(&mut claude, edit);
+    let ask = asked(&ask[0]);
+    assert!(ask.changes && ask.detail == "/a.rs  (every match)\n x\n-y\n+z");
+    for other in [r#""mode":7"#, r#""old_string":"q""#] {
+        let line = edit.replace(r#""replace_all":true"#, other);
+        let ask = decode(&mut claude, &line);
+        let ask = asked(&ask[0]);
+        assert!(!ask.changes && ask.detail.contains(other.split(':').next().unwrap()))
+    }
 }
 
 #[test]
@@ -203,6 +223,12 @@ fn antigravity_plays_a_turn_and_refuses_changes_in_a_read_only_one() {
         decode(&mut j, step),
         [Event::Message("o".into()), Event::Step("Run  date".into())]
     );
+    let failed = r#"{"method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c","status":"completed","kind":"execute","title":"make","rawInput":{"CommandLine":"make"},"content":[{"type":"content","content":{"type":"text","text":"Command exited with code 2.\n\nCommand output:\nno rule\n"}}]}}}"#;
+    let events = decode(&mut j, failed);
+    let Some(Event::Tool(call)) = events.last() else {
+        panic!("{events:?}")
+    };
+    assert!(call.bad_code() == Some(2) && call.output == "no rule\n");
     let line = r#"{"method":"session/request_permission","id":"1","params":{"sessionId":"s1","toolCall":{"kind":"execute","name":"run_command","title":"date","rawInput":{"CommandLine":"date","WaitMsBeforeAsync":5}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}"#;
     let events = decode(&mut j, line);
     let ask = asked(&events[0]);
@@ -213,14 +239,29 @@ fn antigravity_plays_a_turn_and_refuses_changes_in_a_read_only_one() {
             .contains(r#""id":"1","result":{"outcome":{"outcome":"selected","optionId":"yes"}}"#)
     );
     assert!(reply(ask.clone(), Deny).contains(r#""optionId":"no""#));
+    let lasting = r#"{"optionId":"all","kind":"allow_always","name":"NAME"}"#;
     let persistent = line.replace(
-        r#""kind":"allow_once""#,
-        r#""kind":"allow_always","name":"Always allow date in this project""#,
+        r#"{"optionId":"no""#,
+        &format!(r#"{lasting},{{"optionId":"no""#),
     );
     assert_eq!(
-        asked(&decode(&mut j, &persistent)[0]).confirmation,
+        asked(
+            &decode(
+                &mut j,
+                &persistent.replace("NAME", "Always allow date in this project")
+            )[0]
+        )
+        .confirmation,
         "Always allow date in this project"
     );
+    let only = persistent.replace(r#"{"optionId":"yes","kind":"allow_once"},"#, "");
+    for (name, shown) in [
+        ("Allow", "Always allow"),
+        ("Always allow date", "Always allow date"),
+    ] {
+        let events = decode(&mut j, &only.replace("NAME", name));
+        assert_eq!(asked(&events[0]).permits[0].name, shown);
+    }
     let hidden = decode(
         &mut j,
         &line.replace(r#""WaitMsBeforeAsync":5"#, r#""Cwd":"/etc""#),
@@ -400,6 +441,58 @@ fn pi_reports_models_and_leaves_plan_costs_out() {
         assert!(
             matches!(&events[..], [Event::Meter(r), Event::Finished] if r.money() == money
                 && r.context.as_ref().is_some_and(|c| (c.used, c.size, c.tokens) == (60, 200, Some(9))))
+        );
+    }
+}
+
+#[test]
+fn only_a_lost_session_starts_again_with_the_whole_conversation() {
+    let resumed = |agent| {
+        let mut j = job(agent);
+        j.session = "gone".into();
+        j.fresh_prompt = "Everything so far".into();
+        j
+    };
+    for lost in [true, false] {
+        let mut claude = resumed(Agent::Claude);
+        let text = if lost {
+            "No conversation found with session ID: gone"
+        } else {
+            "Overloaded"
+        };
+        let events = decode(
+            &mut claude,
+            &format!(r#"{{"type":"result","is_error":true,"errors":["{text}"]}}"#),
+        );
+        assert!(claude.lost == lost && events.contains(&Event::Finished));
+        assert_eq!(events.len() == 1, lost);
+
+        let mut codex = resumed(Agent::Codex);
+        let text = if lost {
+            "no rollout found for thread id gone"
+        } else {
+            "failed to read thread"
+        };
+        let events = decode(
+            &mut codex,
+            &format!(r#"{{"id":2,"error":{{"code":-32600,"message":"{text}"}}}}"#),
+        );
+        assert_eq!(codex.prompt == "Everything so far", lost);
+        assert_eq!(
+            matches!(&events[0], Event::Send(s) if s.contains("thread/start")),
+            lost
+        );
+
+        let mut agy = resumed(Agent::Antigravity);
+        let code = if lost { -32002 } else { -32603 };
+        let events = decode(
+            &mut agy,
+            &format!(r#"{{"id":2,"error":{{"code":{code},"message":"Failed"}}}}"#),
+        );
+        assert_eq!(agy.prompt == "Everything so far", lost);
+        assert_eq!(
+            matches!(&events[0], Event::Send(s) if s.contains("session/new")),
+            lost
         );
     }
 }

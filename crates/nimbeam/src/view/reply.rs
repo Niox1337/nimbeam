@@ -1,15 +1,17 @@
 use super::{
     icons::draw,
     inline::{Inline, Marks, spans},
-    markdown::{Block, Kind, Reply},
+    markdown::{Block, Kind, Marker, Reply, Table, Text, spreadsheet},
+    media::draw_media,
     palettes::*,
-    theme::{Face, Look},
+    theme::{Face, Look, caption},
     typeset::{self, Drawing},
-    widgets::text_button,
+    widgets::corner,
 };
+use crate::Export;
 use crate::select::{Drawn, Node, Pick};
 use cpui::{CursorIcon, Font, FontSystem, Rect, Sizing, Ui};
-use plinth_markdown::Align;
+use plinth_markdown::{Alert, Align};
 use std::{ops::Range, rc::Rc};
 
 struct Row<'a, 'b> {
@@ -50,7 +52,7 @@ fn line_text<'a>(
                     let span = if run.link.is_empty() {
                         rich.text(piece)
                     } else {
-                        rich.link(piece, run.link.as_str())
+                        rich.link(piece, &*run.link).underline()
                     };
                     let mut span = span.text_color(look.color(run.style));
                     if run.marks != Marks::default() {
@@ -63,7 +65,7 @@ fn line_text<'a>(
                             span = span.line_through()
                         }
                         if run.marks.code {
-                            span.mono().bg(look.color(MIST));
+                            span.mono().bg(look.color(HOVER));
                         }
                     }
                 }
@@ -140,13 +142,17 @@ fn rich_line<'a>(
         if !range.is_empty() {
             let run = body.runs.iter().find(|r| r.range.start == range.start);
             let ink = look.color(run.map_or(tone, |r| r.style));
+            let k = ((ui.available_width() - x).max(1.) / drawing.width.max(1.)).min(1.);
             ui.row().absolute().left(x - 2.).top(0).children(|ui| {
                 let baseline = formulas.above + formulas.baseline;
-                ui.canvas(drawing.width + 4., baseline + height + formulas.below)
-                    .aria_label(&body.text[range.clone()])
-                    .paint(|p| drawing.paint(p, (2., baseline), 1., Some(ink)));
+                ui.canvas(
+                    drawing.width * k + 4.,
+                    formulas.above + height + formulas.below,
+                )
+                .aria_label(&body.text[range.clone()])
+                .paint(|p| drawing.paint(p, (2., baseline), k, Some(ink)));
             });
-            x += drawing.width
+            x += drawing.width * k
         }
         from = range.end
     }
@@ -202,6 +208,136 @@ impl<'a> Row<'a, '_> {
             }
         }
     }
+    fn table(&mut self, ui: &mut Ui<'_>, first: usize, head: bool) {
+        let Kind::Table {
+            table: Some(table), ..
+        } = &self.reply.blocks[first].kind
+        else {
+            return;
+        };
+        let rows = &self.reply.blocks[first..first + table.count];
+        let top = self.node.row == first;
+        let look = self.look;
+        let id = (self.node.id, first);
+        let plotted = table.plotted.get();
+        if plotted && !top && table.chart.as_ref().is_some_and(|chart| chart.lines()) {
+            return;
+        }
+        let width = ui.available_width();
+        let (_, area) = ui.column().w_fill().min_w(0).children_with_response(|ui| {
+            if let Some(chart) = table.chart.as_ref().filter(|_| plotted) {
+                chart.draw(ui, look, rows, self.node.row - first);
+            } else {
+                let layout = table.columns(ui.font_system(), look, width, rows);
+                let gap = table.gap(look, width);
+                let y = look.spacing(if top { 8. } else { 6. });
+                let row_index = self.node.row - first;
+                let row = &rows[row_index];
+                let stacked = layout.is_empty();
+                ui.column()
+                    .w_fill()
+                    .py(y)
+                    .when(head && !stacked, |s| {
+                        s.bg(look.color(MIST)).rounded_t(look.radius(6.))
+                    })
+                    .px(look.spacing(8.))
+                    .children(|ui| {
+                        if stacked {
+                            let labelled = matches!(rows[0].kind, Kind::Table { head: true, .. });
+                            for (i, cell) in row.cells.iter().enumerate() {
+                                if head && i > 0 {
+                                    break;
+                                }
+                                self.node.cell = i;
+                                self.align = table.align[i];
+                                ui.row()
+                                    .w_fill()
+                                    .gap(gap)
+                                    .items_start()
+                                    .py(2)
+                                    .children(|ui| {
+                                        if !head && labelled && i > 0 {
+                                            let title = &rows[0].cells[i];
+                                            ui.column().w((width * 0.35).floor()).children(|ui| {
+                                                self.node.row = first;
+                                                self.align = Align::Left;
+                                                self.cell(
+                                                    ui,
+                                                    title,
+                                                    table.font(look, i, true),
+                                                    SOFT,
+                                                );
+                                                self.node.row = first + row_index;
+                                                self.align = table.align[i];
+                                            });
+                                        }
+                                        ui.column().w_fill().min_w(0).children(|ui| {
+                                            self.cell(
+                                                ui,
+                                                cell,
+                                                table.font(look, i, head || (labelled && i == 0)),
+                                                INK,
+                                            )
+                                        });
+                                    });
+                            }
+                        } else {
+                            ui.row().w_fill().items_start().gap(gap).children(|ui| {
+                                for (i, cell) in row.cells.iter().enumerate() {
+                                    self.node.cell = i;
+                                    self.align = table.align[i];
+                                    let share = Sizing::Percent(layout[i]);
+                                    ui.column().w(share).min_w(0).children(|ui| {
+                                        self.cell(ui, cell, table.font(look, i, head), INK)
+                                    });
+                                }
+                            })
+                        }
+                    });
+                rule(ui, look);
+            }
+            if top {
+                let toggle = if plotted {
+                    ("tablecells", "Show table")
+                } else {
+                    ("chart.bar", "Show chart")
+                };
+                let buttons = [
+                    ("doc.on.doc", "Copy table"),
+                    ("square.and.arrow.down", "Save CSV"),
+                    toggle,
+                ];
+                let count = if table.chart.is_some() { 3 } else { 2 };
+                let shown = self.pick.over(id);
+                let cover = if shown && !plotted { 1. } else { 0. };
+                ui.row()
+                    .absolute()
+                    .right(0)
+                    .top(0)
+                    .size(8. + 28. * count as f32, 32)
+                    .rounded(look.radius(6.))
+                    .bg(look.color(MIST).alpha(cover))
+                    .children(|_| {});
+                match corner(ui, look, shown, &buttons[..count]) {
+                    Some(0) => ui.copy_text(spreadsheet(rows, '\t')),
+                    Some(1) => {
+                        self.pick.export = Some(Export {
+                            name: "table.csv".into(),
+                            bytes: spreadsheet(rows, ',').into_bytes(),
+                        })
+                    }
+                    Some(2) => {
+                        table.plotted.set(!plotted);
+                        ui.request_repaint();
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if area.hovered() && (top || plotted) {
+            self.pick.next_code = Some(id)
+        }
+    }
     fn render(&mut self, ui: &mut Ui<'_>, block: &'a Block) {
         let look = self.look;
         let font = look.font(look.size, Face::Regular, true);
@@ -211,13 +347,42 @@ impl<'a> Row<'a, '_> {
         };
         match block.kind {
             Kind::Rule => rule(ui, look),
-            Kind::Paragraph => self.cell(ui, body, font, INK),
+            Kind::Paragraph => {
+                if let Marker::Alert(alert) = block.marker {
+                    let icon = match alert {
+                        Alert::Note => "info.circle",
+                        Alert::Tip => "checkmark.circle.fill",
+                        Alert::Important => "star",
+                        Alert::Warning | Alert::Caution => "exclamationmark.circle.fill",
+                    };
+                    let tone = body.runs[0].style;
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(look.spacing(5.))
+                        .children(|ui| {
+                            super::icons::symbol(ui, look, icon, 14., tone);
+                            ui.column()
+                                .w_fill()
+                                .children(|ui| self.cell(ui, body, font, tone))
+                        });
+                } else {
+                    self.cell(ui, body, font, INK)
+                }
+            }
             Kind::Line(tone) => self.cell(ui, body, font, tone),
             Kind::Diff(side) => {
                 let font = look.font(look.size - 1., Face::Mono, false);
+                let (row, radius) = (self.node.row, look.radius(8.));
+                let diff = |k: Option<usize>| {
+                    let block = k.and_then(|k| self.reply.blocks.get(k));
+                    block.is_some_and(|b| matches!(b.kind, Kind::Diff(_)))
+                };
                 ui.column()
                     .w_fill()
-                    .px(8)
+                    .px(12)
+                    .when(!diff(row.checked_sub(1)), |s| s.rounded_t(radius).pt(8))
+                    .when(!diff(Some(row + 1)), |s| s.rounded_b(radius).pb(8))
                     .bg(look.color(side))
                     .children(|ui| self.cell(ui, body, font, INK))
             }
@@ -228,62 +393,79 @@ impl<'a> Row<'a, '_> {
                 let font = look.font(look.size + larger, Face::Semibold, true);
                 self.cell(ui, body, font, INK)
             }
-            Kind::Task(done) => ui.row().w_fill().gap(6).items_start().children(|ui| {
-                let height = look.line_height(ui.font_system(), font);
-                let (mark, tone, name) = if done {
-                    ("checkmark.square.fill", ACCENT, "Done")
-                } else {
-                    ("square", FAINT, "Open")
-                };
-                ui.row().size(14, height).center().children(|ui| {
-                    ui.canvas(14, 14)
-                        .aria_label(name)
-                        .paint(|p| draw(p, mark, 14., look.color(tone), look.color(PAPER)));
-                });
-                if let Some(item) = block.cells.get(1) {
-                    self.node.cell = 1;
+            Kind::Task(done) => ui
+                .row()
+                .w_fill()
+                .gap(look.spacing(6.))
+                .items_start()
+                .children(|ui| {
+                    let height = look.line_height(ui.font_system(), font);
+                    let (mark, tone, name) = if done {
+                        ("checkmark.square.fill", ACCENT, "Done")
+                    } else {
+                        ("square", FAINT, "Open")
+                    };
+                    ui.row()
+                        .size(font.size.ceil(), height)
+                        .center()
+                        .children(|ui| {
+                            ui.canvas(14, 14)
+                                .aria_label(name)
+                                .paint(|p| draw(p, mark, 14., look.color(tone), look.color(PAPER)));
+                        });
+                    if let Some(item) = block.cells.get(1) {
+                        self.node.cell = 1;
+                        ui.column()
+                            .w_fill()
+                            .children(|ui| self.cell(ui, item, font, INK))
+                    }
+                }),
+            Kind::List => ui
+                .row()
+                .w_fill()
+                .gap(look.spacing(6.))
+                .items_start()
+                .children(|ui| {
+                    let note = matches!(block.marker, Marker::Footnote);
+                    let font = if note {
+                        look.font(look.size - 1., Face::Regular, true)
+                    } else {
+                        font
+                    };
+                    let width = match block.marker {
+                        Marker::Ordered(n) => {
+                            ui.font_system()
+                                .measure(font, &format!("{}.", "0".repeat(n as usize)))
+                                .ceil()
+                                + 2.
+                        }
+                        Marker::Footnote => ui.font_system().measure(font, &body.text).ceil() + 2.,
+                        _ => font.size,
+                    }
+                    .max(font.size);
+                    self.align = if body.text == "•" {
+                        Align::Center
+                    } else {
+                        Align::Right
+                    };
                     ui.column()
-                        .w_fill()
-                        .children(|ui| self.cell(ui, item, font, INK))
-                }
-            }),
-            Kind::List => ui.row().w_fill().gap(6).items_start().children(|ui| {
-                let width = if body.text == "•" {
-                    8.
-                } else {
-                    let widest = body.text.replace(|c: char| c.is_ascii_digit(), "0");
-                    ui.font_system().measure(font, &widest).ceil()
-                };
-                ui.column()
-                    .w(width)
-                    .children(|ui| self.cell(ui, body, font, SOFT));
-                if let Some(item) = block.cells.get(1) {
-                    self.node.cell = 1;
-                    ui.column()
-                        .w_fill()
-                        .children(|ui| self.cell(ui, item, font, INK))
-                }
-            }),
-            Kind::Table { head, ref align } => {
-                let face = if head { Face::Semibold } else { Face::Regular };
-                let font = look.font(look.size - 1., face, true);
-                ui.row().w_fill().items_start().gap(14).children(|ui| {
-                    for (i, cell) in block.cells.iter().enumerate() {
-                        self.node.cell = i;
-                        self.align = align.get(i).copied().unwrap_or_default();
+                        .w(width)
+                        .children(|ui| self.cell(ui, body, font, SOFT));
+                    self.align = Align::None;
+                    if let Some(item) = block.cells.get(1) {
+                        self.node.cell = 1;
                         ui.column()
                             .w_fill()
                             .min_w(0)
-                            .children(|ui| self.cell(ui, cell, font, INK))
+                            .children(|ui| self.cell(ui, item, font, INK))
                     }
-                });
-                ui.column().w_fill().pt(6).children(|ui| rule(ui, look));
-            }
-            Kind::Formula | Kind::Diagram => {
+                }),
+            Kind::Table { head, first, .. } => self.table(ui, first, head),
+            Kind::Formula(ref plain) | Kind::Diagram(ref plain) => {
                 let source = body.text.as_str();
                 let width = ui.available_width();
                 let fonts = ui.font_system().clone();
-                let formula = matches!(block.kind, Kind::Formula);
+                let formula = matches!(block.kind, Kind::Formula(_));
                 let (drawing, ink, name) = if formula {
                     let tex = source.trim_start_matches("$$\n").trim_end_matches("\n$$");
                     let ink = if block.quotes > 0 { SOFT } else { INK };
@@ -298,23 +480,91 @@ impl<'a> Row<'a, '_> {
                 let code = (self.node.id, self.node.row);
                 let tint = self.pick.tint(look, self.node, source);
                 let (_, area) = ui.column().w_fill().children_with_response(|ui| {
-                    ui.canvas(Sizing::FILL, (drawing.height * k).ceil())
-                        .aria_label(source)
-                        .paint(|p| {
-                            if let Some(tint) = tint {
-                                let (w, h) = p.size();
-                                p.rounded(Rect::new(0., 0., w, h), look.radius(4.), tint)
+                    if plain.get() {
+                        let font = look.font(13., Face::Mono, false);
+                        ui.column()
+                            .w_fill()
+                            .bg(look.color(MIST))
+                            .rounded(look.radius(8.))
+                            .py(look.spacing(10.))
+                            .pl(look.spacing(12.))
+                            .pr(100)
+                            .children(|ui| self.cell(ui, body, font, INK));
+                    } else {
+                        ui.canvas(Sizing::FILL, (drawing.height * k).ceil().max(32.))
+                            .aria_label(source)
+                            .paint(|p| {
+                                if let Some(tint) = tint {
+                                    let (w, h) = p.size();
+                                    p.rounded(Rect::new(0., 0., w, h), look.radius(4.), tint)
+                                }
+                                drawing.paint(p, (left, 0.), k, ink)
+                            });
+                    }
+                    let toggle = match (plain.get(), formula) {
+                        (false, _) => ("curlybraces", "Show source"),
+                        (_, true) => ("eye", "Show formula"),
+                        _ => ("eye", "Show diagram"),
+                    };
+                    let buttons = [
+                        ("doc.on.doc", name),
+                        toggle,
+                        ("square.and.arrow.down", "Save diagram as PNG"),
+                    ];
+                    match corner(
+                        ui,
+                        look,
+                        self.pick.over(code),
+                        &buttons[..if formula { 2 } else { 3 }],
+                    ) {
+                        Some(0) => ui.copy_text(source),
+                        Some(1) => {
+                            plain.set(!plain.get());
+                            ui.request_repaint();
+                        }
+                        Some(2) => {
+                            if let Some(bytes) = drawing.png(look) {
+                                self.pick.export = Some(Export {
+                                    name: "diagram.png".into(),
+                                    bytes,
+                                });
                             }
-                            drawing.paint(p, (left, 0.), k, ink)
-                        });
-                    if copy_button(ui, look, self.pick, code, name) {
-                        ui.copy_text(source)
+                        }
+                        _ => {}
                     }
                 });
                 if area.hovered() {
                     self.pick.next_code = Some(code)
                 }
-                self.pick.observe_drawing(self.node, source, area.rect())
+                if !plain.get() {
+                    self.pick.observe_drawing(self.node, source, area.rect())
+                }
+            }
+            Kind::Media(kind, ref link) => {
+                let name = body.text.as_str();
+                let tint = self.pick.tint(look, self.node, name);
+                let at = (self.node.id, self.node.row);
+                let shelf = &mut self.pick.media;
+                let width = ui.available_width();
+                let (opened, area) = ui.row().w_fill().children_with_response(|ui| {
+                    let opened = draw_media(ui, look, shelf, at, kind, (link, name), width);
+                    if let Some(tint) = tint {
+                        ui.row().absolute().inset(0).children(|ui| {
+                            ui.canvas(Sizing::FILL, Sizing::FILL)
+                                .pointer_events_none()
+                                .paint(|p| {
+                                    let (w, h) = p.size();
+                                    let area = Rect::new(0., 0., w, h);
+                                    p.rounded(area, look.radius(8.), tint)
+                                });
+                        })
+                    }
+                    opened
+                });
+                if opened {
+                    self.opened = Some(link)
+                }
+                self.pick.observe_drawing(self.node, name, area.rect())
             }
             Kind::Code { first } => {
                 let row = self.node.row;
@@ -323,18 +573,63 @@ impl<'a> Row<'a, '_> {
                 let radius = look.radius(8.);
                 let font = look.font(13., Face::Mono, false);
                 let code = (self.node.id, first);
+                let language = self
+                    .reply
+                    .languages
+                    .binary_search_by_key(&first, |&(i, _)| i)
+                    .map_or("", |i| self.reply.languages[i].1.as_ref());
+                let label = look.font(11., Face::Medium, false);
+                let tag = if top && !language.is_empty() {
+                    ui.font_system()
+                        .measure(label, language)
+                        .ceil()
+                        .min(look.spacing(80.))
+                        + look.spacing(24.)
+                } else {
+                    0.
+                };
                 let (_, area) = ui
                     .column()
                     .w_fill()
                     .bg(look.color(MIST))
-                    .when(top, |s| s.rounded_t(radius).pt(10))
-                    .when(last, |s| s.rounded_b(radius).pb(10))
-                    .pl(12)
-                    .pr(36)
+                    .when(top, |s| s.rounded_t(radius).pt(look.spacing(10.)))
+                    .when(last, |s| s.rounded_b(radius).pb(look.spacing(10.)))
+                    .pl(look.spacing(12.))
+                    .pr(if top { tag.max(64.) } else { look.spacing(12.) })
                     .children_with_response(|ui| {
                         self.cell(ui, body, font, INK);
-                        if top && copy_button(ui, look, self.pick, code, "Copy code") {
-                            ui.copy_text(self.reply.code_source(first))
+                        if top {
+                            if tag > 0. {
+                                ui.row()
+                                    .absolute()
+                                    .right(look.spacing(12.))
+                                    .top(4)
+                                    .h(26)
+                                    .max_w(look.spacing(80.))
+                                    .opacity(if self.pick.over(code) { 0. } else { 1. })
+                                    .items_center()
+                                    .children(|ui| {
+                                        caption(ui, look, language, 11., Face::Medium, SOFT);
+                                    });
+                            }
+                            match corner(
+                                ui,
+                                look,
+                                self.pick.over(code),
+                                &[
+                                    ("doc.on.doc", "Copy code"),
+                                    ("square.and.arrow.down", "Save code"),
+                                ],
+                            ) {
+                                Some(0) => ui.copy_text(self.reply.code_source(first)),
+                                Some(1) => {
+                                    self.pick.export = Some(Export {
+                                        name: snippet(language),
+                                        bytes: self.reply.code_source(first).into_bytes(),
+                                    })
+                                }
+                                _ => {}
+                            }
                         }
                     });
                 if area.hovered() {
@@ -344,18 +639,118 @@ impl<'a> Row<'a, '_> {
         }
     }
 }
-/// The button at the corner of a block that shows while the pointer is over it.
-fn copy_button(ui: &mut Ui<'_>, look: &Look, pick: &Pick, code: (u64, usize), name: &str) -> bool {
-    let shown = pick.hovered_code == Some(code);
-    ui.row()
-        .absolute()
-        .right(4)
-        .top(4)
-        .opacity(if shown { 1. } else { 0. })
-        .hover(|s| s.opacity(1.))
-        .focus_within(|s| s.opacity(1.))
-        .children(|ui| text_button(ui, look, "doc.on.doc", name).clicked())
+impl Table {
+    fn gap(&self, look: &Look, width: f32) -> f32 {
+        if width / (self.align.len() as f32) < look.size * 6. {
+            look.spacing(7.)
+        } else {
+            look.spacing(14.)
+        }
+    }
+
+    fn font(&self, look: &Look, i: usize, head: bool) -> Font {
+        if head {
+            look.font(look.size - 1., Face::Semibold, true)
+        } else if self.numeric[i] {
+            look.font(13., Face::Mono, false)
+        } else {
+            look.font(look.size - 1., Face::Regular, true)
+        }
+    }
+
+    /// The share of the row that each column takes, or nothing when they do not fit side by side.
+    fn columns(
+        &self,
+        fonts: &FontSystem,
+        look: &Look,
+        width: f32,
+        rows: &[Block],
+    ) -> std::cell::Ref<'_, [f32]> {
+        let key = (width, look.size, look.revision);
+        let mut cache = self.widths.borrow_mut();
+        if cache.as_ref().is_none_or(|(at, _)| *at != key) {
+            let n = self.align.len();
+            let available = width - look.spacing(8.) * 2. - (n - 1) as f32 * self.gap(look, width);
+            let mut ideal = vec![0f32; n];
+            for row in rows.iter().take(64) {
+                let head = matches!(row.kind, Kind::Table { head: true, .. });
+                for (i, cell) in row.cells.iter().enumerate() {
+                    let font = self.font(look, i, head);
+                    let w: f32 = spans(cell.styled(), 0..cell.text.len(), font)
+                        .map(|part| part.width(fonts, &cell.text))
+                        .sum();
+                    ideal[i] = ideal[i].max((w.ceil() + 3.).min(width));
+                }
+            }
+            let mut widths: Vec<_> = ideal
+                .iter()
+                .enumerate()
+                .map(|(i, w)| {
+                    let max = if self.numeric[i] {
+                        9.
+                    } else if self.gap(look, width) < 10. {
+                        4.25
+                    } else {
+                        6.
+                    };
+                    w.min(look.size * max).max(look.size * 2.)
+                })
+                .collect();
+            let mut extra = available - widths.iter().sum::<f32>();
+            if extra < 0. {
+                widths.clear()
+            } else {
+                let stretch: f32 = ideal
+                    .iter()
+                    .zip(&widths)
+                    .map(|(w, m)| (w - m).max(0.))
+                    .sum();
+                let scale = (extra / stretch.max(1.)).min(1.);
+                extra = (extra - stretch).max(0.);
+                for (w, target) in widths.iter_mut().zip(ideal) {
+                    *w = (*w + (target - *w).max(0.) * scale + extra / n as f32).floor();
+                }
+            }
+            let inner = (width - look.spacing(8.) * 2.).max(1.);
+            widths.iter_mut().for_each(|w| *w /= inner);
+            *cache = Some((key, widths))
+        }
+        drop(cache);
+        std::cell::Ref::map(self.widths.borrow(), |layout| {
+            layout.as_ref().unwrap().1.as_slice()
+        })
+    }
 }
+
+fn snippet(language: &str) -> String {
+    let extension = match language {
+        "rust" => "rs",
+        "python" => "py",
+        "javascript" => "js",
+        "typescript" => "ts",
+        "bash" | "shell" => "sh",
+        "ruby" => "rb",
+        "kotlin" => "kt",
+        "csharp" | "c#" => "cs",
+        "c++" => "cpp",
+        "markdown" => "md",
+        "yaml" => "yaml",
+        "mermaid" => "mmd",
+        "dockerfile" | "docker" => return "Dockerfile".into(),
+        "makefile" | "make" => return "Makefile".into(),
+        name if !name.is_empty()
+            && name.len() <= 10
+            && name.bytes().all(|c| c.is_ascii_alphanumeric())
+            && (matches!(name, "csv" | "tsv" | "txt")
+                || limn::lang::all().lookup(name).is_some()) =>
+        {
+            name
+        }
+        _ => "txt",
+    };
+    format!("snippet.{extension}")
+}
+
 fn continues(reply: &Reply, row: usize, first: usize) -> bool {
     reply
         .blocks
@@ -366,6 +761,21 @@ fn rule(ui: &mut Ui<'_>, look: &Look) {
     ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
 }
 
+/// The room between two blocks. Rows of one list, table, code block or change stay together.
+fn distance(before: &Kind, kind: &Kind, row: usize) -> f32 {
+    use Kind::*;
+    match (before, kind) {
+        (_, Code { first }) if *first < row => 0.,
+        (Line(_), Line(_)) | (Diff(_), Diff(_)) => 0.,
+        (List | Task(_), List | Task(_)) => 4.,
+        (_, Table { first, .. }) if *first < row => 0.,
+        (_, Rule) => 14.,
+        (_, Line(_) | Diff(_)) | (Heading(_), _) => 6.,
+        (_, Heading(1 | 2)) => 20.,
+        (_, Heading(_)) => 16.,
+        _ => 10.,
+    }
+}
 /// Draws a row of a reply and returns the opened link.
 pub fn render_row<'a>(
     ui: &mut Ui<'_>,
@@ -383,20 +793,26 @@ pub fn render_row<'a>(
         row,
         cell: 0,
     };
-    let spaced = match block.kind {
-        Kind::Heading(1 | 2) => 14.,
-        Kind::Heading(_) => 10.,
-        _ => 6.,
+    let inset = (block.inset / 16. * (look.size + look.spacing(6.)))
+        .round()
+        .min((ui.available_width() - look.spacing(140.)).max(0.));
+    let before = row.checked_sub(1).and_then(|k| reply.blocks.get(k));
+    let gap = match before {
+        Some(before) if segment.is_none_or(|(_, i)| i == 0) => {
+            if matches!(before.marker, Marker::Alert(_)) && block.quotes == before.quotes {
+                look.spacing(3.)
+            } else if block.quotes > 0 && before.quotes < block.quotes && before.quotes > 0 {
+                look.spacing(4.)
+            } else {
+                look.spacing(distance(&before.kind, &block.kind, row))
+            }
+        }
+        _ => 0.,
     };
-    let gap = if segment.is_some_and(|(_, i)| i > 0)
-        || row == 0
-        || matches!(block.kind, Kind::Line(_) | Kind::Diff(_))
-        || matches!(block.kind,Kind::Code{first} if first<row)
-    {
-        0.
-    } else {
-        look.spacing(spaced)
-    };
+    // A quote starts below the gap, so that its line does not touch the block above.
+    let starts =
+        matches!(block.marker, Marker::Alert(_)) || before.is_none_or(|b| b.quotes < block.quotes);
+    let (above, gap) = if starts { (gap, 0.) } else { (0., gap) };
     let bars = |ui: &mut Ui<'_>| {
         for _ in 0..block.quotes {
             ui.column()
@@ -420,15 +836,26 @@ pub fn render_row<'a>(
         view.opened
     };
     if block.quotes == 0 {
-        return ui.column().w_fill().pt(gap).pl(block.inset).children(body);
+        return ui
+            .column()
+            .w_fill()
+            .pt(above + gap)
+            .pl(inset)
+            .children(body);
     }
-    ui.row().w_fill().gap(10).items_stretch().children(|ui| {
+    let quote = ui
+        .row()
+        .w_fill()
+        .mt(above)
+        .gap(look.spacing(10.))
+        .items_stretch();
+    quote.children(|ui| {
         bars(ui);
         ui.column()
             .w_fill()
             .min_w(0)
             .pt(gap)
-            .pl(block.inset)
+            .pl(inset)
             .children(body)
     })
 }
@@ -440,23 +867,23 @@ const GROUP: usize = 8;
 pub fn pieces(
     ui: &Ui<'_>,
     look: &Look,
-    reply: &Reply,
+    text: Text<'_>,
     width: f32,
     mut push: impl FnMut(usize, Option<(f32, usize)>),
 ) {
     let font = look.font(look.size, Face::Regular, true);
-    let mut long = reply.long.iter().peekable();
-    for (row, block) in reply.blocks.iter().enumerate() {
-        if long.next_if_eq(&&row).is_none() {
+    let at = (width, font.size, look.revision);
+    let mut long = text.long(at, |body| {
+        body.layout(ui.font_system(), font, width, look.revision)
+            .len()
+    });
+    let mut next = long.next();
+    for row in 0..text.count() {
+        let Some((_, lines)) = next.filter(|(at, _)| *at == row) else {
             push(row, None);
             continue;
-        }
-        let Some(body) = block.cells.first() else {
-            continue;
         };
-        let lines = body
-            .layout(ui.font_system(), font, width, look.revision)
-            .len();
+        next = long.next();
         for part in 0..lines.div_ceil(GROUP) {
             push(row, Some((width, part)))
         }

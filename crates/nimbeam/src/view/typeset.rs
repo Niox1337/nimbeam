@@ -27,6 +27,28 @@ pub struct Drawing {
     pub below: f32,
 }
 impl Drawing {
+    pub fn png(self: &Rc<Self>, look: &Look) -> Option<Vec<u8>> {
+        struct Picture(Rc<Drawing>);
+        impl cpui::App for Picture {
+            fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+                ui.canvas(self.0.width, self.0.height)
+                    .paint(|p| self.0.paint(p, (0., 0.), 1., None));
+            }
+        }
+        let (w, h) = (self.width.ceil().max(1.), self.height.ceil().max(1.));
+        let scale = (2_000_000. / (w * h)).sqrt().min(2.).min(8192. / w.max(h));
+        let mut target = cpui::Offscreen::with_fonts(w, h, scale, &look.fonts).ok()?;
+        let mut context = cpui::Context::new(look.theme());
+        context.frame(&mut target, &mut Picture(self.clone()));
+        let image = target.snapshot();
+        let rgba: Vec<_> = image
+            .pixels
+            .iter()
+            .flat_map(|p| (p << 8 | 255).to_be_bytes())
+            .collect();
+        Some(cpui_render::png::encode(image.width, image.height, &rgba))
+    }
+
     /// Draws at `k` times the size, all in `ink` if it is given.
     pub fn paint(&self, p: &mut Painter<'_>, at: (f32, f32), k: f32, ink: Option<Color>) {
         let (left, top) = self.origin;
@@ -56,7 +78,7 @@ impl Drawing {
                     radius,
                 } => p.rounded(area(rect), radius * k, ink.unwrap_or(*color)),
                 Item::Corners { rect, color, radii } => {
-                    p.rounded(area(rect), *radii, ink.unwrap_or(*color))
+                    p.rounded(area(rect), radii.map(|r| r * k), ink.unwrap_or(*color))
                 }
                 Item::Path {
                     strokes,

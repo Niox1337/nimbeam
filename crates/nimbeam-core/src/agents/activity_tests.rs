@@ -137,7 +137,7 @@ fn codex_keeps_command_tails_and_child_sessions_separate_across_interleaved_even
     );
     hear_line(&mut g, &mut j, delta);
     let run = &g.tools[&1].details[&0];
-    assert!(run.output == "final" && run.command == "ls" && run.code == 9);
+    assert!(run.output == "final" && run.command == "ls" && run.code == Some(9));
     hear_line(
         &mut g,
         &mut j,

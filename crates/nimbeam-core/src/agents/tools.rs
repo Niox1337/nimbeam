@@ -10,7 +10,7 @@ pub struct Tool {
     pub parent: String,
     pub command: String,
     pub output: String,
-    pub code: i64,
+    pub code: Option<i64>,
     pub failed: bool,
     pub done: bool,
     pub pending: bool,
@@ -24,11 +24,47 @@ pub struct Tool {
     pub(crate) breaks: u64,
 }
 
+impl Tool {
+    /// The exit code of a command that failed.
+    pub fn bad_code(&self) -> Option<i64> {
+        self.code.filter(|&code| code != 0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ToolDiff {
     pub path: String,
     pub before: String,
     pub after: String,
+}
+
+impl ToolDiff {
+    /// The lines before and after, with the number of equal lines at the start and at the end.
+    pub fn lines(&self) -> (Vec<&str>, Vec<&str>, usize, usize) {
+        fn split(text: &str) -> Vec<&str> {
+            if text.is_empty() {
+                vec![]
+            } else {
+                text.split('\n').collect()
+            }
+        }
+        let (old, new) = (split(&self.before), split(&self.after));
+        let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let rest = old.len().min(new.len()) - head;
+        let tail = old.iter().rev().zip(new.iter().rev());
+        let tail = tail.take(rest).take_while(|(a, b)| a == b).count();
+        (old, new, head, tail)
+    }
+
+    /// Leaves out the equal lines at both ends.
+    fn trim(&mut self) {
+        let (old, new, head, tail) = self.lines();
+        let (old, new) = (&old[head..old.len() - tail], &new[head..new.len() - tail]);
+        // An empty line alone would read as no line.
+        if head + tail > 0 && old != [""] && new != [""] {
+            (self.before, self.after) = (old.join("\n"), new.join("\n"))
+        }
+    }
 }
 
 /// The index is local to a run. Outputs and diffs stay out of the stored thread.
@@ -103,8 +139,14 @@ fn tool_text(content: &Value) -> String {
             "content" if text_at(&block["content"], "type") == "text" => {
                 text_at(&block["content"], "text")
             }
-            _ => continue,
+            _ => match media_text(block) {
+                Some(media) => &media.clone(),
+                None => continue,
+            },
         };
+        if first && text.starts_with(SCREEN) {
+            return String::new();
+        }
         if !first {
             append_output(&mut call, "\n")
         }
@@ -125,10 +167,22 @@ fn tool_address(agent: Agent, id: &str, parent: &str, child: bool) -> String {
 }
 
 impl ToolLog {
+    /// The bytes of the text it keeps.
+    pub fn size(&self) -> usize {
+        let diffs = |d: &ToolDiff| d.before.len() + d.after.len();
+        let call = |c: &Tool| {
+            c.command.len()
+                + c.output.len()
+                + c.result.len()
+                + c.diffs.iter().map(diffs).sum::<usize>()
+        };
+        self.details.values().map(call).sum()
+    }
     fn record(&mut self, t: &mut Thread, agent: Agent, mut call: Tool) {
         if call.id.is_empty() {
             return;
         }
+        call.diffs.iter_mut().for_each(ToolDiff::trim);
         let address = tool_address(agent, &call.id, &call.parent, call.child);
         let e = if let Some(&at) = self.calls.get(&address) {
             at
@@ -150,7 +204,7 @@ impl ToolLog {
             t.push(
                 EntryKind::Step,
                 agent,
-                call.label.replace(&format!("{}/", t.folder), ""),
+                crate::remote::inside(&t.folder, &call.label),
             );
             let Some(entry) = t.entries.get_mut(e) else {
                 return;
@@ -175,13 +229,16 @@ impl ToolLog {
                 return;
             }
             if !call.label.is_empty() && !call.label.ends_with("  ") {
-                entry.text = call.label.replace(&format!("{}/", t.folder), "")
+                entry.text = crate::remote::inside(&t.folder, &call.label)
             }
             if call.command.is_empty() {
                 call.command = std::mem::take(&mut old.command)
             }
             if !call.replace_output && call.output.is_empty() {
                 call.output = std::mem::take(&mut old.output)
+            }
+            if call.diffs.is_empty() {
+                call.diffs = std::mem::take(&mut old.diffs)
             }
             if old.child {
                 call.child = true;
@@ -198,10 +255,8 @@ impl ToolLog {
             }
             entry.rev = entry.rev.saturating_add(1);
         }
-        entry.failed = call.failed || call.code != 0;
-        if agent == Agent::Codex {
-            entry.exit_code = (call.code != 0).then_some(call.code)
-        }
+        entry.failed = call.failed || call.bad_code().is_some();
+        entry.exit_code = call.bad_code();
         if !call.done {
             call.breaks = breaks(&call.output)
         }
@@ -253,6 +308,9 @@ pub(crate) fn claude_call(block: &Value, parent: &str, job: &mut Job) -> Event {
         label: claude_step(block),
         child: matches!(text_at(block, "name"), "Agent" | "Task"),
         command: text_at(input, "command").into(),
+        diffs: claude_diff(text_at(block, "name"), input)
+            .into_iter()
+            .collect(),
         ..Default::default()
     };
     if call.child {
@@ -293,17 +351,35 @@ pub(crate) fn claude_outputs(v: &Value, out: &mut Vec<Event>) {
             && let Some(rest) = text.strip_prefix("Exit code ")
         {
             let (code, body) = rest.split_once('\n').unwrap_or((rest, ""));
-            call.code = code.trim().parse().unwrap_or_default();
-            call.output = output_tail(if call.code == 0 { text } else { body });
+            call.code = code.trim().parse().ok();
+            call.output = output_tail(if call.bad_code().is_none() {
+                text
+            } else {
+                body
+            });
         } else {
+            call.code = (!call.failed).then_some(0);
             call.output = tool_text(result)
         }
         out.push(Event::Tool(call));
     }
 }
 
-fn exit_code(value: &Value, field: &str) -> i64 {
-    value[field].as_i64().unwrap_or_default()
+fn exit_code(value: &Value, field: &str) -> Option<i64> {
+    value[field].as_i64()
+}
+
+/// The exit code and the output of a command that Antigravity reports in one text.
+fn told_exit(value: &Value) -> Option<(i64, String)> {
+    let blocks = rows(value).iter();
+    let texts: Vec<_> = blocks.map(|b| text_at(&b["content"], "text")).collect();
+    let text = value.as_str().map_or_else(|| texts.join("\n"), Into::into);
+    let (code, body) = text
+        .strip_prefix("Command exited with code ")?
+        .split_once('.')?;
+    let body = body.trim_start_matches('\n');
+    let body = body.strip_prefix("Command output:\n").unwrap_or(body);
+    Some((code.parse().ok()?, output_tail(body)))
 }
 
 pub(crate) fn pi_output(v: &Value, done: bool) -> Event {
@@ -415,6 +491,12 @@ pub(crate) fn acp_activity(call: &Value, parent: &str) -> Event {
         }
         tool.code = exit_code(raw, "exitCode");
     }
+    if text_at(call, "kind") == "execute"
+        && let Some((code, body)) = told_exit(content).or_else(|| told_exit(raw))
+    {
+        tool.code = Some(code);
+        tool.output = body;
+    }
     tool_start(tool)
 }
 
@@ -457,6 +539,21 @@ pub(crate) fn codex_activity(method: &str, params: &mut Value, job: &mut Job) ->
             } else {
                 child_text(&parent, text, false)
             }];
+        }
+        "imageView" => vec![Event::Tool(Tool {
+            id: take_text(&mut item, "id"),
+            label: format!("Read  {}", text_at(&item, "path")),
+            done,
+            ..Default::default()
+        })],
+        "imageGeneration" if done && parent.is_empty() => {
+            let path = text_at(&item, "savedPath");
+            let block = if path.is_empty() {
+                serde_json::json!({"type": "image", "mimeType": "image/png", "data": item["result"]})
+            } else {
+                serde_json::json!({"type": "resource_link", "uri": path, "name": "image"})
+            };
+            return media_text(&block).map(Event::Message).into_iter().collect();
         }
         _ => return vec![],
     };

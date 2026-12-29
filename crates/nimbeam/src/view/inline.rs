@@ -182,7 +182,7 @@ impl Marks {
 pub struct Run {
     pub range: Range<usize>,
     pub style: Tone,
-    pub link: String,
+    pub link: Box<str>,
     pub marks: Marks,
 }
 
@@ -233,11 +233,20 @@ pub fn spans(runs: &[Run], range: Range<usize>, font: Font) -> impl Iterator<Ite
     )
 }
 
+/// Moves the items to memory of their size, since shrinking in place may keep all of it.
+pub(super) fn exact<T>(items: &mut Vec<T>) {
+    if items.capacity() > items.len() {
+        let mut moved = Vec::with_capacity(items.len());
+        moved.append(items);
+        *items = moved
+    }
+}
+
 #[derive(Default)]
 pub struct Inline {
     pub text: String,
     pub runs: Vec<Run>,
-    layout: RefCell<Option<Layout>>,
+    layout: RefCell<Option<Box<Layout>>>,
 }
 struct Layout {
     width: f32,
@@ -276,7 +285,7 @@ impl Inline {
         match self.runs.last_mut() {
             Some(last)
                 if last.style == style
-                    && last.link == link
+                    && &*last.link == link
                     && last.marks == marks
                     && !marks.math =>
             {
@@ -285,7 +294,7 @@ impl Inline {
             _ => self.runs.push(Run {
                 range: at..self.text.len(),
                 style,
-                link: link.to_owned(),
+                link: link.into(),
                 marks,
             }),
         }
@@ -303,8 +312,20 @@ impl Inline {
         }
         text
     }
+    pub(super) fn shrink(&mut self) {
+        if self.text.capacity() > self.text.len() {
+            self.text = self.text.as_str().to_owned()
+        }
+        exact(&mut self.runs)
+    }
     pub(super) fn resume(&mut self, old: Self) {
         if self.text.starts_with(&old.text)
+            && self
+                .runs
+                .iter()
+                .take_while(|r| r.range.start < old.text.len())
+                .map(|r| (r.range.start, r.marks))
+                .eq(old.runs.iter().map(|r| (r.range.start, r.marks)))
             && self.formulas(old.text.len()).eq(old.formulas(usize::MAX))
             && let Some(mut layout) = old.layout.into_inner()
         {
@@ -316,7 +337,7 @@ impl Inline {
                         layout.rows.clear();
                         break;
                     };
-                    if before.ends_with(' ')
+                    if (before.ends_with(' ') && !old.text[row.end..].starts_with('\n'))
                         || (breaks_anywhere(&old.text[row.end..])
                             && piece_end(&old.text, row.end) < old.text.len())
                     {
@@ -338,7 +359,14 @@ impl Inline {
         let runs = self.styled();
         let measure = |range: Range<usize>| -> f32 {
             spans(runs, range, font)
-                .map(|part| part.width(fonts, &self.text))
+                .map(|part| {
+                    let advance = part.width(fonts, &self.text);
+                    if part.formula.is_some() {
+                        advance.min((width - 1.).max(1.))
+                    } else {
+                        advance
+                    }
+                })
                 .sum()
         };
         let mut cache = self.layout.borrow_mut();
@@ -347,12 +375,12 @@ impl Inline {
             .is_some_and(|l| l.font == font && l.width == width && l.revision == revision)
         {
             let rows = flow(&self.solid(), 0, width, measure);
-            *cache = Some(Layout {
+            *cache = Some(Box::new(Layout {
                 width,
                 font,
                 revision,
                 rows,
-            });
+            }));
         }
         if let Some(l) = cache.as_mut() {
             let start = l.rows.last().map_or(0, |r| r.end);
@@ -444,7 +472,7 @@ pub(crate) fn flow(
     width: f32,
     measure: impl Fn(Range<usize>) -> f32,
 ) -> Vec<Range<usize>> {
-    let limit = (width - 2.).max(24.);
+    let limit = (width - 1.).max(1.);
     let mut rows = Vec::new();
     let (mut start, mut from, mut x) = (start, start, 0.);
     while from < text.len() {
@@ -458,20 +486,28 @@ pub(crate) fn flow(
         let end = piece_end(text, from);
         let piece = &text[from..end];
         let w = measure(from..end);
-        if x + w > limit && from > start {
+        let fits = x + w <= limit
+            || (piece.ends_with(' ')
+                && x + measure(from..from + piece.trim_end_matches(' ').len()) <= limit);
+        if !fits && from > start {
             rows.push(start..from);
             start = from;
             x = 0.
         }
-        if w > limit {
+        if w > limit && !fits {
+            let mut separator = None;
             for (i, g) in piece.grapheme_indices(true) {
                 let advance = measure(from + i..from + i + g.len());
                 if x + advance > limit && start < from + i {
-                    rows.push(start..from + i);
-                    start = from + i;
-                    x = 0.
+                    let (at, used) = separator.take().unwrap_or((from + i, x));
+                    rows.push(start..at);
+                    start = at;
+                    x -= used;
                 }
                 x += advance;
+                if matches!(g, "/" | "\\") && i > 0 {
+                    separator = Some((from + i + g.len(), x));
+                }
             }
         } else {
             x += w

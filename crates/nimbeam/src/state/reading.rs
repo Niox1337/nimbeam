@@ -12,7 +12,6 @@ pub struct Reading {
     pub refresh: bool,
     pub pending: bool,
     pub open: Option<Destination>,
-    pub edit: Option<u64>,
     pub focus: Option<cpui::Id>,
 }
 #[derive(Default)]
@@ -28,6 +27,8 @@ pub enum Destination {
     Editor,
     Terminal,
     Finder,
+    /// The copy in which a part of the score works, in the editor.
+    Copy(usize),
     Link(String),
     DefaultApp(String),
 }
@@ -42,8 +43,9 @@ pub enum Read {
     Path,
     Open(Destination),
     Copy(String),
+    /// Puts text of the conversation into the prompt.
+    Quote(String),
     LastReply,
-    Edit(usize),
     Retry,
 }
 pub fn reading(s: &mut State, msg: Read) {
@@ -76,7 +78,7 @@ pub fn reading(s: &mut State, msg: Read) {
         Read::End => s.reading.jump = true,
         Read::Menu => s.reading.menu = true,
         Read::Pages => s.reading.pages.open = s.reading.pages.urls.len() > 1,
-        Read::Path => s.copy = Some(t.folder.clone()),
+        Read::Path => s.copy = Some(nimbeam_core::shown_folder(&t.folder).into_owned()),
         Read::Open(dest) => s.reading.open = Some(dest),
         Read::LastReply => {
             if let Some(e) = t
@@ -89,17 +91,15 @@ pub fn reading(s: &mut State, msg: Read) {
             }
         }
         Read::Copy(text) => s.copy = Some(text),
-        Read::Edit(e) => {
-            let Some(item) = t.entries.get(e) else { return };
-            if item.kind != EntryKind::Prompt {
-                return;
+        Read::Quote(text) => {
+            let end = s.composer.field.trim_end().len();
+            let mut quote = String::from(if end > 0 { "\n\n" } else { "" });
+            for line in text.trim().lines() {
+                quote.push_str(format!("> {line}").trim_end());
+                quote.push('\n')
             }
-            if !s.composer.text().is_empty() {
-                s.notice = "Clear the prompt before editing an earlier one.".into();
-                return;
-            }
-            s.composer.insert(&item.text);
-            s.reading.edit = Some(e as u64);
+            quote.push('\n');
+            s.composer.replace(end..s.composer.field.len(), &quote);
             s.focus(Focus::Composer)
         }
         Read::Retry => retry(s, i),
@@ -114,25 +114,6 @@ pub fn cycle(at: usize, n: usize, forward: bool) -> usize {
     } else {
         (at % n).checked_sub(1).unwrap_or(n - 1)
     }
-}
-pub fn branch_off(s: &mut State, e: u64, prompt: &Prompt) -> Option<u64> {
-    let i = s.at()?;
-    let e = usize::try_from(e).ok()?;
-    if !s.ready() || s.stage.threads[i].entries.get(e)?.kind != EntryKind::Prompt {
-        return None;
-    }
-    let id = s.next_thread_id()?;
-    let mut branch = Thread::new(id, headline(&prompt.request(), 60), s.setup.clone());
-    branch.entries = s.stage.threads[i].entries.get(..e)?.to_vec();
-    for item in &mut branch.entries {
-        item.checkpoint = 0
-    }
-    if branch.entries.iter().any(|e| e.kind == EntryKind::Score) {
-        branch.score = s.stage.threads[i].score.clone()
-    }
-    s.stage.restore(branch);
-    s.stage
-        .submit(Some(id), prompt.clone(), s.setup.clone(), s.now_ms, false)
 }
 pub fn can_retry(g: &Stage, i: usize) -> bool {
     let Some(t) = g.threads.get(i) else {

@@ -1,18 +1,19 @@
 use super::test_helper::*;
 use super::*;
 #[test]
-fn an_edited_prompt_gets_only_the_earlier_conversation_and_no_session() {
+fn a_fork_from_a_prompt_gets_only_the_earlier_conversation_and_no_session() {
     let mut s = sample();
     s.now_ms = 7;
+    s.installed = vec![Agent::Claude];
+    s.settings.agents = s.installed.clone();
     let t = &mut s.stage.threads[0];
     t.remember(Agent::Claude, "old", 0);
     t.push(EntryKind::Prompt, Agent::Claude, "one\ntwo");
     t.push(EntryKind::Reply, Agent::Claude, "later");
-    s.update(Msg::Read(Read::Edit(1)));
+    s.update(Msg::Fork(7, Some(1)));
+    assert!(s.current == Some(8) && s.stage.jobs.is_empty());
     assert_eq!(s.composer.text(), "one\ntwo");
     s.update(Msg::Send);
-    assert_eq!(s.current, Some(8));
-    assert_eq!(s.stage.threads.len(), 2);
     let t = &s.stage.threads[1];
     assert_eq!(t.entries.len(), 3);
     assert_eq!(t.session(Agent::Claude, 0), "old");
@@ -23,6 +24,47 @@ fn an_edited_prompt_gets_only_the_earlier_conversation_and_no_session() {
             && !job.prompt.contains("later")
             && job.prompt.ends_with("one\ntwo")
     );
+}
+#[test]
+fn a_rewind_archives_the_whole_conversation_or_removes_nothing() -> Result {
+    let tmp = TempDir::new()?;
+    let dir = tmp.timeline();
+    let archive = format!("{}/archive", tmp.0);
+    let mut s = sample();
+    s.now_ms = 20;
+    let t = &mut s.stage.threads[0];
+    t.push(EntryKind::Prompt, Agent::Claude, "Change it");
+    t.push(EntryKind::Reply, Agent::Claude, "Changed");
+    t.remember(Agent::Claude, "old", 0);
+    save(&dir, t)?;
+    fs::write(&archive, "")?;
+    s.update(Msg::Rewind(RewindMsg::Conversation(1)));
+    rewind_work(&mut s, &dir);
+    assert!(s.stage.threads[0].entries.len() == 3 && !s.notice.is_empty());
+    assert!(s.composer.text().is_empty());
+    fs::remove_file(&archive)?;
+    s.update(Msg::Rewind(RewindMsg::Conversation(1)));
+    rewind_work(&mut s, &dir);
+    let full: Thread = serde_json::from_slice(&fs::read(format!("{archive}/20.json"))?)?;
+    let kept: Thread = serde_json::from_slice(&fs::read(format!("{dir}/7.json"))?)?;
+    assert!(full.entries.len() == 3 && full.session(Agent::Claude, 0) == "old");
+    assert!(kept.entries.len() == 1 && kept.session(Agent::Claude, 0).is_empty());
+    assert_eq!(s.stage.threads[0], kept);
+    assert_eq!(s.composer.text(), "Change it");
+    s.composer.clear();
+    s.stage.threads[0].push(EntryKind::Prompt, Agent::Claude, "Again");
+    s.stage.threads[0].entries[1].checkpoint = 5;
+    for (error, left) in [("No", 3), ("", 2)] {
+        s.now_ms += 1;
+        s.update(Msg::Rewind(RewindMsg::Both(1)));
+        rewind_work(&mut s, &dir);
+        restored(&mut s, 9, error.into());
+        rewind_work(&mut s, &dir);
+        assert_eq!(s.stage.threads[0].entries.len(), left);
+        s.git = GitState::default()
+    }
+    assert_eq!(s.stage.threads[0].entries[1].checkpoint, 9);
+    Ok(())
 }
 #[test]
 fn links_stay_inside_the_folder_through_parent_components_and_symlinks() -> Result {

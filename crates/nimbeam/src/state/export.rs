@@ -1,5 +1,11 @@
 use super::*;
 use std::fmt::Write;
+/// A file that the user chooses a place for.
+pub struct Export {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 pub fn timeline_files(
     s: &mut State,
     dir: &str,
@@ -50,6 +56,9 @@ pub fn markdown_thread(t: &Thread) -> String {
     for e in &t.entries {
         let agent = e.agent.label();
         let _ = match e.kind {
+            EntryKind::Prompt if e.from.is_some() => {
+                writeln!(out, "\n## Another thread to {agent}\n\n{}", e.text)
+            }
             EntryKind::Prompt => writeln!(out, "\n## You to {agent}\n\n{}", e.text),
             EntryKind::Reply => writeln!(out, "\n## {agent}\n\n{}", e.text),
             EntryKind::Fault => writeln!(out, "\n## {agent} error\n\n{}", e.text),
@@ -100,7 +109,7 @@ pub fn atomic_file(path: &str, bytes: &[u8], replace: bool) -> io::Result<()> {
         if replace {
             fs::rename(&tmp, path)
         } else {
-            fs::hard_link(&tmp, path)
+            nimbeam_core::publish(&tmp, path)
         }
     });
     if !replace || result.is_err() {

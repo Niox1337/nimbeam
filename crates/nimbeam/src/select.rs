@@ -1,8 +1,10 @@
+use crate::Shelf;
 use crate::view::{
     inline::{Run, spans},
-    markdown::Reply,
+    markdown::Text,
     palettes::{ACCENT, WAIT},
     theme::Look,
+    widgets::{icon_button, panel},
 };
 use cpui::{Color, Font, FontSystem, Key, Rect, Response, Sizing, TextDirection, Ui};
 use std::{ops::Range, time::Duration};
@@ -16,12 +18,12 @@ pub struct Node {
     pub cell: usize,
 }
 impl Node {
-    fn text<'a>(self, entries: &[&'a Reply]) -> Option<&'a str> {
+    fn text<'a>(self, entries: &[Text<'a>]) -> Option<&'a str> {
         let e = entries.get(self.entry)?;
-        if e.id != self.id {
+        if e.id() != self.id {
             return None;
         }
-        Some(&e.blocks.get(self.row)?.cells.get(self.cell)?.text)
+        Some(&e.reply().blocks.get(self.row)?.cells.get(self.cell)?.text)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -134,12 +136,24 @@ pub struct Pick {
     pub hits: Vec<(Node, Range<usize>)>,
     pub current: usize,
     pub reveal: bool,
+    pub(crate) export: Option<crate::Export>,
     pub(crate) hovered_code: Option<(u64, usize)>,
     pub(crate) next_code: Option<(u64, usize)>,
     nearest: Option<((f32, f32), Place)>,
+    /// The first and the last text drawn, with the top of one and the bottom of the other.
+    ends_at: Option<[(f32, Place); 2]>,
     last: Option<(Duration, f32, f32)>,
+    /// The end of the selection in the window, and the button beside it.
+    tail: Option<Rect>,
+    button: Option<Rect>,
+    /// The pictures in the text.
+    pub media: Shelf,
 }
 impl Pick {
+    /// Whether the pointer is over the block whose first row is given.
+    pub fn over(&self, block: (u64, usize)) -> bool {
+        self.hovered_code == Some(block)
+    }
     pub fn press(&mut self, x: f32, y: f32, clicks: u32) {
         self.from = None;
         self.to = None;
@@ -169,9 +183,15 @@ impl Pick {
     }
     pub fn begin(&mut self, ui: &Ui<'_>) {
         self.nearest = None;
+        self.ends_at = None;
         self.next_code = None;
+        self.tail = None;
+        let button = self.button.take();
         if ui.input().pressed {
             let (x, y) = ui.pointer().unwrap_or_default();
+            if button.is_some_and(|r| r.contains(x, y)) {
+                return;
+            }
             let now = ui.elapsed();
             let repeat = self.last.is_some_and(|(t, a, b)| {
                 now.saturating_sub(t) <= Duration::from_millis(500)
@@ -195,29 +215,62 @@ impl Pick {
     }
     pub fn observe(&mut self, fonts: &FontSystem, t: &Drawn<'_>, r: Rect) {
         if !t.row().is_empty() {
-            self.near(r, |x| t.at(fonts, x))
+            let of = |at| Place { node: t.node, at };
+            let ends = (of(t.range.start), of(t.range.end));
+            self.near(r, ends, |x| t.at(fonts, x));
+            if let Some((_, end)) = self.ends()
+                && end.node == t.node
+                && (t.range.start..=t.range.end).contains(&end.at)
+            {
+                let mut right = 0f32;
+                t.boxes(fonts, t.range.start..end.at, r.h, |part| {
+                    right = right.max(part.right())
+                });
+                self.tail = Some(Rect::new(r.x + right, r.y, 0., r.h))
+            }
         }
     }
     /// Lets the selection start or end before or after a drawing with the source `text`.
     pub fn observe_drawing(&mut self, node: Node, text: &str, r: Rect) {
-        self.near(r, |x| Place {
-            node,
-            at: if x < r.w / 2. { 0 } else { text.len() },
-        })
+        let ends = (
+            Place { node, at: 0 },
+            Place {
+                node,
+                at: text.len(),
+            },
+        );
+        self.near(r, ends, |x| if x < r.w / 2. { ends.0 } else { ends.1 });
+        if self.ends().is_some_and(|(_, end)| end.node == node) {
+            self.tail = Some(Rect::new(r.right(), r.y, 0., r.h))
+        }
     }
-    fn near(&mut self, r: Rect, place: impl FnOnce(f32) -> Place) {
+    fn near(&mut self, r: Rect, ends: (Place, Place), place: impl FnOnce(f32) -> Place) {
         if !self.held || r.h <= 0. {
             return;
         }
+        let [first, last] = self
+            .ends_at
+            .get_or_insert([(r.y, ends.0), (r.bottom(), ends.1)]);
+        first.0 = first.0.min(r.y);
+        first.1 = first.1.min(ends.0);
+        last.0 = last.0.max(r.bottom());
+        last.1 = last.1.max(ends.1);
         let dy = (r.y - self.y).max(self.y - r.bottom()).max(0.);
         let dx = (r.x - self.x).max(self.x - r.right()).max(0.);
         if self.nearest.is_none_or(|(d, _)| (dy, dx) < d) {
             self.nearest = Some(((dy, dx), place(self.x - r.x)))
         }
     }
-    fn aim(&mut self, entries: &[&Reply]) {
-        let Some((_, here)) = self.nearest else {
+    fn aim(&mut self, entries: &[Text<'_>]) {
+        let (Some((_, near)), Some([first, last])) = (self.nearest, self.ends_at) else {
             return;
+        };
+        let here = if self.y < first.0 {
+            first.1
+        } else if self.y > last.0 {
+            last.1
+        } else {
+            near
         };
         let Some(text) = here.node.text(entries) else {
             return;
@@ -267,13 +320,13 @@ impl Pick {
         };
         (lo < hi).then_some(lo..hi)
     }
-    pub fn joined(&self, entries: &[&Reply]) -> Option<String> {
+    pub fn joined(&self, entries: &[Text<'_>]) -> Option<String> {
         let (a, b) = self.ends()?;
         a.node.text(entries)?;
         b.node.text(entries)?;
         let mut out = String::new();
         let mut above: Option<Node> = None;
-        for (node, text) in drawn(entries) {
+        for (node, text) in drawn(entries, a.node.entry) {
             if node > b.node {
                 break;
             }
@@ -344,7 +397,40 @@ impl Pick {
             });
         }
     }
-    pub fn finish(&mut self, ui: &mut Ui<'_>, entries: &[&Reply], area: &Response) {
+    /// Draws a button at the end of the selection and returns the text once it is clicked.
+    pub fn quoted(
+        &mut self,
+        ui: &mut Ui<'_>,
+        look: &Look,
+        entries: &[Text<'_>],
+        area: &Response,
+    ) -> Option<String> {
+        let tail = self.tail.filter(|_| !self.held)?;
+        let view = ui.scroll_viewport(area).unwrap_or_else(|| area.rect());
+        if !view.contains(view.x, tail.y + tail.h / 2.) {
+            return None;
+        }
+        let text = self.joined(entries)?;
+        let (w, h) = (36., 34.);
+        let left = (tail.x + 4.).min(view.right() - w);
+        let below = tail.bottom() + 4.;
+        let top = if below + h > view.bottom() {
+            tail.y - h - 4.
+        } else {
+            below
+        };
+        self.button = Some(Rect::new(left, top, w, h));
+        let button = ui.overlay(cpui::Place::At(left, top)).children(|ui| {
+            panel(ui, look, 1.).children(|ui| icon_button(ui, look, "quote", "Quote in prompt"))
+        });
+        button.clicked().then(|| {
+            self.from = None;
+            self.to = None;
+            self.button = None;
+            text
+        })
+    }
+    pub fn finish(&mut self, ui: &mut Ui<'_>, entries: &[Text<'_>], area: &Response) {
         if self.hovered_code != self.next_code {
             self.hovered_code = self.next_code;
             ui.request_repaint()
@@ -386,30 +472,36 @@ impl Pick {
         }
     }
 }
-fn drawn<'a>(entries: &'a [&'a Reply]) -> impl Iterator<Item = (Node, &'a str)> {
-    entries.iter().enumerate().flat_map(|(entry, e)| {
-        e.blocks.iter().enumerate().flat_map(move |(row, b)| {
-            b.cells.iter().enumerate().map(move |(cell, t)| {
-                (
-                    Node {
-                        entry,
-                        id: e.id,
-                        row,
-                        cell,
-                    },
-                    t.text.as_str(),
-                )
+/// The texts of the entries from `first` on.
+fn drawn<'a>(entries: &[Text<'a>], first: usize) -> impl Iterator<Item = (Node, &'a str)> {
+    entries
+        .iter()
+        .enumerate()
+        .skip(first)
+        .flat_map(|(entry, e)| {
+            let e = e.reply();
+            e.blocks.iter().enumerate().flat_map(move |(row, b)| {
+                b.cells.iter().enumerate().map(move |(cell, t)| {
+                    (
+                        Node {
+                            entry,
+                            id: e.id,
+                            row,
+                            cell,
+                        },
+                        t.text.as_str(),
+                    )
+                })
             })
         })
-    })
 }
-pub fn matches(entries: &[&Reply], query: &str) -> Vec<(Node, Range<usize>)> {
+pub fn matches(entries: &[Text<'_>], query: &str) -> Vec<(Node, Range<usize>)> {
     let mut hits = Vec::new();
     if query.is_empty() {
         return hits;
     }
     let needle = query.to_ascii_lowercase();
-    for (node, text) in drawn(entries) {
+    for (node, text) in drawn(entries, 0) {
         for (at, _) in text.to_ascii_lowercase().match_indices(&needle) {
             hits.push((node, at..at + needle.len()))
         }

@@ -1,7 +1,7 @@
 use super::test_helper::*;
 use super::*;
 #[test]
-fn a_folded_group_keeps_failures_visible_and_find_reveals_its_output() {
+fn a_folded_group_keeps_only_running_steps_visible_and_find_reveals_its_output() {
     let mut s = sample();
     let t = &mut s.stage.threads[0];
     t.entries[0].text = "line\n".repeat(5);
@@ -13,11 +13,14 @@ fn a_folded_group_keeps_failures_visible_and_find_reveals_its_output() {
     tool.output = "needle\n".repeat(10);
     tool.done = true;
     let other = log.details.entry(2).or_default();
-    other.code = 2;
+    other.code = Some(2);
     other.done = true;
     other.output = " 1%\r100%\r\nok".into();
     assert_eq!(step_text(other), "Exit code 2\n100%\nok");
-    let rows = step_tree(t, log, "");
+    let rows = step_tree(t, log, "", 0..t.entries.len());
+    assert!(rows.keep.is_empty());
+    log.details.entry(2).or_default().done = false;
+    let rows = step_tree(t, log, "", 0..t.entries.len());
     assert!(rows.keep.contains(&2) && !rows.keep.contains(&1));
     s.update(Msg::Activity(ActivityMsg::Fold(1)));
     assert!(s.activity.open.contains(&1));
@@ -27,7 +30,12 @@ fn a_folded_group_keeps_failures_visible_and_find_reveals_its_output() {
     s.update(Msg::Read(Read::Find));
     s.update(Msg::Read(Read::Query("needle".into())));
     let log = &s.stage.tools[&7];
-    let rows = step_tree(&s.stage.threads[0], log, &s.reading.search.field);
+    let rows = step_tree(
+        &s.stage.threads[0],
+        log,
+        &s.reading.search.field,
+        0..s.stage.threads[0].entries.len(),
+    );
     assert!(rows.detail.contains(&1));
 }
 #[test]
@@ -77,10 +85,14 @@ fn an_acp_child_stays_folded_while_its_edit_acquires_a_target_and_a_diff() {
     t.entries[2].parent = Some(1);
     let log = s.stage.tools.entry(7).or_default();
     log.details.entry(1).or_default().output = "private".into();
-    let rows = step_tree(t, log, "");
+    let rows = step_tree(t, log, "", 0..t.entries.len());
     assert_eq!(rows.children[&1], [2]);
     assert!(rows.detail.is_empty());
-    assert!(step_tree(t, log, "Edit  file.c").detail.contains(&1));
+    assert!(
+        step_tree(t, log, "Edit  file.c", 0..t.entries.len())
+            .detail
+            .contains(&1)
+    );
     let tool = log.details.entry(2).or_default();
     tool.done = true;
     tool.diffs = vec![
@@ -96,7 +108,11 @@ fn an_acp_child_stays_folded_while_its_edit_acquires_a_target_and_a_diff() {
         },
     ];
     for word in ["before", "after", "created", "private"] {
-        assert!(step_tree(t, log, word).detail.contains(&1))
+        assert!(
+            step_tree(t, log, word, 0..t.entries.len())
+                .detail
+                .contains(&1)
+        )
     }
     assert!(
         !serde_json::to_string(t)
