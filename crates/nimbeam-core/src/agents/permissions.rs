@@ -44,6 +44,44 @@ pub(crate) fn acp_always(options: &Value, ask: &mut Ask) {
     }
 }
 
+/// The options of the agent, unless they are at most one of each plain kind and one allows once.
+fn acp_permits(options: &Value) -> Vec<Permit> {
+    let mut plain = vec!["allow_once", "allow_always", "reject_once"];
+    let mut own = acp_option(options, "allow_once").is_none();
+    let mut permits = Vec::new();
+    for option in rows(options) {
+        let (id, kind) = (text_at(option, "optionId"), text_at(option, "kind"));
+        if id.is_empty() {
+            continue;
+        }
+        match plain.iter().position(|k| *k == kind) {
+            Some(at) => drop(plain.remove(at)),
+            None => own = true,
+        }
+        let name = text_at(option, "name").trim();
+        permits.push(Permit {
+            name: permit_name(kind, if name.is_empty() { id } else { name }),
+            kind: kind.into(),
+            id: id.into(),
+        })
+    }
+    if own { permits } else { vec![] }
+}
+
+/// The name of an option, which always says when the answer lasts.
+fn permit_name(kind: &str, name: &str) -> String {
+    let lasting = match kind {
+        "allow_always" => "Always allow",
+        "reject_always" => "Always deny",
+        _ => return name.into(),
+    };
+    match name.to_ascii_lowercase().as_str() {
+        "allow" | "yes" | "deny" | "reject" | "no" => lasting.into(),
+        lower if lower.contains("always") => name.into(),
+        _ => format!("{lasting} ({name})"),
+    }
+}
+
 fn acp_tool<'a>(part: &'a Value, job: &Job) -> Cow<'a, Value> {
     match job.calls.get(text_at(part, "toolCallId")) {
         Some(previous) => Cow::Owned(acp_fields(previous.clone(), part.clone(), true)),
@@ -81,16 +119,29 @@ pub(crate) fn acp_step(call: &Value) -> String {
         "fetch" => "Fetch",
         _ => "Tool",
     };
-    format!("{verb}  {}", headline(&acp_target(call), 120))
+    let target = acp_target(call);
+    // Titles often begin with the same verb.
+    let rest = target.strip_prefix(verb).and_then(|t| t.strip_prefix(' '));
+    format!("{verb}  {}", headline(rest.unwrap_or(&target), 120))
 }
 
-pub(crate) fn acp_asked(id: String, params: &Value, job: &Job, out: &mut Vec<Event>) -> Event {
+pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec<Event>) -> Event {
     let options = &params["options"];
     let Some(part) = params.get("toolCall") else {
         return Event::Send(acp_outcome(&id, options, Answer::Deny));
     };
+    // Some agents announce a call only with this request and send nothing but updates afterwards.
+    let tool = text_at(part, "toolCallId");
+    if !tool.is_empty() && !job.calls.contains_key(tool) {
+        if acp_child(part).is_none() {
+            settle_message(job, out)
+        }
+        job.calls.insert(tool.into(), part.clone());
+    }
     let call = acp_tool(part, job);
-    if job.mode == Mode::Bypass {
+    let answers = rows(options).iter();
+    let answers = answers.filter(|o| !text_at(o, "optionId").is_empty());
+    if job.mode == Mode::Bypass || answers.count() == 0 {
         let action = if acp_option(options, "allow_once").is_some() {
             "Allowed once"
         } else {
@@ -99,8 +150,10 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &Job, out: &mut Vec<Eve
         out.push(Event::Step(format!("{action}  {}", acp_step(&call))));
         return Event::Send(acp_outcome(&id, options, Answer::Allow));
     }
-    // Nimbeam asks about the start of a service itself.
-    if job.services.is_some() && names_service(&call) {
+    // Nimbeam asks about the start of a service itself, and a question is no risk.
+    if job.services.as_ref().is_some_and(|link| link.offers(&call))
+        && acp_option(options, "allow_once").is_some()
+    {
         return Event::Send(acp_outcome(&id, options, Answer::Allow));
     }
     let kind = text_at(&call, "kind");
@@ -113,6 +166,9 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &Job, out: &mut Vec<Eve
         _ => text_at(&call, "name"),
     };
     if tool.is_empty() {
+        tool = text_at(&call, "title")
+    }
+    if tool.is_empty() {
         tool = if kind.is_empty() { "Tool" } else { kind }
     }
     let input = params.get("options").map_or_else(|| "[]".into(), encode);
@@ -121,6 +177,7 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &Job, out: &mut Vec<Eve
         tool: tool.into(),
         input,
         detail: acp_detail(&call, kind),
+        changes: kind == "edit" && acp_edit(&call).is_some(),
         ..Default::default()
     };
     if let Some(child) = acp_child(&call) {
@@ -129,7 +186,10 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &Job, out: &mut Vec<Eve
             ask.child = child_name(job, text_at(child, "id"))
         }
     }
-    acp_always(options, &mut ask);
+    ask.permits = acp_permits(options);
+    if ask.permits.is_empty() {
+        acp_always(options, &mut ask)
+    }
     Event::Ask(ask)
 }
 
@@ -213,17 +273,7 @@ fn acp_edit(call: &Value) -> Option<String> {
         }
         out.push_str(text_at(diff, "path"));
         out.push('\n');
-        for (sign, field) in [('-', "oldText"), ('+', "newText")] {
-            let text = text_at(diff, field);
-            if text.is_empty() {
-                continue;
-            }
-            for line in text.split('\n') {
-                out.push(sign);
-                out.push_str(line);
-                out.push('\n')
-            }
-        }
+        out.push_str(&signed(text_at(diff, "oldText"), text_at(diff, "newText")))
     }
     if out.is_empty() {
         return None;

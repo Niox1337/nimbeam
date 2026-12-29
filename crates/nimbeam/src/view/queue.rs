@@ -31,49 +31,86 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
             let sending = s.stage.prompts.sending(t.id) == Some(item.id);
             let editing = s.stage.prompts.editing.get(&t.id) == Some(&item.id);
             let held = drag.is_some_and(|d| d.ticket == item.id);
-            let text = headline(&item.prompt.request(), 100);
+            let mut text = headline(&item.prompt.request(), 100);
+            if let Some(id) = item.prompt.from {
+                text = format!("{}: {text}", s.sender(id))
+            }
             ui.key(item.id, |ui| {
-                ui.row().w_fill().h(QUEUE_H).items_center().children(|ui| {
-                    let line = menu_item(ui, look, editing || held, 4.);
-                    let r = line.w(Sizing::FILL).h_fill().gap(6).children(|ui| {
-                        let tone = if held { ACCENT } else { FAINT };
-                        symbol(ui, look, "arrow.uturn.backward", 11., tone);
-                        caption(ui, look, &text, 12., Face::Regular, SOFT).w_fill();
-                        for (edge, top) in [(k, 0.), (k + 1, QUEUE_H - 1.)] {
-                            if landing == Some(edge) {
-                                ui.row()
-                                    .absolute()
-                                    .top(top)
-                                    .left(22)
-                                    .right(4)
-                                    .h(1)
-                                    .bg(look.color(ACCENT))
-                                    .children(|_| {})
+                let show = ui.local("show", || false);
+                let (focused, area) = ui
+                    .row()
+                    .w_fill()
+                    .h(QUEUE_H)
+                    .items_center()
+                    .focus_within(|r| r.bg(look.color(MIST)))
+                    .children_with_response(|ui| {
+                        let line = menu_item(ui, look, editing || held, 4.);
+                        let r = line.w(Sizing::FILL).h_fill().gap(6).children(|ui| {
+                            let tone = if held { ACCENT } else { FAINT };
+                            lead_mark(ui, |ui| {
+                                symbol(
+                                    ui,
+                                    look,
+                                    if sending {
+                                        "arrow.turn.down.right"
+                                    } else if editing {
+                                        "pencil"
+                                    } else {
+                                        "arrow.uturn.backward"
+                                    },
+                                    12.,
+                                    tone,
+                                )
+                            });
+                            caption(ui, look, &text, 12., Face::Regular, SOFT).w_fill();
+                            for (edge, top) in [(k, 0.), (k + 1, QUEUE_H - 1.)] {
+                                if landing == Some(edge) {
+                                    ui.row()
+                                        .absolute()
+                                        .top(top)
+                                        .left(22)
+                                        .right(4)
+                                        .h(1)
+                                        .bg(look.color(ACCENT))
+                                        .children(|_| {})
+                                }
                             }
+                            let label = format!("Edit queued prompt: {text}");
+                            action(ui, &label, editing, QUEUE_H)
+                        });
+                        if !sending && !editing {
+                            dragging(ui, s, t.id, item.id, &r);
+                            reorder(ui, s, &t.queue, t.id, k, &r)
                         }
-                        let label = format!("Edit queued prompt: {text}");
-                        action(ui, &label, editing, QUEUE_H)
+                        ui.row()
+                            .opacity(if show || held { 1. } else { 0. })
+                            .hover(|r| r.opacity(1.))
+                            .focus_within(|r| r.opacity(1.))
+                            .children(|ui| {
+                                if s.stage.can_steer(t.id, item) {
+                                    let label =
+                                        format!("Steer {}", s.settings.label(item.setup.lead()));
+                                    let r = icon_button(ui, look, "arrow.turn.down.right", &label);
+                                    on(s, r, || Msg::Prompt(PromptMsg::Steer(t.id, item.id)))
+                                } else {
+                                    ui.row().size(28, 1).children(|_| {})
+                                }
+                                if sending || editing {
+                                    ui.row().size(28, 1).children(|_| {})
+                                } else {
+                                    let r = icon_button(ui, look, "xmark", "Remove queued prompt");
+                                    on(s, r, || {
+                                        Msg::Compose(Writing::Remove(Removal::Queued(item.id)))
+                                    })
+                                }
+                            });
+                        r.focused()
                     });
-                    if !sending && !editing {
-                        dragging(ui, s, t.id, item.id, &r);
-                        reorder(ui, s, &t.queue, t.id, k, &r)
-                    }
-                    if s.stage.can_steer(t.id, item) {
-                        let label = format!("Steer {}", s.settings.label(item.setup.lead()));
-                        let r = icon_button(ui, look, "arrow.turn.down.right", &label);
-                        on(s, r, || Msg::Prompt(PromptMsg::Steer(t.id, item.id)))
-                    } else {
-                        ui.row().size(28, 1).children(|_| {})
-                    }
-                    if sending || editing {
-                        ui.row().size(28, 1).children(|_| {})
-                    } else {
-                        let r = icon_button(ui, look, "xmark", "Remove queued prompt");
-                        on(s, r, || {
-                            Msg::Compose(Writing::Remove(Removal::Queued(item.id)))
-                        })
-                    }
-                })
+                let over = area.hovered() || focused;
+                if show != over {
+                    ui.local_mut("show", || false, |show| *show = over);
+                    ui.request_repaint()
+                }
             })
         }
     });
@@ -86,7 +123,6 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
 }
 /// Reports the pointer to the state, which moves the prompt or treats the press as a click.
 fn dragging(ui: &Ui<'_>, s: &State, thread: u64, ticket: u64, r: &cpui::Response) {
-    let Some((x, y)) = ui.pointer() else { return };
     let input = ui.input();
     let held = s
         .sending
@@ -108,6 +144,7 @@ fn dragging(ui: &Ui<'_>, s: &State, thread: u64, ticket: u64, r: &cpui::Response
     } else {
         DragKind::Move
     };
+    let Some((x, y)) = ui.pointer() else { return };
     let from = s.sending.drag.as_ref().map_or(y, |d| d.y);
     s.send(Msg::Prompt(PromptMsg::Drag(
         thread,

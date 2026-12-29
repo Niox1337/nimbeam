@@ -10,6 +10,8 @@ pub struct Composer {
     pub attach: bool,
     pub paste: bool,
     pub selection: std::ops::Range<usize>,
+    /// Set while the microphone is on.
+    pub voice: Option<Voice>,
 }
 impl Composer {
     pub fn text(&self) -> &str {
@@ -20,6 +22,7 @@ impl Composer {
         let n = self.field.len();
         self.selection = n..n;
         self.composing = false;
+        self.voice = None;
         self.history = None;
         self.dismiss()
     }
@@ -44,6 +47,7 @@ impl Composer {
     }
     pub fn edited(&mut self) {
         self.composing = false;
+        self.voice = None;
         self.drafts.dirty = true;
         self.history = None;
         self.match_files()
@@ -79,6 +83,7 @@ impl Composer {
 pub enum Writing {
     History(bool),
     Attach,
+    Speak,
     Paste,
     Take(u64),
     Remove(Removal),
@@ -102,6 +107,7 @@ pub fn compose(s: &mut State, action: Writing) {
             s.composer.dismiss();
             s.composer.attach = true
         }
+        Writing::Speak => speak(s),
         Writing::Paste => {
             s.composer.paste = true;
             return;
@@ -168,19 +174,18 @@ pub fn send_prompt(s: &mut State) {
         } else {
             s.now_ms
         };
-        let sent = if let Some(e) = s.reading.edit {
-            branch_off(s, e, &prompt)
-        } else {
-            s.stage
-                .submit(s.current, prompt.clone(), s.setup.clone(), stamp, false)
+        let Some(id) = s
+            .stage
+            .submit(s.current, prompt.clone(), s.setup.clone(), stamp, false)
+        else {
+            return;
         };
-        let Some(id) = sent else { return };
-        s.reading.edit = None;
         if !s.sending.background || s.current.is_some() {
             s.current = Some(id);
             s.git.own = false
         }
         s.page.last_folder.clone_from(&s.setup.folder);
+        s.setup.workflow.clear();
         if s.current != Some(id) || s.stage.plans.get(&id) != Some(&prompt) {
             s.composer.clear()
         }

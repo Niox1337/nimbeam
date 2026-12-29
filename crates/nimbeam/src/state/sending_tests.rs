@@ -1,3 +1,4 @@
+use super::host::files_copied;
 use super::test_helper::*;
 use super::*;
 #[test]
@@ -46,7 +47,7 @@ fn moving_queued_prompts_during_a_turn_preserves_tickets_and_delivery_order() ->
     s.update(Msg::Prompt(PromptMsg::Move(7, 8, Some(11))));
     assert_eq!(s.stage.threads[0].queue[2].id, 8);
     s.update(Msg::Prompt(PromptMsg::Move(7, 8, None)));
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     s.stage.threads = load(dir);
     assert_eq!(
         s.stage
@@ -76,7 +77,7 @@ fn moving_queued_prompts_during_a_turn_preserves_tickets_and_delivery_order() ->
     Ok(())
 }
 #[test]
-fn editing_the_queue_preserves_its_setup_and_the_drafts_branch_point() {
+fn editing_the_queue_preserves_its_setup_and_the_draft() {
     let mut s = sample();
     s.installed = vec![Agent::Claude];
     s.settings.agents = s.installed.clone();
@@ -102,7 +103,7 @@ fn editing_the_queue_preserves_its_setup_and_the_drafts_branch_point() {
             s.current
         )
     }
-    s.update(Msg::Read(Read::Edit(1)));
+    s.composer.show("first");
     s.composer.add_files(["/draft".into()]);
     s.update(Msg::Compose(Writing::Take(2)));
     assert_eq!(s.composer.text(), "item 2");
@@ -123,10 +124,6 @@ fn editing_the_queue_preserves_its_setup_and_the_drafts_branch_point() {
     s.update(Msg::Open(7));
     assert_eq!(s.composer.text(), "first");
     assert_eq!(s.composer.files, ["/draft"]);
-    assert_eq!(s.reading.edit, Some(1));
-    s.update(Msg::Send);
-    assert_ne!(s.current, Some(7));
-    assert!(s.stage.jobs[0].prompt.ends_with("first\n/draft"));
 }
 #[test]
 fn background_send_keeps_the_folder_and_the_next_draft_in_the_timeline() {
@@ -160,4 +157,78 @@ fn background_send_keeps_the_folder_and_the_next_draft_in_the_timeline() {
     s.update(Msg::Prompt(PromptMsg::Background));
     assert_eq!(s.current, Some(5));
     assert_eq!(s.stage.threads[0].queue[0].prompt.text, "next");
+}
+#[test]
+fn a_running_thread_is_saved_every_half_minute() -> Result {
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    let second = 1_000_000_000;
+    let mut s = sample();
+    save(dir, &s.stage.threads[0])?;
+    s.stage.heard_ns.insert(7, second);
+    keep_running(&mut s, dir, second);
+    s.stage
+        .hear(seat(7), Event::Delta("Half a sentence".into()));
+    s.stage.heard_ns.insert(7, 2 * second);
+    keep_running(&mut s, dir, 30 * second);
+    assert_eq!(load(dir)[0].entry_count(), 1);
+    assert!(
+        s.due_ms(30 * second)
+            .is_some_and(|at| at <= s.now_ms + 1000)
+    );
+    keep_running(&mut s, dir, 31 * second);
+    finish_saves(dir, None);
+    let saved = &mut load(dir)[0];
+    saved.read_entries(dir)?;
+    assert_eq!(saved.entries[1].text, "Half a sentence");
+    assert!(!saved.entries[1].open);
+    // Nothing is written while the agent is silent.
+    fs::remove_file(format!("{dir}/7.json"))?;
+    keep_running(&mut s, dir, 90 * second);
+    finish_saves(dir, None);
+    assert!(load(dir).is_empty());
+    Ok(())
+}
+#[test]
+fn a_failed_save_is_tried_again() -> Result {
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    let blocked = &format!("{}/blocked", temp.0);
+    fs::write(blocked, "file")?;
+    let mut s = sample();
+    s.stage.saves.push(7);
+    keep_now(&mut s, blocked);
+    keep_running(&mut s, blocked, 1);
+    assert!(!save_all(&mut s, blocked) && s.due_ms(1).is_some());
+    keep_running(&mut s, dir, KEEP_NS);
+    assert!(load(dir).is_empty());
+    keep_running(&mut s, dir, KEEP_NS + 1);
+    keep_now(&mut s, dir);
+    assert_eq!(load(dir)[0].id, 7);
+    assert!(s.unsaved.is_empty());
+    Ok(())
+}
+#[test]
+fn a_prompt_whose_files_were_copied_goes_out_as_it_was_sent() {
+    let mut s = sample();
+    let copying = || Copying {
+        folder: "/work".into(),
+        thread: Some(7),
+        background: false,
+        prompt: Prompt {
+            text: "one".into(),
+            files: vec!["/a".into()],
+            from: None,
+        },
+    };
+    s.composer.show("two");
+    s.composer.files = vec!["/a".into(), "/b".into()];
+    files_copied(&mut s, copying(), Err("a".into()));
+    assert!(s.stage.jobs.is_empty() && s.composer.text() == "one\ntwo");
+    s.composer.show("one two");
+    let copied = vec![("/a".to_owned(), "/host/a".to_owned())];
+    files_copied(&mut s, copying(), Ok(copied));
+    assert!(s.stage.jobs[0].prompt.ends_with("one\n/host/a"));
+    assert_eq!(s.composer.text(), "two");
+    assert_eq!(s.composer.files, ["/b"]);
 }

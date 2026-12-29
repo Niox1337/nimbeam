@@ -12,6 +12,7 @@ impl Composer {
         Prompt {
             text: self.field.clone(),
             files: self.files.clone(),
+            from: None,
         }
     }
     pub fn has_prompt(&self) -> bool {
@@ -36,7 +37,6 @@ impl State {
         let mut saved = SavedPrompt {
             thread: self.current,
             prompt: self.composer.prompt(),
-            edit: self.reading.edit,
             revision: self.sending.revision.clone(),
             ..Default::default()
         };
@@ -50,7 +50,6 @@ impl State {
     fn recall(&mut self, thread: Option<u64>) {
         self.composer.clear();
         self.git.own = false;
-        self.reading.edit = None;
         self.sending.revision = None;
         let drafts = &mut self.composer.drafts.saved;
         let Some(k) = drafts.iter().position(|d| {
@@ -60,6 +59,8 @@ impl State {
         };
         let saved = drafts.remove(k);
         if thread.is_none() {
+            self.project.chosen = true;
+            self.project.mode_chosen = true;
             if let Some(setup) = saved.setup {
                 self.setup = setup
             }
@@ -67,9 +68,9 @@ impl State {
                 .mode
                 .unwrap_or(self.setup.mode)
                 .allowed(self.settings.prefs.allow_bypass);
-            self.git.own = saved.own
+            self.git.own = saved.own;
+            self.take_only_agent()
         }
-        self.reading.edit = saved.edit;
         self.sending.revision = saved.revision;
         self.composer.show(saved.prompt.text);
         self.composer.files = saved.prompt.files
@@ -99,6 +100,7 @@ impl State {
             self.setup.folder.clone_from(&d.folder)
         }
         self.lead_with_most_used();
+        self.project_defaults();
         self.recall(None)
     }
     pub fn choose_draft(&mut self, folder: &str) {
@@ -110,8 +112,8 @@ impl State {
             self.setup.folder = folder.into();
             self.recall(None)
         } else {
-            self.setup.folder = folder.into();
-            self.git.own = false
+            self.git.own = false;
+            self.enter_project(folder)
         }
         self.composer.drafts.dirty = true
     }

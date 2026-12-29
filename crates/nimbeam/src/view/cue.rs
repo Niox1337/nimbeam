@@ -10,8 +10,6 @@ use nimbeam_core::{
     headline,
 };
 
-const CUE_W: f32 = 312.;
-
 /// Draws the cue clock button in the composer bar and the cue schedule popup.
 pub fn cue_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let ready = s.ready() && s.git.first.is_none();
@@ -20,14 +18,15 @@ pub fn cue_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
         on(s, r, || Msg::Cue(CueMsg::Open));
         r.rect()
     } else {
-        let (_, r) = ui.row().size(28, 26).center().children_with_response(|ui| {
-            symbol(ui, look, "clock", 15., OFF);
-        });
+        let r = ui
+            .row()
+            .disabled(true)
+            .children(|ui| toggle(ui, look, "clock", "Cue", false, OFF));
         r.rect()
     };
     if s.cue.open {
-        let at = right_aligned(at, CUE_W);
-        menu_at(ui, s, look, at, CUE_W, |ui| cue_popup(ui, s, look));
+        let at = right_aligned(at, METER_W);
+        menu_at(ui, s, look, at, METER_W, |ui| cue_popup(ui, s, look));
     }
 }
 
@@ -45,6 +44,12 @@ fn cue_option(
         format!("{label} {detail}")
     };
     let r = menu_row(ui, look, false).children(|ui| {
+        let icon = match choice {
+            CueChoice::After(_) => "arrow.turn.down.right",
+            CueChoice::Reset(_) => "arrow.clockwise",
+            _ => "clock",
+        };
+        menu_mark(ui, look, icon, SOFT);
         menu_text(ui, look, label, INK, Face::Regular);
         if !detail.is_empty() {
             caption(ui, look, detail, 12., Face::Regular, SOFT);
@@ -70,6 +75,7 @@ fn custom_time(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .gap(8)
         .items_center()
         .children(|ui| {
+            menu_mark(ui, look, "pencil", SOFT);
             let mut own = s.cue.field.clone();
             let f = look.font(13., Face::Regular, false);
             let theme = cpui::Theme {
@@ -86,6 +92,7 @@ fn custom_time(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .items_center()
                 .rounded(look.radius(6.))
                 .border(1, look.color(LINE))
+                .focus_within(|s| s.ring(1, look.color(ACCENT)))
                 .bg(look.color(MIST))
                 .children(|ui| {
                     ui.with_theme(theme, |ui| {
@@ -110,7 +117,12 @@ fn custom_time(ui: &mut Ui<'_>, s: &State, look: &Look) {
             }
             if let Some(ms) = at {
                 let when = cue_label(cue_day(ms, s.cue.repeat), s.cue.local);
-                caption(ui, look, &when, 12., Face::Regular, SOFT).w_fill();
+                let shown = if when == s.cue.field.trim() {
+                    ""
+                } else {
+                    &when
+                };
+                caption(ui, look, shown, 12., Face::Regular, SOFT).w_fill();
                 let r = icon_button(ui, look, "checkmark", &format!("Cue at {when}"));
                 on(s, r, || Msg::Cue(CueMsg::Choose(CueChoice::Custom)));
             }
@@ -126,21 +138,7 @@ fn cue_repeat(
     selected: Repetition,
 ) {
     let on_repeat = repeat == selected;
-    let r = menu_item(ui, look, on_repeat, 0.)
-        .w_fill()
-        .h(26)
-        .center()
-        .children(|ui| {
-            caption(
-                ui,
-                look,
-                label,
-                12.,
-                Face::Medium,
-                if on_repeat { INK } else { SOFT },
-            );
-            action(ui, label, on_repeat, 26.)
-        });
+    let r = super::menus::segment(ui, look, label, label, on_repeat);
     on(s, r, || Msg::Cue(CueMsg::Repeat(repeat)));
 }
 
@@ -167,6 +165,7 @@ fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
             continue;
         }
         if first {
+            menu_rule(ui, look);
             ui.row().w_fill().h(26).px(8).items_center().children(|ui| {
                 caption(ui, look, "When a thread ends", 12., Face::Medium, FAINT)
                     .aria_role(cpui::accesskit::Role::Heading);
@@ -191,9 +190,8 @@ fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         });
 }
 
-/// Draws a single scheduled cue row above the composer.
-pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
-    let text = headline(&c.prompt.request(), 100);
+/// When a cue starts, and how to show it. `time` is the text for a time that is set.
+fn cue_when(s: &State, thread: u64, c: &Cue, time: String) -> (String, Tone) {
     let mut when = match c.trigger {
         Trigger::After(id) => s.stage.find(id).map_or_else(
             || "Waiting".into(),
@@ -207,7 +205,7 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
             }
         }
         Trigger::Missed(_) => "Missed".into(),
-        _ => s.cue.labels.get(&c.id).cloned().unwrap_or_default(),
+        _ => time,
     };
     if c.repeat == Repetition::Daily {
         when.push_str(" · Daily");
@@ -215,11 +213,68 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
     if c.repeat == Repetition::Weekdays {
         when.push_str(" · Weekdays");
     }
-    let tone = if matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_)) {
+    let tone = if matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_))
+        && !s.project.preparing(thread)
+    {
         FAULT
     } else {
         SOFT
     };
+    (when, tone)
+}
+
+/// Every cue of every thread, and a way to add one.
+pub fn routine_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let now = cue_local(s.now_ms);
+    let cues = s.stage.threads.iter();
+    for (t, c) in cues.flat_map(|t| t.cues.iter().map(move |c| (t, c))) {
+        let time = match c.trigger {
+            Trigger::Instant(ms) => cue_label(cue_local(ms), now),
+            Trigger::Local(ms) => cue_label(ms, now),
+            _ => String::new(),
+        };
+        let (when, tone) = cue_when(s, t.id, c, time);
+        let text = headline(&c.prompt.request(), 100);
+        ui.key((t.id, c.id), |ui| {
+            let row = menu_row(ui, look, false).h(48);
+            row.children(|ui| {
+                let r = action(ui, &format!("Open {}, {text}, {when}", t.title), false, 48.);
+                on(s, r, || Msg::Open(t.id));
+                super::menus::mark_slot(ui, |ui| {
+                    face(ui, s, look, c.setup.conductor, 18.);
+                });
+                ui.column().w_fill().children(|ui| {
+                    caption(ui, look, &text, 13., Face::Regular, INK).w_fill();
+                    caption(ui, look, &t.title, 12., Face::Regular, FAINT).w_fill();
+                });
+                ui.row().max_w(180).children(|ui| {
+                    caption(ui, look, &when, 12., Face::Medium, tone);
+                });
+                let r = reveal_actions(ui, r.hovered() || r.focused())
+                    .children(|ui| icon_button(ui, look, "xmark", "Remove routine"));
+                on(s, r, || {
+                    Msg::Cue(CueMsg::Item {
+                        thread: t.id,
+                        id: c.id,
+                        action: CueAction::Remove,
+                    })
+                })
+            })
+        })
+    }
+    let r = add_item(ui, look, "New routine");
+    on(s, r, || Msg::New);
+    ui.row().w_fill().px(8).children(|ui| {
+        let text = "Write a prompt, then choose a time with the clock beside the send button.";
+        ink(ui, look, text, 12., Face::Regular, FAINT, false).w_fill();
+    });
+}
+
+/// Draws a single scheduled cue row above the composer.
+pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
+    let text = headline(&c.prompt.request(), 100);
+    let time = s.cue.labels.get(&c.id).cloned().unwrap_or_default();
+    let (when, tone) = cue_when(s, thread, c, time);
     let alpha = arriving(ui);
     ui.key(c.id, |ui| {
         ui.row()
@@ -247,21 +302,23 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
                         action: CueAction::Take,
                     })
                 });
-                let send = icon_button(ui, look, "arrow.up", "Send now");
-                on(s, send, || {
-                    Msg::Cue(CueMsg::Item {
-                        thread,
-                        id: c.id,
-                        action: CueAction::Send,
-                    })
-                });
-                let remove = icon_button(ui, look, "xmark", "Remove cue");
-                on(s, remove, || {
-                    Msg::Cue(CueMsg::Item {
-                        thread,
-                        id: c.id,
-                        action: CueAction::Remove,
-                    })
+                reveal_actions(ui, take.hovered() || take.focused()).children(|ui| {
+                    let send = icon_button(ui, look, "arrow.up", "Send now");
+                    on(s, send, || {
+                        Msg::Cue(CueMsg::Item {
+                            thread,
+                            id: c.id,
+                            action: CueAction::Send,
+                        })
+                    });
+                    let remove = icon_button(ui, look, "xmark", "Remove cue");
+                    on(s, remove, || {
+                        Msg::Cue(CueMsg::Item {
+                            thread,
+                            id: c.id,
+                            action: CueAction::Remove,
+                        })
+                    });
                 });
             });
     });
@@ -363,10 +420,10 @@ pub fn plan_button(ui: &mut Ui<'_>, s: &State, look: &Look, plan: &[PlanStep]) {
         let at = right_aligned(r.rect(), METER_W);
         menu_at(ui, s, look, at, METER_W, |ui| {
             for (k, step) in plan.iter().enumerate() {
-                let (mark, tone) = match step.status {
-                    PlanStatus::Completed => ("checkmark.square.fill", SOFT),
-                    PlanStatus::InProgress => ("ellipsis", ACCENT),
-                    PlanStatus::Pending => ("square", SOFT),
+                let (mark, tone, state) = match step.status {
+                    PlanStatus::Completed => ("checkmark.square.fill", SOFT, "Done"),
+                    PlanStatus::InProgress => ("ellipsis", ACCENT, "In progress"),
+                    PlanStatus::Pending => ("square", SOFT, "Open"),
                 };
                 let text_tone = if step.status == PlanStatus::Completed {
                     SOFT
@@ -383,6 +440,7 @@ pub fn plan_button(ui: &mut Ui<'_>, s: &State, look: &Look, plan: &[PlanStep]) {
                         .children(|ui| {
                             menu_mark(ui, look, mark, tone);
                             ink(ui, look, &step.text, 13., Face::Regular, text_tone, false)
+                                .aria_label(format!("{}, {state}", step.text))
                                 .w_fill();
                         });
                 });

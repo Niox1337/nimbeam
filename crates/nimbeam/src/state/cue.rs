@@ -164,7 +164,7 @@ pub fn cue_work(s: &mut State, dir: &str) -> bool {
             let Some(i) = s.stage.find(thread) else {
                 return false;
             };
-            if s.current != Some(thread) {
+            if s.current != Some(thread) && action != CueAction::Remove {
                 return false;
             }
             if let Some(k) = s.stage.threads[i].cues.iter().position(|c| c.id == id) {
@@ -175,7 +175,7 @@ pub fn cue_work(s: &mut State, dir: &str) -> bool {
     }
     true
 }
-fn add_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) -> bool {
+pub fn add_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) -> bool {
     let t = &mut s.stage.threads[i];
     c.id = t.cue_id(s.now_ms);
     t.cues.push(c);
@@ -192,7 +192,6 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
         .is_none_or(|w| s.current.is_none() && s.setup.folder == w.origin);
     let unchanged = here && c.prompt.text == s.composer.field && c.prompt.files == s.composer.files;
     if copy.is_none()
-        && s.reading.edit.is_none()
         && let Some(i) = s.at()
     {
         if !add_cue(s, dir, i, c) {
@@ -203,28 +202,26 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
         if let Some(w) = &copy {
             c.setup.folder.clone_from(&w.path)
         }
+        let mut held = None;
+        if let Some(w) = &copy
+            && let Some(command) = s.setup_command(&w.origin)
+        {
+            held = Some(CopySetup {
+                thread: id,
+                command,
+                origin: w.origin.clone(),
+                cue: Some((c.id, Trigger::Waiting)),
+                step: SetupStep::New,
+            })
+        }
         let mut t = Thread::new(id, headline(&c.prompt.request(), 60), c.setup.clone());
         t.worktree = copy;
-        if here
-            && let Some(e) = s.reading.edit
-            && let Some(i) = s.at()
-        {
-            let Some(earlier) = s.stage.threads[i].entries.get(..e as usize) else {
-                return;
-            };
-            t.entries = earlier.to_vec();
-            for item in &mut t.entries {
-                item.checkpoint = 0
-            }
-            if t.entries.iter().any(|e| e.kind == EntryKind::Score) {
-                t.score = s.stage.threads[i].score.clone()
-            }
-        }
         t.cues.push(c);
         if save(dir, &t).is_err() {
             s.notice = format!("The cue could not be saved in {}.", t.folder);
             return;
         }
+        s.project.copies.extend(held);
         if here {
             s.setup = t.setup();
             s.page.last_folder = t.home().into();
@@ -247,7 +244,8 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
     }
 }
 fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
-    if action == CueAction::Send && s.git.thread == s.current {
+    let id = s.stage.threads[i].id;
+    if action == CueAction::Send && (s.git.thread == s.current || s.project.preparing(id)) {
         s.notice = "Wait for the folder to be ready.".into();
         return;
     }

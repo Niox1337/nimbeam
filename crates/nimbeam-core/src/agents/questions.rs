@@ -6,12 +6,15 @@ pub struct OptionRow {
     pub label: String,
     pub(crate) value: String,
     pub description: String,
+    /// What the option would lead to, as plain text.
+    pub preview: String,
 }
 
 /// The draft belongs to the request until it is answered or withdrawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Enquiry {
     pub id: String,
+    pub header: String,
     pub text: String,
     pub multiple: bool,
     pub custom: bool,
@@ -19,7 +22,7 @@ pub struct Enquiry {
     pub selected: Vec<usize>,
     pub own: String,
     pub kind: String,
-    pub(crate) required: bool,
+    pub required: bool,
     pub(crate) valid: bool,
     pub(crate) bounds: serde_json::Value,
 }
@@ -28,6 +31,7 @@ impl Default for Enquiry {
     fn default() -> Self {
         Self {
             id: Default::default(),
+            header: Default::default(),
             text: Default::default(),
             multiple: Default::default(),
             custom: true,
@@ -70,12 +74,14 @@ pub(crate) fn enquiries(input: &Value, agent: Agent) -> Vec<Enquiry> {
             .map(|option| OptionRow {
                 label: text_at(option, "label").into(),
                 description: text_at(option, "description").into(),
+                preview: text_at(option, "preview").into(),
                 ..Default::default()
             })
             .collect();
         let custom = agent == Agent::Claude || options.is_empty() || flag_at(item, "isOther");
         questions.push(Enquiry {
             id: id.into(),
+            header: text_at(item, "header").into(),
             text: text.into(),
             multiple: agent == Agent::Claude && flag_at(item, "multiSelect"),
             custom,
@@ -110,7 +116,32 @@ pub(crate) fn pi_question(v: &Value, id: &str) -> Event {
     })
 }
 
+impl Ask {
+    /// Whether choosing an option answers the whole request.
+    pub fn takes_one_choice(&self) -> bool {
+        matches!(&self.questions[..], [q] if !q.multiple && !q.options.is_empty())
+    }
+}
+
 impl Enquiry {
+    pub fn is_blank(&self) -> bool {
+        self.selected.is_empty() && self.own.trim().is_empty()
+    }
+
+    /// The labels of the chosen options and the text of the user.
+    fn values(&self) -> Option<Vec<&str>> {
+        if !self.ready() {
+            return None;
+        }
+        let labels = self.selected.iter();
+        let labels = labels.map(|&i| Some(self.options.get(i)?.label.as_str()));
+        let mut values = labels.collect::<Option<Vec<_>>>()?;
+        if !self.own.trim().is_empty() {
+            values.push(&self.own)
+        }
+        Some(values)
+    }
+
     pub fn choose(&mut self, at: usize) {
         if at >= self.options.len() {
             return;
@@ -146,7 +177,7 @@ impl Enquiry {
         if !self.kind.is_empty() {
             self.valid
         } else {
-            !self.selected.is_empty() || !self.own.trim().is_empty()
+            !self.is_blank()
         }
     }
 }
@@ -157,16 +188,7 @@ fn question_line(agent: Agent, ask: &Ask) -> Option<String> {
     }
     let mut answers = serde_json::Map::new();
     for q in &ask.questions {
-        if !q.ready() {
-            return None;
-        }
-        let mut values = Vec::new();
-        for &i in &q.selected {
-            values.push(q.options.get(i)?.label.as_str())
-        }
-        if !q.own.trim().is_empty() {
-            values.push(&q.own)
-        }
+        let values = q.values()?;
         if agent == Agent::Pi {
             return Some(format!(
                 "{{\"type\":\"extension_ui_response\",\"id\":{},\"value\":{}}}\n",
@@ -219,6 +241,16 @@ impl Stage {
         let ask = &question.ask;
         if question.seat != seat || ask.id != id {
             return false;
+        }
+        if ask.service {
+            let values = ask.questions.first().and_then(Enquiry::values);
+            let Some(values) = values.filter(|_| action == FormAction::Accept) else {
+                return false;
+            };
+            self.service_answers
+                .push((id.into(), Some(values.join("\n"))));
+            self.questions.remove(k);
+            return true;
         }
         let line = if action != FormAction::Accept {
             if !ask.form {

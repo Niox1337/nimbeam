@@ -84,6 +84,9 @@ pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
     let jobs = s.stage.jobs.len();
     let saves = s.stage.saves.len();
     let before = s.stage.threads[i].clone();
+    if c.prompt.from.is_some() {
+        c.setup = before.setup()
+    }
     c.setup.folder.clone_from(&before.folder);
     if s.stage
         .submit(Some(id), c.prompt.clone(), c.setup.clone(), s.now_ms, true)
@@ -97,6 +100,7 @@ pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
             return;
         }
         s.stage.jobs.truncate(jobs);
+        s.stage.preparations.retain(|w| w.thread != id);
         s.stage.threads[i] = before;
         s.notice = "The cue could not be saved. Nothing was sent.".into()
     } else {
@@ -131,19 +135,26 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
         s.cue.reset = reset
     }
     s.cue.local = local;
-    if let Some(c) = s.git.first.as_mut().and_then(|w| w.cue.as_mut())
-        && let Trigger::After(thread) = c.trigger
-        && !s.stage.busy(thread)
+    let first = s.git.first.as_mut().and_then(|w| w.cue.as_mut());
+    let held = s.project.copies.iter_mut().filter_map(|c| c.cue.as_mut());
+    for trigger in first
+        .map(|c| &mut c.trigger)
+        .into_iter()
+        .chain(held.map(|c| &mut c.1))
     {
-        c.trigger = if s
-            .stage
-            .news
-            .iter()
-            .any(|&(id, n)| id == thread && matches!(n, News::Finished | News::Ready))
+        if let Trigger::After(thread) = *trigger
+            && !s.stage.goes_on(thread)
         {
-            Trigger::Instant(s.now_ms)
-        } else {
-            Trigger::Waiting
+            *trigger = if s
+                .stage
+                .news
+                .iter()
+                .any(|&(id, n)| id == thread && matches!(n, News::Finished | News::Ready))
+            {
+                Trigger::Instant(s.now_ms)
+            } else {
+                Trigger::Waiting
+            }
         }
     }
     for i in 0..s.stage.threads.len() {
@@ -170,7 +181,7 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
                 Trigger::Instant(ms) => cue_local(ms),
                 Trigger::Local(ms) => ms,
                 Trigger::After(thread) => {
-                    if !s.stage.busy(thread) {
+                    if !s.stage.goes_on(thread) {
                         s.stage.threads[i].cues[k].trigger = Trigger::Waiting;
                         s.stage.saves.push(id);
                         changed = true
@@ -184,7 +195,8 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
                 Trigger::Instant(ms) if at == first => ms,
                 _ => cue_instant(at),
             };
-            if due <= s.now_ms && !s.finding && s.git.thread != Some(id) {
+            if due <= s.now_ms && !s.finding && s.git.thread != Some(id) && !s.project.preparing(id)
+            {
                 if s.now_ms - due < 600000 && !ensure_entries(s, dir, i) {
                     s.stage.threads[i].cues[k].trigger = Trigger::Waiting;
                     s.stage.news.push((id, News::Failed));

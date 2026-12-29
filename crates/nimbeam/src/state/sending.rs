@@ -2,9 +2,19 @@ use super::*;
 #[derive(Default)]
 pub struct Sending {
     pub background: bool,
+    /// The prompt whose files go to the host of its folder first.
+    pub copy: Option<Copying>,
     pub revision: Option<Revision>,
     pub drag: Option<QueueDrag>,
     pub reveal: Option<u64>,
+}
+/// A prompt on its way to a host, with its folder, its thread and whether it is sent in the
+/// background.
+pub struct Copying {
+    pub folder: String,
+    pub thread: Option<u64>,
+    pub background: bool,
+    pub prompt: Prompt,
 }
 #[derive(Default)]
 pub struct QueueDrag {
@@ -142,7 +152,6 @@ pub fn edit_queued(s: &mut State, ticket: u64) {
         s.sending.revision = Some(Revision {
             ticket,
             draft: s.composer.prompt(),
-            edit: s.reading.edit.take(),
         });
         s.stage.prompts.editing.insert(t.id, ticket);
         s.composer.show(&item.prompt.text);
@@ -169,7 +178,6 @@ pub fn finish_revision(s: &mut State, save: bool) {
     s.stage.prompts.editing.remove(&id);
     s.composer.show(r.draft.text);
     s.composer.files = r.draft.files;
-    s.reading.edit = r.edit;
     s.composer.drafts.dirty = true
 }
 impl State {
@@ -187,7 +195,7 @@ impl State {
 }
 pub fn after_send(s: &State) -> Option<u64> {
     let current = s.current?;
-    let (rows, _) = timeline(s);
+    let rows = timeline(s);
     let start = rows
         .iter()
         .position(|&i| s.stage.threads[i].id == current)

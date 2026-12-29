@@ -1,4 +1,5 @@
 use super::*;
+use nimbeam_core::Template;
 #[derive(Default)]
 pub struct Mentions {
     pub start: Option<usize>,
@@ -6,6 +7,7 @@ pub struct Mentions {
     pub matches: Vec<usize>,
     pub files: Vec<String>,
     pub commands: Vec<Slash>,
+    pub templates: Vec<Template>,
     pub folder: String,
     pub loading: bool,
 }
@@ -16,10 +18,15 @@ impl Mentions {
         self.matches.clear();
         self.files.clear();
         self.commands.clear();
+        self.templates.clear();
         self.folder.clear()
     }
+    /// Whether commands or saved prompts are listed instead of files.
+    pub fn slash(&self) -> bool {
+        !self.commands.is_empty() || !self.templates.is_empty()
+    }
     pub fn count(&self) -> usize {
-        self.matches.len() + self.commands.len()
+        self.matches.len() + self.commands.len() + self.templates.len()
     }
     pub fn step(&mut self, down: bool) {
         let n = self.count();
@@ -85,6 +92,7 @@ impl Composer {
     pub fn match_files(&mut self) {
         let m = &mut self.mentions;
         m.commands.clear();
+        m.templates.clear();
         let end = self.selection.end;
         let Some(prefix) = self.field.get(..end) else {
             m.close();
@@ -123,6 +131,12 @@ impl Composer {
             self.replace(0..end, &format!("/{} ", item.name));
             return;
         }
+        let own = at.checked_sub(self.mentions.commands.len());
+        if let Some(t) = own.and_then(|at| self.mentions.templates.get(at)) {
+            let text = t.text.clone();
+            self.insert_template(&text);
+            return;
+        }
         let Some(start) = self.mentions.start else {
             return;
         };
@@ -146,100 +160,6 @@ impl Composer {
 pub struct Listing {
     pub folder: String,
     pub files: Option<Vec<String>>,
-}
-fn git_files(folder: &str) -> Option<Vec<String>> {
-    use std::{
-        io::Read,
-        process::{Command, Stdio},
-        sync::mpsc,
-        time::Duration,
-    };
-    let mut command = Command::new("git");
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-    );
-    let mut child = command
-        .args(["ls-files", "-co", "--exclude-standard", "-z"])
-        .current_dir(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let pipe = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
-    let reader = std::thread::Builder::new().spawn(move || {
-        let mut buf = vec![];
-        let read = pipe.take(8388609).read_to_end(&mut buf);
-        let _ = tx.send(read.map(|_| buf));
-    });
-    let data = if reader.is_ok() {
-        rx.recv_timeout(Duration::from_secs(3))
-            .ok()
-            .and_then(Result::ok)
-    } else {
-        None
-    };
-    let truncated = data.as_ref().is_some_and(|b| b.len() > 8388608);
-    if data.is_none() || truncated {
-        let _ = child.kill();
-    }
-    let status = child.wait().ok()?;
-    if !status.success() && !truncated {
-        return None;
-    }
-    let mut data = data?;
-    data.truncate(8388608);
-    Some(
-        data.split_inclusive(|&b| b == 0)
-            .filter_map(|p| std::str::from_utf8(p.strip_suffix(&[0])?).ok())
-            .filter(|p| !p.is_empty() && !p.contains('\n'))
-            .map(String::from)
-            .collect(),
-    )
-}
-pub fn list_files(folder: String) -> Listing {
-    let files = git_files(&folder).or_else(|| walk_files(&folder));
-    Listing { folder, files }
-}
-fn walk_files(folder: &str) -> Option<Vec<String>> {
-    let mut dirs = VecDeque::from([String::new()]);
-    let mut files = vec![];
-    let mut left = 12000;
-    for k in 0..512 {
-        let Some(prefix) = dirs.pop_front() else {
-            break;
-        };
-        let Ok(entries) = fs::read_dir(format!("{folder}/{prefix}")) else {
-            if k == 0 {
-                return None;
-            }
-            continue;
-        };
-        for entry in entries.flatten() {
-            if left == 0 {
-                return Some(files);
-            }
-            left -= 1;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name == ".git" || name.contains('\n') {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                dirs.push_back(format!("{prefix}{name}/"))
-            } else if kind.is_file() {
-                files.push(format!("{prefix}{name}"))
-            }
-        }
-    }
-    Some(files)
 }
 pub fn listings(
     s: &mut State,
@@ -268,7 +188,8 @@ pub fn listings(
     let folder = s.setup.folder.clone();
     m.loading = std::thread::Builder::new()
         .spawn(move || {
-            if tx.send(list_files(folder)).is_ok() {
+            let files = nimbeam_core::list_files(&folder);
+            if tx.send(Listing { folder, files }).is_ok() {
                 wake()
             }
         })

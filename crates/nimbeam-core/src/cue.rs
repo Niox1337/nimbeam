@@ -172,8 +172,29 @@ impl Thread {
     }
 }
 
+impl Thread {
+    /// Whether the last thing in the thread is a plan that has not been carried out.
+    fn plan_waits(&self) -> bool {
+        let last = self.entries.iter().rfind(|e| e.kind != EntryKind::Step);
+        let shown = if self.away.is_some() {
+            self.run.is_none()
+        } else {
+            last.is_some_and(|e| e.kind == EntryKind::Score)
+        };
+        shown && self.workflow.is_empty() && !self.score.is_empty() && !all_done(&self.score)
+    }
+}
+
+impl Stage {
+    /// Whether a thread runs or has a plan that waits for the user.
+    pub fn goes_on(&self, id: u64) -> bool {
+        self.busy(id) || self.find(id).is_some_and(|i| self.threads[i].plan_waits())
+    }
+}
+
 pub(crate) fn finish_cues(g: &mut Stage, id: u64, outcome: Outcome) {
-    if outcome == Outcome::Done && g.busy(id) {
+    let goes_on = g.goes_on(id);
+    if outcome == Outcome::Done && goes_on {
         return;
     }
     for t in &mut g.threads {
@@ -181,7 +202,12 @@ pub(crate) fn finish_cues(g: &mut Stage, id: u64, outcome: Outcome) {
             if c.trigger != Trigger::After(id) {
                 continue;
             }
-            c.trigger = if outcome == Outcome::Done {
+            // An agent that waits for a thread also hears of a failure.
+            let told = c.prompt.from.is_some() && outcome == Outcome::Failed;
+            if told && goes_on {
+                continue;
+            }
+            c.trigger = if told || outcome == Outcome::Done {
                 Trigger::Instant(g.usage.now_ms)
             } else {
                 Trigger::Waiting

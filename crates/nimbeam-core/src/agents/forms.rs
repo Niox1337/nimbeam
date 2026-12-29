@@ -14,16 +14,23 @@ pub(crate) fn acp_elicit(v: &Value, id: &str, job: &Job, out: &mut Vec<Event>) {
     if !v["id"].is_string() && v["id"].as_i64().is_none() {
         return;
     }
+    let event = form_event(&v["params"], id, job);
+    let declined = matches!(event, Event::Send(_));
+    out.push(event);
+    if declined {
+        out.push(Event::Step("Unsupported form declined.".into()));
+    }
+}
+
+/// Asks the user to fill in a form, or declines one that cannot be shown.
+pub(crate) fn form_event(params: &Value, id: &str, job: &Job) -> Event {
     if id.len() <= 1024
-        && let Some(params) = v.get("params")
         && encode(params).len() <= 65536
         && let Some(ask) = form_ask(params, id, job)
     {
-        out.push(Event::Ask(ask))
-    } else {
-        out.push(Event::Send(form_reply(id, "decline", "")));
-        out.push(Event::Step("Unsupported form declined.".into()));
+        return Event::Ask(ask);
     }
+    Event::Send(form_reply(id, "decline", ""))
 }
 
 fn form_keys(v: &Value, allowed: &[&str]) -> bool {
@@ -141,6 +148,7 @@ fn form_options(v: &Value, titled: &str) -> Option<Vec<OptionRow>> {
             label: label.into(),
             value: value.into(),
             description: text_at(opt, "description").into(),
+            ..Default::default()
         });
     }
     Some(rows)
