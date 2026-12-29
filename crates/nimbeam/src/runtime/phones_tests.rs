@@ -1,0 +1,200 @@
+use super::*;
+use crate::{Msg, PairedPhone, PhonesMsg, State};
+use nimbeam_core::{Ask, Event, Outcome as End, Seat};
+use nimbeam_link::*;
+
+struct Desk {
+    s: State,
+    work: PhoneWork,
+    offer: Offer,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let mut s = crate::state::test_helper::sample();
+        s.phones.list.push(PairedPhone {
+            key: "phone".into(),
+            ..PairedPhone::default()
+        });
+        let setup = Setup {
+            agent: s.setup.lead().key().to_string(),
+            folder: s.setup.folder.clone(),
+            ..Setup::default()
+        };
+        let offer = Offer {
+            projects: vec![Project {
+                folder: setup.folder.clone(),
+                setup: setup.clone(),
+                ..Project::default()
+            }],
+            agents: vec![Agent {
+                id: setup.agent,
+                modes: vec![Mode::Ask],
+                ..Agent::default()
+            }],
+            ..Offer::default()
+        };
+        Self {
+            s,
+            work: PhoneWork::default(),
+            offer,
+        }
+    }
+
+    fn call(&mut self, id: &str, action: Option<Action>) -> Option<Outcome> {
+        let notify: Notify = std::sync::Arc::new(|| {});
+        self.work.action(
+            &mut self.s,
+            phones::Call {
+                phone: "phone",
+                id,
+                dir: "",
+                offer: &self.offer,
+                notify: &notify,
+            },
+            action,
+        )
+    }
+
+    fn act(&mut self, id: &str, action: Action) -> Outcome {
+        self.call(id, Some(action)).unwrap()
+    }
+
+    fn card(&mut self) -> Card {
+        let row = self.work.rows(&self.s).remove(0);
+        let Some(Some(Update::Page {
+            ask: Some(card), ..
+        })) = self
+            .work
+            .page(&mut self.s, "", 7, 20, &mut phones::Page::default())
+        else {
+            panic!("missing request")
+        };
+        assert_eq!(row.ask.as_deref(), Some(card.as_ref()));
+        *card
+    }
+    fn allow(&mut self, id: &str, card: &Card) -> Outcome {
+        self.act(
+            id,
+            Action::Answer {
+                ask: card.ask.clone(),
+                seen: card.seen.clone(),
+                reply: Reply::Allow,
+            },
+        )
+    }
+
+    fn ask(&mut self, detail: &str) -> Card {
+        let ask = Ask {
+            id: "1".into(),
+            tool: "Run".into(),
+            detail: detail.into(),
+            ..Ask::default()
+        };
+        self.s.stage.hear(SEAT, Event::Ask(ask));
+        self.card()
+    }
+}
+
+const SEAT: Seat = Seat {
+    thread: 7,
+    part: None,
+    agent: nimbeam_core::Agent::Claude,
+    account: 0,
+};
+
+#[test]
+fn an_answer_from_a_phone_reaches_only_the_request_it_was_given_to() {
+    let mut desk = Desk::new();
+    desk.s.stage.live.push(SEAT);
+    desk.s.stage.began_ns.insert(7, 5);
+    // The request changes while the user reads it.
+    let old = desk.ask("rm a");
+    desk.s.stage.questions[0].ask.detail = "rm -r a".into();
+    assert_eq!(desk.allow("1", &old), Outcome::Changed);
+    assert!(desk.s.stage.deliveries.is_empty());
+
+    // It is answered once, also when the phone sends the answer twice.
+    let new = desk.card();
+    assert_ne!(new.seen, old.seen);
+    assert_eq!(desk.allow("2", &new), Outcome::Done);
+    assert_eq!(desk.allow("2", &new), Outcome::Done);
+    assert_eq!(desk.s.stage.deliveries.len(), 1);
+
+    // The agent starts again and its requests have the same names as before.
+    let run = desk.work.rows(&desk.s)[0].run.clone();
+    desk.s.stage.ended(SEAT, End::Stopped);
+    desk.s.stage.live.push(SEAT);
+    desk.s.stage.began_ns.insert(7, 6);
+    let next = desk.ask("rm -r a");
+    assert_eq!(desk.allow("3", &new), Outcome::Gone);
+
+    // What counts for good is allowed on the computer only.
+    desk.s.stage.questions[0].ask.lasting = true;
+    let earlier = next;
+    let next = desk.card();
+    assert_ne!(earlier.seen, next.seen);
+    assert!(next.choices.iter().all(|choice| !choice.main));
+    let refused = desk.allow("7", &next);
+    assert!(matches!(refused, Outcome::Refused(_)) && desk.s.stage.deliveries.len() == 1);
+    let stop = |run: &str| Action::Stop {
+        thread: 7,
+        run: run.into(),
+    };
+    assert_eq!(desk.act("4", stop(&run)), Outcome::Gone);
+    assert!(desk.s.stage.stops.is_empty() && desk.s.stage.question(7).is_some());
+    let run = desk.work.rows(&desk.s)[0].run.clone();
+    assert_eq!(desk.act("5", stop(&run)), Outcome::Done);
+    assert_eq!(desk.s.stage.stops, [7]);
+
+    // A removed phone can no longer answer.
+    desk.s.update(Msg::Phones(PhonesMsg::Remove(0)));
+    let action = Action::Answer {
+        ask: next.ask,
+        seen: next.seen,
+        reply: Reply::Allow,
+    };
+    assert_eq!(desk.call("6", Some(action)), None);
+    assert_eq!(desk.s.stage.deliveries.len(), 1);
+}
+
+#[test]
+fn a_phone_cannot_enable_bypass_or_start_outside_the_offer() {
+    let mut d = Desk::new();
+    d.s.stage.allow_bypass = true;
+    let mut setup = d.offer.projects[0].setup.clone();
+    let start = |setup| Action::Start {
+        text: "Run".into(),
+        files: vec![],
+        setup,
+        copy: false,
+    };
+    setup.mode = Mode::Bypass;
+    assert!(matches!(
+        d.act("1", start(setup.clone())),
+        Outcome::Refused(_)
+    ));
+    assert!(matches!(
+        d.act(
+            "2",
+            Action::Choose {
+                thread: 7,
+                setup: setup.clone()
+            }
+        ),
+        Outcome::Refused(_)
+    ));
+    setup.mode = Mode::Ask;
+    setup.folder = "/other".into();
+    assert!(matches!(d.act("3", start(setup)), Outcome::Refused(_)));
+    assert_eq!(d.s.stage.threads.len(), 1);
+    assert!(d.s.stage.jobs.is_empty());
+    d.s.stage.threads[0].mode = nimbeam_core::Mode::Bypass;
+    let send = Action::Send {
+        thread: 7,
+        text: "Run".into(),
+        files: vec![],
+    };
+    assert_eq!(d.act("4", send), Outcome::Done);
+    assert_eq!(d.s.stage.jobs[0].mode, nimbeam_core::Mode::Bypass);
+}

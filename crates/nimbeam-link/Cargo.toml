@@ -1,0 +1,13 @@
+[package]
+name = "nimbeam-link"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.4"
+sha1 = { version = "0.11", default-features = false }
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom"] }

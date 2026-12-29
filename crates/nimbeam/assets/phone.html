@@ -1,0 +1,2254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws:; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8fa">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f2228">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nimbeam">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Nimbeam</title>
+<style>
+* { box-sizing: border-box; margin: 0; min-width: 0 }
+[hidden] { display: none !important }
+html { background: var(--background); -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100% }
+body, dialog { font: 1rem/1.375 system-ui, -apple-system, sans-serif; color: var(--text); overflow-wrap: anywhere }
+body { overflow: hidden }
+button, input, textarea, .button { font: inherit; color: inherit; background: none; border: 0; padding: 0; border-radius: 0 }
+button, .button {
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; min-width: 44px;
+  cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; text-align: center
+}
+button:active, .button:active { opacity: .7 }
+button:disabled { cursor: default }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+[tabindex="-1"] { outline: none }
+textarea, input:not([type=checkbox],[type=radio]) { font-size: max(1rem, 16px); width: 100%; resize: none; min-height: 44px }
+::placeholder { color: var(--text_faint); opacity: 1 }
+input { accent-color: var(--accent) }
+a { color: var(--accent) }
+h1, b, strong, .button { font-size: 1rem; font-weight: 600 }
+small, h2, .small { display: block; font-size: .8125rem; line-height: 1.125rem; color: var(--text_soft) }
+h2 { margin: 24px 0 12px; font-weight: 500 }
+.soft { color: var(--text_soft) }
+.middle { text-align: center }
+.danger { color: var(--danger) }
+.good { color: var(--success) }
+.bypass { color: var(--bypass) }
+@media (prefers-color-scheme: light) {
+  #access .bypass, #settings .value.bypass, .option.bypass { color: color-mix(in srgb, var(--bypass) 82%, var(--text)) }
+}
+.flex { display: flex; align-items: center; gap: 12px }
+.grow { flex: 1 }
+.stack { display: flex; flex-direction: column; gap: 12px }
+.stack > * { flex: none }
+.stack .quote { padding: 0; background: none; color: var(--text_soft); white-space: pre-wrap }
+.pair { display: flex; gap: 12px }
+.pair > * { flex: 1 }
+.button { padding: 8px 12px; background: var(--hover); border-radius: 12px; text-decoration: none }
+.actions { display: flex; gap: 12px }
+.actions > * { flex: 1 }
+.actions > .button, .large { min-height: 48px; border-radius: 14px }
+.primary { color: var(--background); background: var(--accent) }
+.primary:disabled:not(.answer), .pair .button:disabled { background: var(--hover); color: var(--text_soft) }
+.primary:focus-visible:not(.answer) { outline-color: var(--background); outline-offset: -4px }
+.icon { flex: none; width: 44px; border-radius: 50% }
+svg { display: block; width: 22px; height: 22px; flex: none }
+.symbol { stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
+.logo { display: grid; place-items: center; width: 24px; height: 24px; flex: none; color: var(--text) }
+.logo svg { width: 100%; height: 100% }
+.ring { width: 24px; height: 24px; stroke-width: 3; fill: none; stroke: var(--line); transform: rotate(-90deg) }
+.ring circle + circle { stroke: var(--accent); stroke-linecap: round }
+.spin { width: 16px; height: 16px; animation: turn 1s linear infinite }
+@keyframes turn { to { transform: rotate(270deg) } }
+@keyframes enter { from { transform: translateX(100%) } }
+@keyframes rise { from { transform: translateY(100%) } }
+@keyframes fold { to { height: 0; padding-block: 0; opacity: 0 } }
+@media (prefers-reduced-motion: no-preference) {
+  #thread.enter { animation: enter .2s ease-out }
+  #new.enter, dialog[open] { animation: rise .2s ease-out }
+  .fold { animation: fold .2s ease-out forwards; overflow: hidden }
+}
+@media (prefers-reduced-motion: reduce) { .spin { animation: none } }
+
+#app, dialog { position: fixed; left: 0; right: 0; width: 100%; max-width: 680px; margin-inline: auto }
+#app {
+  height: var(--height, 100dvh); top: var(--top, 0px); overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) max(8px, env(safe-area-inset-bottom)) env(safe-area-inset-left)
+}
+section, .column { display: flex; flex-direction: column; height: 100%; min-height: 0 }
+section { overflow: auto }
+section > :not(.grow), .column > :not(.grow) { flex: none }
+.scroll { overflow: hidden auto; overscroll-behavior: contain; overflow-anchor: none }
+.centre { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; color: var(--text_soft); padding: 20px }
+.centre:only-child { min-height: 100% }
+#start { padding: 20px; text-align: center; gap: 20px; justify-content: safe center }
+#start > img { margin-inline: auto; width: 64px; height: 64px }
+#start > .stack:not(:has(> :not([hidden]))) { display: none }
+#start .button { min-height: 48px; border-radius: 14px }
+#start h1, #computer { font-size: 1.75rem; line-height: 1.2143; font-weight: 700; letter-spacing: -.4px }
+#hint { color: var(--text_soft); line-height: 1.5625rem; text-wrap: balance }
+header { display: grid; align-items: center; grid-template-columns: 44px minmax(0,1fr) 44px; padding: 0 8px; min-height: 56px; text-align: center }
+header h1, header small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#list header { grid-template-columns: 1fr 44px 44px; padding: 0 12px 0 20px; margin-top: 4px }
+#computer { justify-self: start; text-align: left; justify-content: start; max-width: 100% }
+.state { padding: 0 20px 8px }
+#thread .state, #new .state { text-align: center }
+.state:empty, #filters:empty, .photos:empty, #ask:empty, .notice:empty { display: none }
+#filters { display: flex; gap: 8px; padding: 0 20px; overflow-x: auto; color: var(--text_soft) }
+#filters button { flex: none; font-size: .8125rem; font-weight: 500; padding: 6px 12px; border: solid transparent; border-width: 4px 0; border-radius: 22px; background: var(--sidebar) padding-box }
+#filters [aria-pressed=true] { color: var(--text); background-color: var(--hover) }
+#groups { padding: 0 20px 12px }
+#groups:has(> .centre), #files:has(> .centre) { padding: 0 }
+.row, .setting, .option, .file, .step, label { display: flex; align-items: center; text-align: left; gap: 12px; width: 100% }
+.row { min-height: 64px; padding: 8px 0 }
+.row b, .option b { display: block }
+#groups, #results { container-type: inline-size }
+@container (min-width: 20rem) {
+  .row b, .row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+}
+.time, .dot { font-variant-numeric: tabular-nums; flex: none }
+.dot { width: 9px; height: 9px; margin-right: 4px; background: var(--accent); border-radius: 50% }
+.card { border-radius: 18px; background: var(--sidebar); padding: 16px; display: flex; flex-direction: column; gap: 16px }
+.card .row { min-height: 44px; padding: 0; margin: -2px 0 }
+.card .actions .button { min-height: 44px; border-radius: 12px }
+.options .button { font-weight: 500; padding-inline: 4px }
+.card .code, .card .lc, .card .codebox { background: var(--background) }
+.card .field { background: var(--hover) }
+.card .incomplete .primary:disabled { background: var(--hover); color: var(--text_soft) }
+.card .middle { font-size: .8125rem; line-height: 1.125rem; color: var(--text_soft) }
+.card .code { padding: 12px 16px }
+.preview { white-space: pre-wrap; line-height: 1.375rem; overflow: hidden; max-height: 8.25rem }
+.code .preview { max-height: 7.5rem; line-height: 1.25rem; overflow-wrap: anywhere }
+.changes { --edge: 16px; margin-inline: calc(-1 * var(--edge)); font: .875rem/1.25rem ui-monospace, Menlo, monospace; tab-size: 4 }
+.preview.changes { max-height: calc(10rem + 8px) }
+.path { display: flex; gap: 12px; padding: 0 var(--edge) 8px; overflow-wrap: anywhere }
+.path > span { flex: none }
+.path .small { font: inherit; display: inline }
+.band + .path { padding-top: 12px }
+.added-count, .added i { color: var(--success) }
+.removed-count, .removed i { color: var(--danger) }
+.band { position: relative; min-height: 1.25rem; padding: 0 var(--edge) 0 calc(var(--edge) + 1ch + 8px + min(var(--lead, 0ch), 30%)); white-space: pre-wrap; overflow-wrap: anywhere }
+.band.small { padding-left: var(--edge); font: inherit }
+.band i { position: absolute; left: var(--edge); font-style: normal }
+#ask .codebox .icon { display: none }
+#ask pre.code { white-space: pre-wrap; overflow-wrap: anywhere }
+.preview > div { min-height: 1lh }
+.more { font-size: .875rem; color: var(--text_soft) }
+.card .more { margin: -12px 0 }
+#add { justify-content: space-between; padding: 8px 8px 8px 20px; margin: 12px 20px 4px; border-radius: 26px; background: var(--sidebar); color: var(--text_faint) }
+#add, #compose { outline: 1px solid var(--line); outline-offset: -1px }
+#add:focus-visible, #compose:has(#message:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px }
+#compose:has(#message:focus-visible) #message { outline: none }
+.round { border-radius: 50%; width: 36px; height: 36px; display: grid; place-items: center; flex: none }
+.segments { display: flex; margin: 8px 20px 0; background: var(--sidebar); border-radius: 12px; padding: 0 4px }
+.segments button { flex: 1; margin-block: -2px; padding-block: 6px; font-size: .875rem; line-height: 1.25rem; color: var(--text_soft); font-weight: 500 }
+.segments span { width: 100%; padding: 6px 8px; border-radius: 9px }
+.segments [aria-pressed=true] span { color: var(--text); background: var(--hover) }
+
+#chat { overflow: auto }
+#log { padding: 28px 20px }
+#log > .more { margin: 0 auto 12px }
+.block { white-space: pre-wrap; line-height: 1.5625rem }
+.block + .block { margin-top: 1rem }
+.block + .steps, .steps + .block, .part + .part { margin-top: .75rem }
+.item + .item { margin-top: .5rem }
+.block + .rule, .rule + .block { margin-top: 1.25rem }
+.block + .heading { margin-top: 1.75rem }
+.heading + .block { margin-top: .5rem }
+.heading + .heading { margin-top: 1.25rem }
+.prompt + .block, .block + .prompt { margin-top: 1.75rem }
+.prompt { width: fit-content; max-width: calc(100% - 48px); margin-left: auto; background: var(--hover); border-radius: 20px; padding: 12px 16px; line-height: 1.4375rem }
+.prompt small { display: flex; gap: 6px; align-items: center }
+.prompt > :not(:first-child) { margin-top: 4px }
+blockquote { border-left: 3px solid var(--line); padding-left: .75rem; color: var(--text_soft) }
+.rule { border: none; border-top: 1px solid var(--line) }
+.heading, .lb { font-weight: 600 }
+.heading { font-size: 1rem; line-height: 1.5rem; color: var(--text) }
+h1.heading { font-size: 1.375rem; line-height: 1.75rem }
+h2.heading { font-size: 1.125rem; margin-bottom: 0 }
+#log > .heading:first-child { margin-top: -8px }
+.block a { text-decoration: underline; text-underline-offset: 2px }
+.li { font-style: italic }
+.ls { text-decoration: line-through }
+.code, .lc, .file, .line, pre { font: .875rem/1.25rem ui-monospace, Menlo, monospace; tab-size: 4 }
+.lc { background: var(--sidebar); border-radius: 4px; padding: 0 4px; line-height: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone }
+.code, pre { background: var(--sidebar); border-radius: 12px; padding: 12px 16px; overflow-x: auto; white-space: pre; overflow-wrap: normal }
+.codebox { position: relative; border-radius: 12px; background: var(--sidebar); overflow: hidden }
+.codebox .code, .table { scrollbar-width: none; overscroll-behavior-x: contain }
+.codebox .code::-webkit-scrollbar, .table::-webkit-scrollbar { display: none }
+.codebox .icon { position: absolute; top: 0; right: 0; height: calc(24px + 1.25rem); color: var(--text_soft) }
+.codebox .icon svg { width: 18px; height: 18px }
+.codebox .code { padding-inline: 0 }
+#log .codebox .code { width: calc(16px + round(down, 100% - 16px, 1ch)); border-radius: 0 }
+#log .codebox .code > div { width: max-content; min-width: 100% }
+#log .codebox .code:not(:last-child) > div:first-child { padding-right: calc(56px + 1ch) }
+#log .codebox:has(.icon)::before {
+  content: ''; position: absolute; top: 12px; right: 0; height: 1.25rem; width: 44px; background: inherit;
+  font: .875rem ui-monospace, Menlo, monospace; width: calc(100% - 16px - round(down, 100% - 60px, 1ch))
+}
+pre.code > div { padding-inline: 16px; min-height: 1lh }
+.item { display: flex; gap: .5rem }
+.mark { flex: none; min-width: 1.5rem; color: var(--text_soft); font-variant-numeric: tabular-nums; display: flex; align-items: center; height: 1.5625rem }
+.mark svg, .fault svg { width: 1.125rem; height: 1.125rem }
+.mark .open { color: var(--text_faint) }
+.mark .bullet { stroke-width: 5.5 }
+.prompt small svg { width: 1rem; height: 1rem }
+.media { background: var(--sidebar); border-radius: 12px; padding: 8px 16px; min-height: 44px; color: var(--text) }
+.media svg { color: var(--text_soft) }
+.media div, .part small, .step .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.fault { align-items: flex-start; padding: 12px 16px; background: var(--removed); border-radius: 12px; font-size: .9375rem; line-height: 1.375rem }
+.fault svg { margin-top: .125rem }
+.part { gap: .5rem; line-height: 1.375rem; align-items: flex-start }
+.part > :first-child { display: grid; place-items: center; width: 1.25rem; height: 1.375rem; flex: none }
+.part .symbol { width: 1.25rem; height: 1.25rem }
+.added { background: var(--added) }
+.removed { background: var(--removed) }
+.table { overflow-x: auto }
+.table table { border-spacing: 0; text-align: left; width: max-content; min-width: 100% }
+.table :is(td, th) { padding: .625rem 0; vertical-align: top; white-space: normal }
+.table :is(td, th):not(:last-child) { width: 1px; padding-right: 1rem }
+.table :is(td, th) > div { width: max-content; min-width: 3rem; max-width: min(13.75rem, 100vw - 40px) }
+.table th { font-size: .8125rem; font-weight: 600; line-height: 1.125rem; color: var(--text_soft) }
+.table tr + tr > * { border-top: 1px solid var(--line) }
+.table .numeric { text-align: right; font-variant-numeric: tabular-nums }
+.table .numeric div { margin-left: auto }
+.step { gap: 8px; font-size: .875rem; color: var(--text_soft); min-height: 44px; line-height: 1.25rem; justify-content: start; white-space: nowrap }
+.steps > button + div { padding-left: 24px }
+.steps > button + div > div { min-height: 36px }
+.step svg, .tiny { width: 16px; height: 16px }
+.step.danger { color: var(--danger) }
+.step code { font: .875rem/1.25rem ui-monospace, Menlo, monospace }
+.step .summary { white-space: normal }
+.summary .danger { white-space: nowrap }
+.detail .code { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible }
+.detail .code > div:first-child { padding-right: 48px }
+.detail .code .flag, .card .code .flag { display: inline-block; max-width: 100% }
+.detail .output .code { font-size: .8125rem; line-height: 1.1875rem }
+.detail .changes { --edge: 20px; line-height: 1.25rem }
+.detail > .small { line-height: 1.125rem }
+.detail .small + .codebox { margin-top: .5rem }
+.detail .exit { display: flex; align-items: center; gap: 8px; font-size: .8125rem; line-height: 1.125rem }
+.waiting { display: flex; align-items: center; justify-content: end; gap: 8px; margin-top: 28px; white-space: pre-wrap; color: var(--text_soft) }
+.waiting + .waiting { margin-top: 12px }
+.waiting > div { padding: 12px 16px; background: var(--sidebar); border-radius: 20px; line-height: 1.4375rem }
+.waiting small:not(:empty) { margin-top: 4px }
+#ask { max-height: 60%; margin: 12px 20px 0; display: flex }
+#ask .card { flex: 1; min-height: 0; overflow-y: auto }
+#ask .card > * { flex: none }
+#ask .request.stack { gap: 16px }
+.request fieldset + fieldset { margin-top: 8px }
+.request legend { font-size: .8125rem; line-height: 1.125rem; color: var(--text_soft) }
+.request legend:not(:empty) + div:not(:empty) { margin-top: 4px }
+.request label { align-items: flex-start; padding-block: 8px }
+.request label:not(:has(small)) { padding-block: max(8px, (44px - 1.375rem) / 2) }
+.request label input { margin-top: calc(.6875rem - 10px) }
+.request label input:not(:checked) { appearance: none; border: 1.5px solid var(--text_faint); border-radius: 5px }
+.request label input[type=radio] { border-radius: 50% }
+.request label small { margin-top: 2px; white-space: pre-wrap }
+.request label .sample { font-family: ui-monospace, Menlo, monospace }
+.request fieldset > .field { margin-top: 8px }
+.request .field::placeholder { color: var(--text_soft) }
+#ask .request { flex: 0 1 auto; min-height: 0 }
+@media (max-height: 34rem) {
+  #ask .request { min-height: 44px }
+}
+.request > .block { margin-top: 0 }
+fieldset { padding: 0; border: none }
+legend { padding: 0; font-weight: 600 }
+label { min-height: 44px; padding-block: 8px }
+label input { flex: none; width: 20px; height: 20px }
+.field { padding: 12px 16px; border-radius: 14px; background: var(--sidebar) }
+#compose { margin: 12px 20px 4px; border-radius: 26px; background: var(--sidebar); padding: 4px }
+#message { display: block; padding: 12px 16px; line-height: 1.375rem; max-height: calc(8.25rem + 24px); border-radius: 22px }
+#tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px }
+#compose.slim { display: flex; align-items: center }
+#compose.slim #message { flex: 1; min-width: 0 }
+#compose.slim #tools > :not(#end), #compose.slim #context { display: none }
+.chip { font-size: .8125rem; font-weight: 500; max-width: 100% }
+.chip span { background: var(--hover); padding: 8px clamp(8px, 20px - .5rem, 12px); border-radius: 20px; min-height: 36px; gap: 4px; justify-content: center }
+.chip + .chip { margin-left: 4px }
+.chip .logo, .chip svg { width: 16px; height: 16px }
+#model { max-width: calc(100% - 52px) }
+#end { display: flex; align-items: center; gap: 4px; margin-left: auto }
+#context { width: 36px }
+.bar { overflow: hidden; border-radius: 4px; height: 5px; background: var(--line) }
+.bar div { background: var(--text_soft); height: 100%; border-radius: inherit }
+#send:disabled .round { background: var(--hover); color: var(--text_faint) }
+.photos { padding: 8px 16px; display: flex; gap: 8px; flex-wrap: wrap }
+.photos button { position: relative; height: 56px; width: 56px }
+.photos img { border: 1px solid var(--line); object-fit: cover; width: 100%; height: 100%; border-radius: 12px }
+.symbol.pin { width: 16px; height: 16px; color: var(--text_soft) }
+.photos .symbol { position: absolute; top: 0; right: 0; border-radius: 50%; background: var(--background) }
+#files { padding-top: 16px }
+.file { min-height: 52px; padding: 8px 20px; font-weight: 500 }
+label.file { padding-inline: 0; cursor: pointer }
+.file .grow { display: flex; white-space: pre-wrap }
+.file .soft { overflow: hidden; text-overflow: ellipsis; white-space: pre }
+.file .name { flex: none; max-width: 100% }
+.file .small { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px 8px; max-width: 45%; flex: none }
+.file .small:empty { display: none }
+.place { background: var(--sidebar); margin-bottom: 8px }
+.line { min-height: 28px; padding: 4px 20px; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; align-items: start; justify-content: start; gap: 0 }
+.line i { flex: none; width: 2ch; font-style: normal }
+.line div { padding-left: min(var(--lead), 30vw) }
+.line > span { flex: none; color: var(--text_faint); min-width: 3.5ch; margin-right: 4px }
+.discard { color: var(--text_soft); font-size: .875rem; margin: 0 20px 0 auto }
+footer { padding: 12px 20px 4px }
+#commit { text-align: center }
+#commit button { width: 100% }
+#new .scroll { padding: 28px 20px 0; display: flex; flex-direction: column; gap: 20px }
+#new #task { font-size: max(1.375rem, 22px); line-height: 1.875rem; min-height: 4em; flex: 1 }
+#new footer { padding-top: 20px }
+#new .photos { padding: 0 }
+#settings { background: var(--sidebar); padding: 4px 16px; border-radius: 18px; flex: none }
+.setting { min-height: 54px; padding-block: 8px; justify-content: start }
+.setting + .setting { border-top: 1px solid var(--line) }
+.setting > :first-child { flex: none; width: 22px; height: 22px }
+.setting .grow { flex: 1 0 auto; max-width: 45% }
+.setting[role=switch] .grow { max-width: none; flex: 1 }
+.setting .value { margin-left: auto; text-align: right; color: var(--text_soft) }
+.setting .value.bypass { color: var(--bypass) }
+.switch { width: 46px; background: var(--shade_5); padding: 3px; border-radius: 14px; flex: none }
+@media (prefers-color-scheme: dark) { .switch { background: var(--shade_7) } }
+.switch::before { content: ''; display: block; border-radius: 50%; width: 22px; height: 22px; background: var(--switch_knob) }
+[aria-checked=true] .switch { background: var(--accent) }
+[aria-checked=true] .switch::before { margin-left: auto; background: var(--background) }
+.actions .camera { flex: none; width: 48px }
+
+dialog {
+  top: auto; bottom: max(0px, calc(100dvh - var(--top, 0px) - var(--height, 100dvh)));
+  max-height: calc(var(--height, 100dvh) - env(safe-area-inset-top) - 20px); border: none;
+  border-radius: 24px 24px 0 0; background: var(--sidebar); padding: 0 20px calc(20px + env(safe-area-inset-bottom));
+  padding-inline: calc(20px + max(env(safe-area-inset-left), env(safe-area-inset-right)));
+  margin-block: 0; overscroll-behavior: contain; scroll-padding-top: calc(44px + 1.375rem)
+}
+dialog::backdrop { background: rgb(0 0 0 / .42) }
+#grip { position: sticky; top: 0; z-index: 1; padding: 8px 0 4px; background: var(--sidebar); text-align: center }
+#grip::before { content: ''; display: block; margin: 0 auto 4px; width: 36px; height: 4px; border-radius: 4px; background: var(--switch_off) }
+#grip h1 { padding: 12px 32px; text-wrap: balance }
+#grip button { position: absolute; top: calc(50% + 6px); transform: translateY(-50%); right: -12px; color: var(--text_soft) }
+#dismiss:not(.keyboard) { outline: none }
+dialog .field, dialog .code, dialog .codebox, dialog .lc, dialog .bar { background: var(--hover) }
+dialog .field { display: block }
+dialog .large { width: 100% }
+#body > .large:not(:first-child) { margin-top: 16px }
+#body > .stack { gap: 16px }
+#body > .stack > pre.quote { font-style: normal }
+#body > .middle { font: .875rem/1.25rem ui-monospace, Menlo, monospace }
+dialog .centre { min-height: 160px }
+.option { min-height: 52px; padding: 8px 0; justify-content: start }
+.option .check { color: var(--accent) }
+.option small { margin-top: 4px }
+dialog[open]:has(#results), #body:has(> #results) { display: flex; flex-direction: column }
+#body:has(> #results) { height: 20rem; min-height: 0 }
+#body input[type=search] { flex: none }
+#results { margin-top: 8px; overflow-y: auto; flex: 1 }
+#results .centre { min-height: 100% }
+#results .row { padding-block: 12px; align-items: flex-start }
+#results .logo { margin-top: 8px }
+#results .row small + span { display: block; margin-top: 4px; color: var(--text_soft); font-size: .875rem; line-height: 1.25rem }
+#meters h2 { font-size: 1rem; line-height: 1.375rem; font-weight: 600; color: var(--text) }
+#meters h2:first-child { margin-top: 4px }
+#meters .soft, .limit { font-size: .875rem; line-height: 1.25rem }
+.limit .flex { font-variant-numeric: tabular-nums; color: var(--text_soft) }
+.limit .grow { color: var(--text) }
+.limit + :is(.limit, .soft) { margin-top: 16px }
+.limit .bar { margin: 8px 0 }
+.limit .bar div { background: var(--accent) }
+.notice { padding: 8px 20px; color: var(--text); background: var(--hover); text-align: center; max-height: 25%; overflow: auto }
+#notice { position: absolute; inset: auto 20px calc(80px + env(safe-area-inset-bottom)); border-radius: 16px; pointer-events: none }
+@media (max-height: 480px), (max-height: 34rem) {
+  header { min-height: 44px }
+  .segments { margin-top: 0 }
+  #log { min-height: 100px }
+  #ask { min-height: 120px }
+  #new .scroll { display: block }
+  #new #task { margin-bottom: 20px }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="start" hidden>
+    <img src="/icon.png" alt="">
+    <h1>Nimbeam</h1>
+    <p id="hint" aria-live="polite"></p>
+    <div class="stack">
+      <button id="use" class="button primary">Use this page</button>
+      <a id="native" class="button">Open in the app</a>
+      <button id="skip" class="button">Not now</button>
+    </div>
+    <div id="paste" class="stack">
+      <input id="address" class="field" inputmode="url" placeholder="Or paste the link" aria-label="Link" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="join" class="button primary">Connect</button>
+    </div>
+  </section>
+  <section id="list" hidden>
+    <header>
+      <button id="computer"></button>
+      <button id="search" class="icon" aria-label="Search"></button>
+      <button id="usage" class="icon" aria-label="Usage"></button>
+    </header>
+    <div class="state small" aria-live="polite"></div>
+    <div id="filters"></div>
+    <div id="groups" class="scroll grow"></div>
+    <button id="add">New task</button>
+  </section>
+  <section id="thread" hidden>
+    <header>
+      <button id="back" class="icon" aria-label="Back"></button>
+      <div><h1 id="title" tabindex="-1"></h1><small id="project"></small></div>
+      <button id="menu" class="icon" aria-label="Thread menu"></button>
+    </header>
+    <div class="state small" aria-live="polite"></div>
+    <div class="segments">
+      <button id="toChat"><span>Chat</span></button>
+      <button id="toChanges"><span>Changes</span></button>
+    </div>
+    <div id="chat" class="column grow">
+      <div class="scroll grow" id="log"></div>
+      <div id="ask"></div>
+      <div id="compose">
+        <div class="photos"></div>
+        <textarea id="message" rows="1" placeholder="Message" aria-label="Message"></textarea>
+        <div id="tools">
+          <button id="plus" class="icon" aria-label="Add photos"></button>
+          <button id="model" class="chip"></button>
+          <button id="access" class="chip"></button>
+          <div id="end">
+            <div id="context" class="bar"></div>
+            <button id="send" class="icon"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="changes" class="column grow" hidden>
+      <div class="scroll grow" id="files"></div>
+      <footer id="commit"></footer>
+    </div>
+  </section>
+  <section id="new" hidden>
+    <header><button id="close" class="icon" aria-label="Close"></button><h1>New task</h1></header>
+    <div class="state small" aria-live="polite"></div>
+    <div class="scroll grow">
+      <textarea id="task" aria-label="What should be done?" placeholder="What should be done?"></textarea>
+      <div class="photos"></div>
+      <div id="settings"></div>
+    </div>
+    <footer class="actions">
+      <button id="camera" class="camera button" aria-label="Add photos"></button>
+      <button id="launch" class="button primary">Start</button>
+    </footer>
+  </section>
+  <input type="file" id="photos" accept="image/*" multiple hidden>
+  <div id="notice" class="notice" role="status"></div>
+</div>
+<dialog id="sheet" aria-labelledby="caption">
+  <div id="grip"><h1 id="caption"></h1><button id="dismiss" class="icon" aria-label="Close"></button></div>
+  <div class="notice" role="status"></div>
+  <div id="body"></div>
+</dialog>
+<script>
+'use strict'
+const STYLE = /*STYLE*/{};
+
+// Bytes
+const utf8 = text => new TextEncoder().encode(text)
+const NONE = new Uint8Array(0)
+const join = (...parts) => {
+  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let at = 0
+  for (const part of parts) {
+    all.set(part, at)
+    at += part.length
+  }
+  return all
+}
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+const unhex = text => Uint8Array.from(text.match(/../g) || [], two => parseInt(two, 16))
+
+// SHA-256, HMAC and HKDF
+const PRIMES = []
+for (let n = 2; PRIMES.length < 64; n++) if (PRIMES.every(p => n % p)) PRIMES.push(n)
+const root = power => p => (p ** power % 1) * 2 ** 32 | 0
+const ROUNDS = PRIMES.map(root(1 / 3))
+const FIRST = PRIMES.slice(0, 8).map(root(1 / 2))
+
+function sha256(data) {
+  const size = data.length + 72 >> 6 << 6
+  const all = new Uint8Array(size)
+  all.set(data)
+  all[data.length] = 128
+  const view = new DataView(all.buffer)
+  view.setUint32(size - 4, data.length * 8)
+  const state = Int32Array.from(FIRST)
+  const w = new Int32Array(64)
+  const turn = (x, n) => x >>> n | x << 32 - n
+  for (let at = 0; at < size; at += 64) {
+    let [a, b, c, d, e, f, g, h] = state
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) w[i] = view.getInt32(at + i * 4)
+      else {
+        const x = w[i - 15], y = w[i - 2]
+        w[i] = w[i - 16] + w[i - 7] + (turn(x, 7) ^ turn(x, 18) ^ x >>> 3) + (turn(y, 17) ^ turn(y, 19) ^ y >>> 10)
+      }
+      const one = h + (turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)) + (e & f ^ ~e & g) + ROUNDS[i] + w[i] | 0
+      const two = (turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)) + (a & b ^ a & c ^ b & c)
+      h = g, g = f, f = e, e = d + one | 0, d = c, c = b, b = a, a = one + two | 0
+    }
+    for (const [i, x] of [a, b, c, d, e, f, g, h].entries()) state[i] += x
+  }
+  const out = new DataView(new ArrayBuffer(32))
+  state.forEach((x, i) => out.setInt32(i * 4, x))
+  return new Uint8Array(out.buffer)
+}
+
+function hmac(key, data) {
+  const pad = join(key, new Uint8Array(64 - key.length))
+  return sha256(join(pad.map(b => b ^ 0x5c), sha256(join(pad.map(b => b ^ 0x36), data))))
+}
+
+function hkdf(salt, input, count) {
+  const key = hmac(salt, input)
+  const out = []
+  for (let i = 1; i <= count; i++) out.push(hmac(key, join(out[i - 2] || NONE, [i])))
+  return out
+}
+
+// X25519
+const P = 2n ** 255n - 19n
+const number = bytes => BigInt('0x' + hex(bytes.slice().reverse()))
+
+function x25519(secret, point) {
+  const k = secret.slice()
+  k[0] &= 248
+  k[31] = k[31] & 127 | 64
+  const u = number(point) & 2n ** 255n - 1n
+  let a = 1n, b = 0n, c = u, d = 1n, last = 0
+  for (let t = 254; t >= 0; t--) {
+    const bit = k[t >> 3] >> (t & 7) & 1
+    if (bit !== last) [a, b, c, d] = [c, d, a, b]
+    last = bit
+    const sum = a + b, less = a - b
+    const aa = sum * sum % P, bb = less * less % P, e = aa - bb
+    const x = (c - d) * sum % P, y = (c + d) * less % P
+    const plus = x + y, minus = x - y
+    c = plus * plus % P
+    d = minus * minus % P * u % P
+    a = aa * bb % P
+    b = e * (aa + 121665n * e) % P
+  }
+  if (last) [a, b] = [c, d]
+  let base = b, inverse = 1n
+  for (let n = P - 2n; n; n >>= 1n) {
+    if (n & 1n) inverse = inverse * base % P
+    base = base * base % P
+  }
+  const x = (a * inverse % P + P) % P
+  return unhex(x.toString(16).padStart(64, '0')).reverse()
+}
+const BASE = join([9], new Uint8Array(31))
+const pair = secret => ({ secret, open: x25519(secret, BASE) })
+const random = n => crypto.getRandomValues(new Uint8Array(n))
+
+// ChaCha20-Poly1305
+function chacha(key, count, nonce, data) {
+  const view = new DataView(key.buffer, key.byteOffset)
+  const words = Array.from({ length: 8 }, (_, i) => view.getUint32(i * 4, true))
+  const start = Uint32Array.of(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, ...words, count, 0, nonce, nonce / 2 ** 32)
+  const x = new Uint32Array(16)
+  const quarter = (a, b, c, d) => {
+    let n
+    x[a] += x[b], n = x[d] ^ x[a], x[d] = n << 16 | n >>> 16
+    x[c] += x[d], n = x[b] ^ x[c], x[b] = n << 12 | n >>> 20
+    x[a] += x[b], n = x[d] ^ x[a], x[d] = n << 8 | n >>> 24
+    x[c] += x[d], n = x[b] ^ x[c], x[b] = n << 7 | n >>> 25
+  }
+  const out = new Uint8Array(data.length)
+  for (let at = 0; at < data.length; at += 64) {
+    x.set(start)
+    for (let i = 0; i < 10; i++) {
+      quarter(0, 4, 8, 12), quarter(1, 5, 9, 13), quarter(2, 6, 10, 14), quarter(3, 7, 11, 15)
+      quarter(0, 5, 10, 15), quarter(1, 6, 11, 12), quarter(2, 7, 8, 13), quarter(3, 4, 9, 14)
+    }
+    for (let i = 0; i < 16; i++) x[i] += start[i]
+    const end = Math.min(64, data.length - at)
+    for (let i = 0; i < end; i++) out[at + i] = data[at + i] ^ x[i >> 2] >>> (i & 3) * 8
+    start[12]++
+  }
+  return out
+}
+
+// Six limbs of 22 bits hold a number, and 2 ** 132 is 20 modulo 2 ** 130 - 5. The data is whole blocks.
+function poly1305(key, data) {
+  const M = 0x3fffff, R = 2 ** -22, floor = Math.floor
+  const clamped = key.slice(0, 16)
+  for (const i of [3, 7, 11, 15]) clamped[i] &= 15
+  for (const i of [4, 8, 12]) clamped[i] &= 252
+  const [ra, rb, rc, rd] = [0, 4, 8, 12].map(i => new DataView(clamped.buffer).getUint32(i, true))
+  const r0 = ra & M, r1 = (ra >>> 22 | rb << 10) & M, r2 = (rb >>> 12 | rc << 20) & M
+  const r3 = rc >>> 2 & M, r4 = (rc >>> 24 | rd << 8) & M, r5 = rd >>> 14
+  const [s1, s2, s3, s4, s5] = [r1, r2, r3, r4, r5].map(r => r * 20)
+  const view = new DataView(data.buffer, data.byteOffset)
+  let h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0, h5 = 0
+  for (let at = 0; at < data.length; at += 16) {
+    const a = view.getUint32(at, true), b = view.getUint32(at + 4, true), c = view.getUint32(at + 8, true), d = view.getUint32(at + 12, true)
+    h0 += a & M
+    h1 += (a >>> 22 | b << 10) & M
+    h2 += (b >>> 12 | c << 20) & M
+    h3 += c >>> 2 & M
+    h4 += (c >>> 24 | d << 8) & M
+    h5 += d >>> 14 | 1 << 18
+    const d0 = h0 * r0 + h1 * s5 + h2 * s4 + h3 * s3 + h4 * s2 + h5 * s1
+    const d1 = h0 * r1 + h1 * r0 + h2 * s5 + h3 * s4 + h4 * s3 + h5 * s2 + floor(d0 * R)
+    const d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * s5 + h4 * s4 + h5 * s3 + floor(d1 * R)
+    const d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s5 + h5 * s4 + floor(d2 * R)
+    const d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0 + h5 * s5 + floor(d3 * R)
+    const d5 = h0 * r5 + h1 * r4 + h2 * r3 + h3 * r2 + h4 * r1 + h5 * r0 + floor(d4 * R)
+    const over = d0 % 2 ** 22 + floor(d5 * R) * 20
+    h0 = over % 2 ** 22
+    h1 = d1 % 2 ** 22 + floor(over * R)
+    h2 = d2 % 2 ** 22
+    h3 = d3 % 2 ** 22
+    h4 = d4 % 2 ** 22
+    h5 = d5 % 2 ** 22
+  }
+  const sum = [h5, h4, h3, h2, h1, h0].reduce((n, limb) => (n << 22n) + BigInt(limb), 0n) % (2n ** 130n - 5n)
+  const tag = sum + number(key.slice(16, 32)) & 2n ** 128n - 1n
+  return unhex(tag.toString(16).padStart(32, '0')).reverse()
+}
+
+function sign(key, nonce, extra, sealed) {
+  const pad = part => new Uint8Array(-part.length & 15)
+  const sizes = new Uint8Array(Uint32Array.of(extra.length, 0, sealed.length, 0).buffer)
+  return poly1305(chacha(key, 0, nonce, new Uint8Array(32)), join(extra, pad(extra), sealed, pad(sealed), sizes))
+}
+
+function encrypt(key, nonce, extra, plain) {
+  const sealed = chacha(key, 1, nonce, plain)
+  return join(sealed, sign(key, nonce, extra, sealed))
+}
+
+function decrypt(key, nonce, extra, packet) {
+  if (packet.length < 16) throw Error('short packet')
+  const sealed = packet.subarray(0, -16)
+  const tag = sign(key, nonce, extra, sealed)
+  if (packet.subarray(-16).some((b, i) => b !== tag[i])) throw Error('wrong tag')
+  return chacha(key, 1, nonce, sealed)
+}
+
+// The phone's side of Noise XK, and of XKpsk3 with the secret of an invitation
+function handshake(own, computer, secret, fresh = random(32)) {
+  const name = utf8(`Noise_XK${secret ? 'psk3' : ''}_25519_ChaChaPoly_SHA256`)
+  let hash = name.length > 32 ? sha256(name) : name
+  let chain = hash, key, nonce = 0
+  const mix = data => hash = sha256(join(hash, data))
+  const blend = input => {
+    [chain, key] = hkdf(chain, input, 2)
+    nonce = 0
+  }
+  const seal = plain => {
+    const packet = encrypt(key, nonce++, hash, plain)
+    mix(packet)
+    return packet
+  }
+  const e = pair(fresh)
+  mix(utf8('nimbeam 1'))
+  mix(computer)
+  mix(e.open)
+  if (secret) blend(e.open)
+  blend(x25519(e.secret, computer))
+  return {
+    first: join([secret ? 1 : 0], e.open, seal(NONE)),
+    finish(packet) {
+      const remote = packet.slice(0, 32)
+      mix(remote)
+      if (secret) blend(remote)
+      blend(x25519(e.secret, remote))
+      const rest = packet.subarray(32)
+      decrypt(key, nonce++, hash, rest)
+      mix(rest)
+      const mine = seal(own.open)
+      blend(x25519(own.secret, remote))
+      if (secret) {
+        const [next, extra, last] = hkdf(chain, join(secret, secret), 3)
+        chain = next
+        mix(extra)
+        key = last
+      }
+      return { last: join(mine, seal(NONE)), cipher: cipher(...hkdf(chain, NONE, 2)) }
+    },
+  }
+}
+
+const PART = 65535 - 16 - 1
+function cipher(out, back) {
+  let sent = 0, received = 0, parts = []
+  return {
+    seal(text) {
+      const bytes = utf8(text)
+      const packets = []
+      for (let at = 0; at < bytes.length; at += PART) {
+        const more = at + PART < bytes.length ? 1 : 0
+        packets.push(encrypt(out, sent++, NONE, join([more], bytes.subarray(at, at + PART))))
+      }
+      return packets
+    },
+    // The text of a message once its last packet is here
+    open(packet) {
+      const plain = decrypt(back, received++, NONE, packet)
+      parts.push(plain.subarray(1))
+      if (plain[0]) return null
+      const text = new TextDecoder().decode(join(...parts))
+      parts = []
+      return text
+    },
+  }
+}
+
+// Keep 64-bit identifiers exact, including the numbers inside enum variants.
+const read = text => JSON.parse(text.replace(/"(id|thread|step|ticket|opened)":(\d+)/g, '"$1":"$2"'))
+const write = value => JSON.stringify(value).replace(/"(thread|step|ticket|changes)":"(\d+)"/g, '"$1":$2')
+
+// Page
+const $ = id => document.getElementById(id)
+const VERSION = 2, SILENCE = 12000, ROWS = 60, MOST = 5000
+const store = (() => {
+  try {
+    localStorage.getItem('secret')
+    return localStorage
+  } catch {
+    return {}
+  }
+})()
+
+const scheme = matchMedia('(prefers-color-scheme: dark)')
+const COLORS = STYLE.light || {}
+function paint() {
+  const colors = scheme.matches ? STYLE.dark : COLORS
+  for (const [name, value] of Object.entries(colors || {})) document.documentElement.style.setProperty('--' + name, value)
+  for (const meta of document.querySelectorAll('[name=theme-color]')) {
+    const side = meta.media.includes('dark') ? STYLE.dark : COLORS
+    if (side?.background) meta.content = side.background.slice(0, 7)
+  }
+}
+scheme.onchange = paint
+paint()
+
+// Connection
+let target = null, invite = null
+let link = null, retry = 0, beat = 0, away = 0, pause = 500, fails = 0, lost = 0
+let last = 0, heard = 0
+const live = () => !!link?.live
+const acts = new Map()
+
+function send(request) {
+  for (const packet of link.cipher.seal(write(request))) link.ws.send(packet)
+}
+
+function connect() {
+  clearTimeout(retry)
+  const ws = new WebSocket(`ws://${location.host}/link`)
+  const me = link = { ws, live: false }
+  ws.binaryType = 'arraybuffer'
+  last = Date.now()
+  lost ||= last
+  tick()
+  ws.onopen = () => {
+    if (link !== me) return
+    me.noise = handshake(pair(unhex(store.secret)), unhex(target.computer), target.secret && unhex(target.secret))
+    ws.send(me.noise.first)
+  }
+  ws.onmessage = ({ data }) => {
+    if (link !== me) return
+    last = Date.now()
+    let text
+    try {
+      const packet = new Uint8Array(data)
+      if (!me.cipher) {
+        const end = me.noise.finish(packet)
+        ws.send(end.last)
+        me.cipher = end.cipher
+        target.secret = null
+        return send({ type: 'hello', version: VERSION, name: phoneName(), kind: 'web' })
+      }
+      text = me.cipher.open(packet)
+    } catch {
+      return drop(true)
+    }
+    heard = last
+    if (text !== null) hear(read(text))
+  }
+  ws.onclose = () => link === me && drop(true)
+  drawState()
+}
+
+// `refused` tells that the computer hung up or did not prove itself.
+function drop(refused) {
+  const me = link
+  link = null
+  clearTimeout(beat)
+  me.ws.close()
+  for (const act of acts.values()) act.lost = true
+  if (refused && target.secret && me.noise) return refuse()
+  fails = me.cipher ? 0 : fails + 1
+  lost ||= Date.now()
+  if (!document.hidden) retry = setTimeout(connect, pause)
+  pause = Math.min(pause * 2, 8000)
+  drawState()
+}
+
+function leave() {
+  const me = link
+  link = target = null
+  me?.ws.close()
+  for (const timer of [retry, beat, away]) clearTimeout(timer)
+  acts.clear()
+}
+
+function tick() {
+  const silent = Date.now() - last
+  if (silent > SILENCE) return drop()
+  if (live()) {
+    send({ type: 'ping' })
+    drawTimes()
+  } else drawState()
+  beat = setTimeout(tick, Math.min(5000, SILENCE + 50 - silent))
+}
+
+function wake() {
+  clearTimeout(away)
+  if (document.hidden) {
+    away = setTimeout(() => link && drop(), 60000)
+    return
+  }
+  if (link && Date.now() - last > SILENCE) drop()
+  if (!target) return
+  if (link) return live() && send({ type: 'ping' })
+  fails = lost = 0
+  pause = 500
+  connect()
+}
+document.addEventListener('visibilitychange', wake)
+addEventListener('pageshow', e => e.persisted && wake())
+addEventListener('online', wake)
+
+function phoneName() {
+  const ua = navigator.userAgent
+  const device = /iPhone|iPad|Android/.exec(ua)?.[0] || (/Mac/.test(ua) && navigator.maxTouchPoints > 1 ? 'iPad' : /Mac|Windows|Linux/.exec(ua)?.[0] || 'Phone')
+  const browsers = [[/Edg/, 'Edge'], [/SamsungBrowser/, 'Samsung'], [/FxiOS|Firefox/, 'Firefox'], [/CriOS|Chrome/, 'Chrome'], [/Safari/, 'Safari']]
+  return `${device} ${browsers.find(([mark]) => mark.test(ua))?.[1] || 'browser'}`
+}
+
+// Elements and symbols
+function el(tag, cls = '', ...children) {
+  const node = document.createElement(tag)
+  node.className = cls
+  node.append(...children)
+  return node
+}
+const div = (cls, ...children) => el('div', cls, ...children)
+const small = text => el('small', '', text)
+const label = (node, text) => node.setAttribute('aria-label', text)
+function button(cls, click, ...children) {
+  const node = el('button', cls, ...children)
+  node.onclick = click
+  return node
+}
+function centre(text) {
+  const node = div('centre', text)
+  node.setAttribute('role', 'status')
+  return node
+}
+function input(hint, multiline = false, value = '') {
+  const node = el(multiline ? 'textarea' : 'input', 'field')
+  label(node, hint)
+  node.placeholder = hint
+  node.value = value
+  return node
+}
+const paths = {
+  pin: 'M12 17v4M8 3h8M9 3v6l-3 4v2h12v-2l-3-4V3',
+  unpin: 'M3 3l18 18M12 17v4M8 3h8m-1 0v6l3 4M9 9l-3 4v2h9',
+  edit: 'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
+  fork: 'M8 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M14 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 7v2q0 3 3 3h6q3 0 3-3V7M12 12v5',
+  archive: 'M3 4h18v4H3zM5 8v12h14V8m-9 4h4',
+  remove: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  send: 'M3 4l18 8-18 8 3-8zM6 12h15',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+  search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0m2 9-4-4',
+  back: 'm15 5-7 7 7 7', next: 'm9 6 6 6-6 6', down: 'm6 9 6 6 6-6',
+  close: 'M6 6l12 12M18 6 6 18', plus: 'M12 5v14M5 12h14', check: 'm5 12 5 5 9-10',
+  menu: 'M5 12h.01M12 12h.01M19 12h.01', up: 'M12 19V5M6 11l6-6 6 6',
+  shield: 'M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  copy: 'M10 8h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2M16 8V6q0-2-2-2H6Q4 4 4 6v8q0 2 2 2h2',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+  flow: 'M6 4v16M6 15q12 0 12-11m-4 4 4-4 3 4',
+  clip: 'm21 11-9 9a6 6 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8',
+  stop: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 9h6v6H9z'
+}
+function svg(tag, attributes) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v)
+  return node
+}
+function icon(name, cls = '') {
+  const node = svg('svg', {viewBox: '0 0 24 24', class: 'symbol ' + cls, 'aria-hidden': true})
+  const d = name === 'bypass' ? paths.shield + ' M12 8v4m0 3v.01' : paths[name]
+  node.append(svg('path', {d, 'stroke-width': name === 'menu' ? 4 : 1.8}))
+  return node
+}
+const logos = new Map()
+function logo(name, agent) {
+  const node = el('i', 'logo')
+  if (agent) {
+    node.setAttribute('role', 'img')
+    label(node, agent)
+  }
+  if (Object.hasOwn(STYLE.logos, name)) {
+    if (!logos.has(name)) {
+      const source = '<svg xmlns="http://www.w3.org/2000/svg">' + STYLE.logos[name] + '</svg>'
+      const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
+      logos.set(name, document.importNode(doc.documentElement.firstElementChild, true))
+    }
+    node.append(logos.get(name).cloneNode(true))
+  }
+  return node
+}
+function ring(used = null) {
+  const node = svg('svg', {viewBox: '0 0 24 24', class: used == null ? 'ring spin' : 'ring', role: 'img'})
+  label(node, used == null ? 'Running' : used + '% used')
+  const circle = {cx: 12, cy: 12, r: 9}
+  node.append(svg('circle', circle))
+  if (used !== 0) node.append(svg('circle', {...circle, 'stroke-dasharray': (used ?? 25) * .56549 + ' 60'}))
+  return node
+}
+function bar(node, name, used) {
+  const fill = div()
+  fill.style.width = (used ?? 0) + '%'
+  node.setAttribute('role', 'img')
+  label(node, name + (used == null ? ' unavailable' : ' ' + used + '% used'))
+  node.replaceChildren(fill)
+  return node
+}
+for (const id of ['search','back','menu','close','plus','camera','dismiss']) {
+  $(id).append(icon(id === 'dismiss' ? 'close' : id))
+}
+$('add').append(el('span', 'round primary', icon('plus')))
+
+// Messages and subscriptions
+let rows = null, page = null, offer = null, meters = null, changes = null, offset = 0
+let screen = '', thread = null, wanted = ROWS, tab = 'chat', filter = null, chosen = null, hit = null
+const drafts = new Map(), preferences = new Map(), queries = new Map(), expanded = new Map()
+const same = (a,b) => JSON.stringify(a) === JSON.stringify(b)
+const current = () => rows?.find(row => row.id === thread)
+const pending = (what, id = thread) => [...acts.values()].find(a => a.do === what && a.thread === id)
+const uid = () => hex(random(16))
+function watch() {
+  if (live()) send({ type: 'watch', thread, rows: wanted })
+}
+function show() {
+  if (!live()) return
+  const sheet = screen === 'list' ? 'usage' : thread && tab === 'changes' ? { changes: thread } : null
+  send({type: 'show', sheet})
+}
+function hear(m) {
+  switch (m.type) {
+    case 'welcome': return welcome(m)
+    case 'threads':
+      offset = m.now_ms - Date.now()
+      rows = m.rows
+      if (thread) drawBar()
+      else if (screen === 'list') drawList()
+      return
+    case 'offer':
+      offer = m
+      drawUsage()
+      if (screen === 'new') drawNew()
+      if (page) { drawChips(); updateSend() }
+      return
+    case 'page':
+      if (m.thread !== thread) return
+      if (m.keep > (page?.blocks.length || 0)) return drop()
+      m.blocks = (page?.blocks.slice(0, m.keep) || []).concat(m.blocks)
+      page = m
+      if (tab === 'chat') drawPage()
+      return
+    case 'usage':
+      meters = m.meters
+      return drawUsage()
+    case 'changes':
+      if (thread !== m.thread || tab !== 'changes') return
+      if (changes?.seen !== m.seen) expanded.clear()
+      changes = m
+      return drawChanges()
+    case 'found':
+      queries.get(m.id)?.(m.found)
+      queries.delete(m.id)
+      return
+    case 'missing':
+      if (m.thread === thread) {
+        home()
+        say('Thread no longer available')
+      }
+      return
+    case 'result': return settle(m.id, m.outcome)
+    case 'removed':
+      if (!target.known) return refuse()
+      leave()
+      for (const name of ['computer', 'name', 'drafts']) delete store[name]
+      return begin('Phone removed. Scan a new code to connect.')
+  }
+}
+
+function welcome({version, computer}) {
+  if (version !== VERSION) {
+    leave()
+    invite = null
+    return start('Version mismatch. Reload this page.')
+  }
+  if (store.computer !== target.computer) delete store.drafts
+  store.computer = target.computer
+  store.name = computer
+  target.known = true
+  invite = null
+  dropHash()
+  link.live = true
+  fails = lost = 0
+  pause = 500
+  for (const id of acts.keys()) send({ type: 'check', id })
+  if (screen === 'start') return route()
+  watch()
+  show()
+  drawState()
+}
+
+const dropHash = () => location.hash && history.replaceState(history.state, '', location.pathname)
+function refuse() {
+  leave()
+  invite = null
+  dropHash()
+  begin('Code expired. Make a new one on the computer.')
+}
+function query(query, receive) {
+  if (!live()) return receive({nothing: 'No connection'})
+  const id = uid()
+  queries.set(id, receive)
+  send({type: 'query', id, query})
+  return id
+}
+function act(action, done, finish) {
+  if (!live()) return say('No connection. Nothing sent.')
+  const id = uid()
+  acts.set(id, {do: action.do, thread: action.thread ?? thread, ask: action.ask, done, finish})
+  send({type: 'act', id, action})
+  refresh()
+}
+function settle(id, outcome) {
+  const item = acts.get(id)
+  if (!item) return
+  acts.delete(id)
+  item.finish?.()
+  if (outcome === 'done' || outcome.opened != null) {
+    item.done?.()
+    if (outcome.opened != null) openThread(outcome.opened)
+  } else {
+    const errors = {
+      changed: 'Changed on the computer. Review it again.',
+      gone: 'No longer available',
+      unknown: 'Not received. Check before trying again.'
+    }
+    say(outcome.refused || errors[outcome])
+  }
+  refresh()
+}
+const sheet = $('sheet'), body = $('body')
+function say(text) {
+  const node = sheet.open ? sheet.querySelector('.notice') : $('notice')
+  node.textContent = text
+  clearTimeout(node.timer)
+  node.timer = setTimeout(() => node.textContent = '', 5000)
+}
+function drawState() {
+  const line = live() ? '' : !lost || Date.now() - lost < 6000 ? 'Connecting…' : 'No connection' + (heard ? ' · ' + ago(heard - offset) : '')
+  for (const node of document.querySelectorAll('.state')) node.textContent = screen === 'list' && !rows ? '' : line
+  $('computer').textContent = store.name || 'Nimbeam'
+  if (!target.known && fails) $('hint').textContent = 'No connection. Trying again…'
+  if (screen === 'list' && !rows) $('groups').replaceChildren(centre(line || 'Loading…'))
+  if (!live()) {
+    for (const receive of queries.values()) receive({nothing: 'No connection'})
+    queries.clear()
+  }
+  refresh()
+}
+function refresh() {
+  if (thread) updateSend()
+  if (screen === 'new') updateStart()
+  for (const node of document.querySelectorAll('.card')) node.update?.()
+}
+
+// Pairing and navigation
+function display(name) {
+  for (const node of document.querySelectorAll('section')) node.hidden = node.id !== name
+  screen = name
+}
+function invitation(link = location.hash.slice(1)) {
+  const [keys, ...rest] = link.split(',')
+  if (!/^[0-9a-f]{96}$/i.test(keys) || !rest.every(a => /^.+:\d+$/.test(a))) return null
+  return { computer: keys.slice(0, 64).toLowerCase(), secret: keys.slice(64) }
+}
+
+function start(line) {
+  thread = null
+  if (history.state) history.replaceState(null, '')
+  display('start')
+  $('hint').textContent = line || (invite ? 'Connect this phone to your computer.' : 'Scan the code in Settings → Devices on your computer.')
+  $('use').hidden = $('native').hidden = !invite
+  $('skip').hidden = !invite || !store.computer
+  $('paste').hidden = !!invite
+  $('native').href = 'nimbeam://' + location.href.slice(location.protocol.length + 2)
+}
+
+function begin(line) {
+  rows = page = offer = meters = changes = chosen = filter = hit = null
+  preferences.clear()
+  expanded.clear()
+  queries.clear()
+  thread = null
+  heard = fails = lost = 0
+  pause = 500
+  drafts.clear()
+  answered.clear()
+  sheet.close()
+  body.replaceChildren()
+  for (const id of ['groups','filters','log','ask','files','settings']) $(id).replaceChildren()
+  $('task').value = $('message').value = ''
+  if (!store.secret || !store.computer || invite && invite.computer !== store.computer) return start(invite ? '' : line)
+  if (line) say(line)
+  target = { computer: store.computer, secret: null, known: true }
+  screen = ''
+  route()
+  connect()
+}
+
+$('use').onclick = () => {
+  store.secret ||= hex(random(32))
+  target = { ...invite, known: false }
+  $('hint').textContent = 'Connecting…'
+  $('use').hidden = $('native').hidden = true
+  connect()
+}
+$('join').onclick = () => {
+  const [, first, rest] = /^(?:http|nimbeam):\/\/([\w.-]+:\d+)\/#(.+)$/i.exec($('address').value.trim()) || []
+  if (!first || !invitation(rest)) return $('hint').textContent = 'This is not a link from Nimbeam.'
+  $('address').value = ''
+  const [keys, ...others] = rest.split(',')
+  const hosts = [first, ...others]
+  if (!hosts.includes(location.host)) return location.href = `http://${first}/#${rest}`
+  history.replaceState(null, '', '/#' + [keys, ...hosts.filter(host => host !== location.host)])
+  invited()
+}
+$('address').onkeydown = e => e.key === 'Enter' && $('join').click()
+$('skip').onclick = () => {
+  leave()
+  invite = null
+  dropHash()
+  begin()
+}
+addEventListener('hashchange', invited)
+function invited() {
+  invite = invitation()
+  if (!invite) return
+  if (live() && invite.computer === target.computer) {
+    invite = null
+    return dropHash()
+  }
+  leave()
+  begin()
+}
+
+function route() {
+  if (!target) return
+  if (sheet.open) {
+    sheet.close()
+    measureCards(true)
+  }
+  const state = history.state || {}
+  if (state.sheet) return history.back()
+  const next = state.thread ? 'thread' : state.new ? 'new' : 'list'
+  if (next === screen && thread === (state.thread ?? null)) return
+  thread = state.thread ?? null
+  wanted = ROWS
+  page = changes = null
+  expanded.clear()
+  display(next)
+  watch()
+  if (thread) {
+    $('message').value = draft().text
+    $('ask').replaceChildren()
+    log.loading = false
+    log.follow = true
+    log.replaceChildren(centre('Loading…'))
+    $('files').replaceChildren()
+    $('compose').hidden = true
+    $('title').focus({preventScroll: true})
+    drawBar()
+    selectTab('chat')
+  } else {
+    show()
+    if (screen === 'new') {
+      $('task').value = draft().text
+      drawNew()
+    } else {
+      drawList()
+      measureCards(true)
+    }
+  }
+  drawState()
+}
+function navigate(state) {
+  history[screen === 'list' && !sheet.open ? 'pushState' : 'replaceState'](state, '')
+  route()
+  $(screen).classList.add('enter')
+}
+function openThread(id, result = null) {
+  hit = result
+  navigate({thread: id})
+}
+function home() { history.go(sheet.open ? -2 : -1) }
+addEventListener('popstate', route)
+$('back').onclick = $('close').onclick = home
+$('add').onclick = () => navigate({new: true})
+$('computer').onclick = () => {
+  panel(store.name, menuItem('Forget', 'remove', () => confirmAction('Forget this computer?', 'Forget', () => {
+    leave()
+    for (const name of ['secret', 'computer', 'name', 'drafts']) delete store[name]
+    begin()
+  })))
+}
+
+// Sheets
+addEventListener('keydown', () => $('dismiss').classList.add('keyboard'), true)
+addEventListener('pointerdown', () => $('dismiss').classList.remove('keyboard'), true)
+function panel(title, ...nodes) {
+  if (!sheet.open) history.pushState({...history.state, sheet: true}, '')
+  $('caption').textContent = title
+  sheet.querySelector('.notice').textContent = ''
+  body.replaceChildren(...nodes)
+  sheet.scrollTop = 0
+  if (!sheet.open) sheet.showModal()
+  const focus = body.querySelector('.field') || $('dismiss')
+  focus.focus({preventScroll: true})
+}
+function closeSheet() { if (sheet.open) history.back() }
+$('dismiss').onclick = closeSheet
+sheet.oncancel = e => { e.preventDefault(); closeSheet() }
+sheet.onclick = e => {
+  const r = sheet.getBoundingClientRect()
+  if (e.target === sheet && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) closeSheet()
+}
+let touch
+sheet.ontouchstart = e => { touch = sheet.scrollTop > 0 || e.target.closest('#results')?.scrollTop > 0 ? null : e.touches[0] }
+sheet.ontouchend = e => {
+  const end = e.changedTouches[0]
+  if (touch && end.clientY - touch.clientY > Math.max(60, Math.abs(end.clientX - touch.clientX))) closeSheet()
+}
+sheet.onkeydown = e => {
+  if (e.key !== 'Tab') return
+  const nodes = [...sheet.querySelectorAll('button:enabled, input:enabled, textarea, a')].filter(n => n.offsetHeight)
+  const first = nodes[0], last = nodes.at(-1)
+  if (document.activeElement === (e.shiftKey ? first : last)) {
+    e.preventDefault()
+    const next = e.shiftKey ? last : first
+    next.focus()
+  }
+}
+function option(text, click, checked, note, symbol) {
+  const node = button('option', click)
+  if (symbol) node.append(symbol)
+  const title = div('grow', text)
+  if (note) title.append(small(note))
+  node.append(title)
+  if (checked != null) node.setAttribute('aria-pressed', checked)
+  if (checked) node.append(icon('check', 'check'))
+  return node
+}
+function menuItem(text, symbol, click) {
+  return option(text, click, null, '', icon(symbol, 'soft'))
+}
+function confirmAction(title, verb, run, detail = '') {
+  const action = button('button large danger', () => { closeSheet(); run() }, verb)
+  panel(title, ...(detail ? [div('soft middle', detail)] : []), action)
+}
+function editor(title, hint, verb, run, value = '', quote = '', add) {
+  const field = input(hint, verb !== 'Rename', value)
+  const save = button('button primary large', () => {
+    if (!live()) return say('No connection')
+    closeSheet()
+    run(field.value.trim())
+  }, verb)
+  const later = add && button('button large', () => { closeSheet(); add(field.value.trim()) }, 'Add to message')
+  field.oninput = () => {
+    save.disabled = !field.value.trim()
+    if (later) later.disabled = save.disabled
+  }
+  field.oninput()
+  panel(title, div('stack', ...(quote ? [el('pre', 'quote', quote)] : []), field, later ? div('pair', later, save) : save))
+}
+
+// Inbox
+function ago(at) {
+  const m = Math.max(0, Math.floor((Date.now() + offset - at) / 60000))
+  return !at ? '' : !m ? '<1m' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd'
+}
+function drawTimes() {
+  for (const node of document.querySelectorAll('.time')) node.textContent = ago(node.at)
+}
+function rowButton(r) {
+  const sub = r.status === 'failed' ? 'Failed · ' + r.project : r.status === 'working' && r.note || r.project
+  const node = button('row', () => openThread(r.id), logo(r.logo, r.agent), div('grow', el('b', '', r.title), small(sub)))
+  if (r.status === 'failed' || r.status === 'unread') {
+    const dot = el('span', 'dot')
+    dot.setAttribute('role', 'img')
+    label(dot, r.status === 'failed' ? 'Failed' : 'Unread')
+    node.append(dot)
+  } else {
+    const time = small(ago(r.at_ms))
+    time.className = 'time'
+    time.at = r.at_ms
+    if (r.pinned) node.append(icon('pin', 'pin'))
+    node.append(time)
+    if (r.status === 'working') node.append(ring())
+  }
+  return node
+}
+const groups = [['Needs you','asks'], ['Running','working'], ['Done','failed','unread'], ['Earlier','idle']]
+function drawList() {
+  const list = $('groups'), filters = $('filters')
+  const cards = new Map([...list.querySelectorAll('.card')].map(n => [n.row.id, n]))
+  function entry(row) {
+    if (!row.ask) return rowButton(row)
+    const old = cards.get(row.id)
+    return old && same(old.row, row) ? old : cardView(row.ask, row)
+  }
+  const names = [...new Set(rows?.map(r => r.project))].sort()
+  if (!names.includes(filter)) filter = null
+  const x = filters.scrollLeft
+  filters.replaceChildren()
+  if (names.length > 1) for (const name of [null, ...names]) {
+    const node = button('', () => { filter = name; list.scrollTop = 0; drawList() }, name ?? 'All')
+    node.setAttribute('aria-pressed', name === filter)
+    filters.append(node)
+  }
+  filters.scrollLeft = x
+  const nodes = []
+  for (const [title, ...statuses] of groups) {
+    const items = rows?.filter(r => statuses.includes(r.status) && (filter == null || filter === r.project) &&
+      (!r.ask || answered.get(r.ask.ask) !== r.ask.seen))
+    if (!items?.length) continue
+    items.sort((a,b) => Number(b.pinned) - Number(a.pinned))
+    nodes.push(el('h2', '', title), div(title === 'Needs you' ? 'stack' : '', ...items.map(entry)))
+  }
+  list.replaceChildren(...(nodes.length ? nodes : [centre(rows ? 'No threads yet' : live() ? 'Loading…' : 'Connecting…')]))
+  measureCards()
+}
+function drawUsage() {
+  const usual = offer?.agents[0]
+  const limits = meters?.find(m => m.agent === usual?.name && m.logo === usual?.logo)?.limits || []
+  const used = Math.max(0, ...limits.map(l => l.used))
+  $('usage').replaceChildren(ring(used))
+  label($('usage'), limits.length ? 'Usage, ' + used + '% used' : 'Usage')
+  if (!sheet.open || !body.querySelector('#meters')) return
+  const list = $('meters')
+  list.replaceChildren()
+  if (!meters?.length) return list.append(centre(meters ? 'No usage' : 'Loading…'))
+  for (const meter of meters) {
+    list.append(el('h2', 'flex', logo(meter.logo), meter.agent))
+    for (const l of meter.limits) {
+      list.append(div('limit', div('flex', div('grow', l.name), l.used + '%'), bar(div('bar'), l.name, l.used), small(l.reset)))
+    }
+    if (meter.note || !meter.limits.length) list.append(div('soft', meter.note || (meter.reading ? 'Loading…' : 'No usage')))
+  }
+}
+$('usage').onclick = () => {
+  const list = div()
+  list.id = 'meters'
+  panel('Usage', list)
+  drawUsage()
+}
+$('search').onclick = () => {
+  const field = input('Search threads'), results = div()
+  field.type = 'search'
+  results.id = 'results'
+  let timer, lastQuery
+  field.oninput = () => {
+    const text = field.value.trim()
+    queries.delete(lastQuery)
+    clearTimeout(timer)
+    results.replaceChildren()
+    if (!text) return
+    results.append(centre('Searching…'))
+    function found(hit) {
+      if (!results.isConnected) return
+      results.replaceChildren()
+      if (!hit.threads?.length) return results.append(centre(hit.nothing || 'No results'))
+      for (const r of hit.threads) results.append(button('row', () => openThread(r.thread, r), logo(r.logo),
+        div('grow', el('b','',r.title), small(r.project), el('span','',r.excerpt))))
+    }
+    timer = setTimeout(() => {
+      if (sheet.open && results.isConnected) lastQuery = query({threads: text}, found)
+    }, 200)
+  }
+  panel('Search', field, results)
+}
+
+// Request cards
+const plain = b => b.cells.map(cell => cell.map(s => s.text).join('')).join(' ')
+const answered = new Map()
+function measureCards(reset) {
+  for (const node of document.querySelectorAll('section:not([hidden]) .card')) node.measure(reset === true)
+}
+document.addEventListener('scroll', measureCards, true)
+document.addEventListener('animationend', measureCards)
+document.addEventListener('pointerdown', measureCards, true)
+addEventListener('resize', measureCards)
+function fold(node) {
+  if (!node?.isConnected || node.classList.contains('fold')) return
+  node.style.height = node.offsetHeight + 'px'
+  node.classList.add('fold')
+  node.inert = true
+  if (node.getAnimations().length) node.onanimationend = () => node.remove()
+  else node.remove()
+}
+function cardView(card, row) {
+  const {ask, seen, detail, choices, form} = card
+  const node = div('card')
+  node.card = card
+  node.row = row
+  if (row) node.append(rowButton(row))
+  else node.append(div('flex', logo(card.logo, card.agent), el('b', 'grow', card.title)))
+  if (card.changed) node.append(small('Changed'))
+  const go = () => openThread(row.id)
+  let preview, more
+  const last = detail.at(-1)
+  const note = last?.kind === 'text' && !choices.some(c => c.main) &&
+    ['Answer on the computer', 'Answer this on the computer.'].includes(plain(last))
+  const content = note ? detail.slice(0, -1) : detail
+  const diff = content.some(b => b.kind.diff)
+  if (row) {
+    const code = content.some(b => b.kind.code)
+    const lines = diff ? changed(content) : content.map(b => code ? div('', ...spans(b.cells[0] || [], true)) : div('', plain(b)))
+    preview = div('preview' + (diff ? ' changes' : ''), ...lines)
+    if (form.length) preview.append(div('', form[0].text || form[0].header))
+    if (!preview.textContent.trim()) preview.replaceChildren(card.title)
+    more = button('more', go, 'Show all')
+    more.hidden = true
+    node.append(code && !diff ? div('code', preview) : preview, more)
+  }
+  const request = div('scroll request ' + (diff ? 'changes' : 'stack'), ...(row ? [] : diff ? changed(content) : blocks(content, true)))
+  if (!row && (content.length || form.length)) node.append(request)
+  if (note) node.append(div('middle', plain(last)))
+  const items = form.map(() => ({selected: [], own: ''}))
+  const actions = div('actions')
+  let until = 0, position, timer
+  const locked = () => !live() || performance.now() < until || answered.get(ask) === seen ||
+    [...acts.values()].some(a => a.ask === ask)
+  const answer = (name, reply, primary, validate = false) => {
+    const send = button('button answer' + (primary ? ' primary' : ''), () => {
+      node.measure()
+      if (locked() || send.disabled || !node.isConnected) return
+      act({do: 'answer', ask, seen, reply}, () => {
+        answered.set(ask, seen)
+        for (const n of document.querySelectorAll('.card')) if (n.card.ask === ask && n.card.seen === seen) fold(n)
+      })
+    }, name)
+    send.validate = validate
+    actions.append(send)
+  }
+  const q = form[0]
+  const quick = form.length === 1 && !detail.length && !q.multiple && !q.custom && !q.optional &&
+    !(q.header && q.text && q.header !== q.text) &&
+    q.options.length > 0 && q.options.length <= 3 && choices.length === 1 && choices[0].reply.say === 'send' &&
+    q.options.every(p => !p.description && !p.preview && p.label.length <= 16)
+  if (row && quick) {
+    actions.classList.add('options')
+    q.options.forEach((p,i) => answer(p.label, {say: 'send', items: [{selected: [i], own: ''}]}))
+  } else if (row && q) {
+    actions.append(button('button', go, 'Answer'))
+  } else {
+    form.forEach((item,i) => request.append(field(item, items[i], i, () => node.update())))
+    if (choices.length > 2 || choices.some(c => c.name.length > 16)) actions.className = 'stack'
+    for (const c of choices) {
+      const submit = c.reply.say === 'send'
+      answer(c.name, submit ? {say: 'send', items} : c.reply, c.main, submit)
+    }
+  }
+  node.append(actions)
+  node.update = () => {
+    const ready = form.every((q,i) => isReady(q, items[i]))
+    for (const b of actions.children) b.disabled = locked() || b.validate && !ready
+    actions.classList.toggle('incomplete', !ready)
+    for (const field of node.querySelectorAll('fieldset')) field.disabled = [...acts.values()].some(a => a.ask === ask)
+  }
+  node.measure = reset => {
+    if (more) more.hidden = preview.scrollHeight <= preview.clientHeight + 1 && preview.scrollWidth <= preview.clientWidth + 1
+    const r = actions.getBoundingClientRect()
+    const next = [r.x, r.y, r.width, r.height].join()
+    if (!reset && position === next) return
+    position = next
+    until = performance.now() + 500
+    clearTimeout(timer)
+    timer = setTimeout(node.update, 510)
+    node.update()
+  }
+  return node
+}
+function isReady({ kind, optional }, { selected, own }) {
+  if (!own) return optional || selected.length > 0
+  if (kind === 'integer') return /^-?(0|[1-9]\d*)$/.test(own.trim())
+  return kind !== 'number' || /^-?(0|[1-9]\d*)(\.\d+)?(e[+-]?\d+)?$/i.test(own.trim())
+}
+function field(item, filled, at, update) {
+  const box = el('fieldset', '', el('legend', '', item.header), div('', item.text))
+  let own
+  const picks = item.options.map((p,i) => {
+    const pick = el('input')
+    pick.type = item.multiple ? 'checkbox' : 'radio'
+    pick.name = 'question' + at
+    pick.onchange = () => {
+      filled.selected = picks.flatMap((p,k) => p.checked ? [k] : [])
+      if (!item.multiple && own) own.value = filled.own = ''
+      update()
+    }
+    const text = div('grow', p.label)
+    if (p.description) text.append(small(p.description))
+    if (p.preview) text.append(el('small', 'sample', p.preview))
+    box.append(el('label', '', pick, text))
+    return pick
+  })
+  if (item.custom || !picks.length) {
+    own = input(picks.length ? 'Your own answer' : 'Answer')
+    label(own, item.text || item.header || 'Answer')
+    own.oninput = () => {
+      filled.own = own.value.trim() && own.value
+      if (!item.multiple && filled.own) {
+        filled.selected = []
+        for (const p of picks) p.checked = false
+      }
+      update()
+    }
+    box.append(own)
+  }
+  return box
+}
+
+// Conversation
+function commandWords(text) {
+  return text.split(/(--[\w-]+)/).map((part, i) => i % 2 ? el('span', 'flag', part) : part)
+}
+function spans(cell, command = false) {
+  return cell.map(({text, tone, look = '', link}) => {
+    const linked = /^https?:\/\//i.test(link)
+    const node = el(linked ? 'a' : 'span', [...look].filter(l => 'bisc'.includes(l)).map(l => 'l' + l).join(' '), text)
+    if (command && text.includes('--')) node.replaceChildren(...commandWords(text))
+    if (look.includes('c') && text.includes('/')) {
+      node.replaceChildren()
+      text.split('/').forEach((part, i) => {
+        if (i) node.append('/', el('wbr'))
+        node.append(part)
+      })
+    }
+    if (linked) {
+      node.href = link
+      node.target = '_blank'
+      node.rel = 'noopener noreferrer'
+    }
+    if (Object.hasOwn(COLORS, tone)) node.style.color = 'var(--' + tone + ')'
+    return node
+  })
+}
+function changed(detail) {
+  return detail.flatMap((b,i) => {
+    const text = plain(b)
+    if (b.kind.diff) {
+      const {added, removed} = b.kind.diff
+      const sign = added ? '+' : removed ? '-' : text[0] || ' '
+      if (sign === '@') return div('band small', text)
+      const start = text.startsWith(sign) ? 1 : 0
+      const lead = start + text.slice(start).search(/\S|$/)
+      const cells = without(b.cells.flat(), lead)
+      const band = div('band ' + diffClass(b.kind.diff), el('i', '', sign.trim()), ...spans(cells))
+      return indented(band, text.slice(start, lead))
+    }
+    if (!text) return []
+    const end = detail.findIndex((x,k) => k > i && !x.kind.diff)
+    const lines = detail.slice(i + 1, end < 0 ? undefined : end)
+    if (text[0] === '\\' || !lines.length) return div('band small', text)
+    const note = text.indexOf('  (')
+    const name = note < 0 ? text : text.slice(0, note)
+    const at = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1
+    const count = (key, sign) => {
+      const n = lines.filter(x => x.kind.diff[key]).length
+      return n ? [el('span', key + '-count', sign + n)] : []
+    }
+    return div('path', div('grow', el('span', 'small', name.slice(0, at)), name.slice(at), el('span', 'small', text.slice(name.length))),
+      ...count('added', '+'), ...count('removed', '−'))
+  })
+}
+function without(cell, skip) {
+  return cell.map(s => {
+    const from = Math.min(skip, s.text.length)
+    skip -= from
+    return {...s, text: s.text.slice(from)}
+  })
+}
+function indented(node, space) {
+  const indent = [...space].reduce((n,c) => n + (c === '\t' ? 4 : 1), 0)
+  node.style.setProperty('--lead', Math.min(indent, 16) + 'ch')
+  return node
+}
+const diffClass = d => d?.added ? 'added' : d?.removed ? 'removed' : ''
+async function copyCode(text) {
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text)
+    else {
+      const field = input('Code', true, text)
+      const root = sheet.open ? body : $('app')
+      root.append(field)
+      field.select()
+      const copied = document.execCommand('copy')
+      field.remove()
+      if (!copied) throw Error()
+    }
+    say('Copied')
+  } catch { say('Could not copy') }
+}
+const rendered = new WeakMap(), quoted = new WeakMap()
+function drawing(d, cls = '') {
+  const node = svg('svg', {viewBox: '0 0 24 24', class: 'symbol ' + cls, 'aria-hidden': true})
+  node.append(svg('path', {d}))
+  return node
+}
+function stateIcon(node, word) {
+  node.removeAttribute('aria-hidden')
+  node.setAttribute('role', 'img')
+  label(node, word)
+  return node
+}
+const picture = () => drawing('M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-5 5 6M15 8h.1')
+function mark(cell) {
+  const text = cell.map(s => s.text).join('')
+  if (text === '•') return drawing('M5 12h.01', 'bullet')
+  if (text !== '☐' && text !== '☑') return text
+  const done = text === '☑'
+  const box = drawing('M5 2h14q3 0 3 3v14q0 3-3 3H5q-3 0-3-3V5q0-3 3-3Z' + (done ? 'M6.5 12l4 4 7-8' : ''), done ? 'good' : 'open')
+  return stateIcon(box, done ? 'Done' : 'Open')
+}
+function tableBlock(group) {
+  const table = el('table')
+  const rows = group.filter(b => !b.kind.table.head)
+  const number = /^[+−-]?(?:\d[\d,.]*|\.\d+)(?:[eE][+−-]?\d+)?\s*[%°\p{L}µ²³/]*$/u
+  const numeric = group[0].cells.map((_, i) => rows.length && rows.every(row =>
+    number.test(row.cells[i]?.map(s => s.text).join('').trim())))
+  for (const row of group) {
+    const tag = row.kind.table.head ? 'th' : 'td'
+    table.append(el('tr', '', ...row.cells.map((c,i) => el(tag, numeric[i] ? 'numeric' : '', div('', ...spans(c))))))
+  }
+  const scroll = div('table', table)
+  scroll.tabIndex = 0
+  return scroll
+}
+function blocks(list, command = false, depth = 0) {
+  const nodes = []
+  for (let i = 0; i < list.length;) {
+    if (list[i].quotes > depth) {
+      const from = i++
+      while (i < list.length && list[i].quotes > depth) i++
+      const first = list[from], last = list[i - 1], previous = quoted.get(first)
+      if (!depth && previous?.last === last) nodes.push(previous.node)
+      else {
+        const node = el('blockquote', 'block', ...blocks(list.slice(from, i), false, depth + 1))
+        if (!depth) quoted.set(first, {last, node})
+        nodes.push(node)
+      }
+      continue
+    }
+    const b = list[i++], [one = [], two = []] = b.cells
+    const [kind, info] = typeof b.kind === 'string' ? [b.kind] : Object.entries(b.kind)[0]
+    const group = [b]
+    if (['code','diff','table','step'].includes(kind)) {
+      while (i < list.length && list[i].kind[kind] && !list[i].kind[kind].first &&
+        !list[i].kind[kind].head && list[i].quotes === b.quotes && list[i].inset === b.inset) group.push(list[i++])
+    }
+    const previous = rendered.get(b)
+    if (previous && previous.last === group.at(-1)) {
+      nodes.push(previous.node)
+      continue
+    }
+    let node
+    if (kind === 'step') node = steps(group)
+    else if (kind === 'code' || kind === 'diff') {
+      const pre = el('pre','code')
+      group.forEach(line => pre.append(div(diffClass(line.kind.diff), ...spans(line.cells[0] || [], command && b === list[0]))))
+      const copy = button('icon', () => copyCode(group.map(plain).join('\n')), icon('copy'))
+      label(copy, 'Copy code')
+      node = div('codebox', ...(kind === 'code' ? [pre, copy] : [pre]))
+    } else if (kind === 'table') node = tableBlock(group)
+    else if (kind === 'part') {
+      const status = {working: 'Running', unread: 'Done', idle: 'Waiting', failed: 'Failed', asks: 'Needs you'}
+      const symbol = info === 'working' ? ring() : info === 'unread' ? icon('check', 'good') :
+        info === 'failed' ? icon('close', 'danger') : drawing('M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0', 'soft')
+      node = div('flex part', div('', stateIcon(symbol, status[info])), div('grow', ...spans(one), small(plain({cells:[two]}))))
+    } else if (kind === 'rule') node = el('hr', 'rule')
+    else if (kind === 'heading') node = el('h' + Math.min(6, Math.max(1, info)), 'heading', ...spans(one))
+    else if (kind === 'item') node = div('item', div('mark', mark(one)), div('grow', ...spans(two)))
+    else if (kind === 'media') node = div('flex media', picture(), div('grow', ...spans(one)))
+    else if (kind === 'fault') {
+      const warning = drawing('M10 4q2-3 4 0l8 15q1 2-2 2H4q-3 0-2-2ZM12 9v5m0 3v.1')
+      node = div('flex fault danger', stateIcon(warning, 'Error'), div('grow', ...spans(one)))
+    } else if (kind === 'prompt') {
+      const text = plain(b), count = /(?:^|\n)(1 picture|[1-9]\d* pictures)$/.exec(text)
+      node = div('prompt')
+      if (!count) node.append(...spans(one))
+      else {
+        if (count.index) node.append(div('', text.slice(0, count.index)))
+        node.append(el('small', '', picture(), count[1]))
+      }
+    } else node = div(kind, ...b.cells.flatMap(c => spans(c)))
+    node.classList.add('block')
+    if (b.inset) node.style.marginLeft = 'min(' + b.inset * 1.25 + 'rem, 30%)'
+    rendered.set(b, {node, last: group.at(-1)})
+    nodes.push(node)
+  }
+  return nodes
+}
+function summary(group) {
+  const counts = {Read:0, Edit:0, Run:0, Search:0, Other:0}
+  for (const b of group) {
+    const verb = /^(Read|Edit|Write|Run|Search)(?:\s|$)/.exec(plain(b))?.[1] || 'Other'
+    counts[verb === 'Write' ? 'Edit' : verb]++
+  }
+  return Object.entries(counts).filter(([,n]) => n).map(([verb,n],i) => {
+    const [word, noun] = {Read:['read ', 'file'], Edit:['edited ', 'file'], Run:['ran ', 'command'],
+      Search:['searched ', 'time'], Other:['', 'other step']}[verb]
+    const prefix = i ? ', ' + word : word.charAt(0).toUpperCase() + word.slice(1)
+    return prefix + n + ' ' + noun + (n === 1 ? '' : 's')
+  }).join('')
+}
+function stepDetail(list, title) {
+  const at = list.findIndex(b => b.kind.diff)
+  const start = at > 0 && list[at - 1].kind === 'text' ? at - 1 : at
+  const nodes = blocks(start < 0 ? list : list.slice(0, start), title === 'Run')
+  for (const [i, node] of nodes.entries()) {
+    if (node.classList.contains('fault')) {
+      node.className = 'block exit danger'
+      node.firstChild.replaceWith(stateIcon(icon('close', 'tiny'), 'Failed'))
+    } else if (node.classList.contains('text')) node.classList.add('small')
+    else if (node.classList.contains('codebox') && (i || (title !== 'Run' && nodes.length === 1))) node.classList.add('output')
+  }
+  if (start >= 0) nodes.push(div('block changes', ...changed(list.slice(start))))
+  return nodes
+}
+function stepWords(b) {
+  const text = plain(b)
+  const verb = /^(\S+)\s+/.exec(text)
+  return verb && (verb[0].endsWith('  ') || /^(Read|Edit|Write|Run|Search)$/.test(verb[1])) ?
+    div('grow', verb[1] + ' ', el('code', '', text.slice(verb[0].length))) : div('grow', ...b.cells.flatMap(c => spans(c)))
+}
+const unfolded = new WeakSet()
+function steps(group) {
+  const list = div(), node = div('steps')
+  const failed = group.filter(b => b.kind.step.failed).length, running = group.find(b => b.kind.step.running)
+  if (group.length > 1) {
+    const toggle = button('step', () => {
+      if (list.hidden) unfolded.add(group[0])
+      else unfolded.delete(group[0])
+      expand()
+    })
+    function expand() {
+      list.hidden = !unfolded.has(group[0])
+      toggle.setAttribute('aria-expanded', !list.hidden)
+      const words = running ? stepWords(running) : div('grow summary', summary(group))
+      if (failed && !running) words.append(el('span', 'danger', ' · ' + failed + ' failed'))
+      toggle.replaceChildren(running ? ring() : icon('check'), words, icon(list.hidden ? 'next' : 'down'))
+    }
+    expand()
+    node.append(toggle)
+  }
+  for (const b of group) {
+    const {step, running, failed} = b.kind.step
+    const line = step == null ? div('step') : button('step', () => {
+      const detail = div('detail', centre('Loading…'))
+      const title = plain(b).split('  ')[0]
+      panel(title, detail)
+      query({step: {thread, step}}, hit => detail.replaceChildren(...(hit.step ? stepDetail(hit.step, title) : [centre(hit.nothing)])))
+    })
+    line.append(running ? ring() : stateIcon(icon(failed ? 'close' : 'check'), failed ? 'Failed' : 'Done'), stepWords(b))
+    if (step != null) line.append(icon('next'))
+    if (failed) line.classList.add('danger')
+    list.append(line)
+  }
+  node.append(list)
+  return node
+}
+
+function drawBar() {
+  const row = current() || (hit?.thread === thread && hit)
+  $('title').textContent = row?.title || 'Thread'
+  $('project').textContent = row?.project || ''
+  updateSend()
+}
+$('menu').onclick = () => {
+  const row = current(), id = thread
+  const run = (verb, extra = {}, done) => act({do: verb, thread: id, ...extra}, done)
+  panel('Thread',
+    menuItem('Rename', 'edit', () => editor('Rename', 'Title', 'Rename', title => run('rename', {title}), $('title').textContent)),
+    menuItem(row?.pinned ? 'Unpin' : 'Pin', row?.pinned ? 'unpin' : 'pin', () => { closeSheet(); run('pin', {on: !row?.pinned}) }),
+    menuItem('Fork', 'fork', () => { closeSheet(); run('fork') }),
+    menuItem('Archive', 'archive', () => { closeSheet(); run('archive', {}, () => { if (thread === id) home() }) }))
+}
+function queueMenu({ticket, text, now}) {
+  const id = thread
+  const change = value => act({do: 'queue', thread: id, ticket, change: value})
+  const choices = [menuItem('Edit', 'edit', () => editor('Edit', 'Message', 'Save', text => change({text}), text))]
+  if (now) choices.push(menuItem('Send now', 'send', () => { closeSheet(); change('now') }))
+  panel('Waiting prompt', ...choices, menuItem('Remove', 'remove', () => { closeSheet(); change('remove') }))
+}
+const log = $('log')
+log.onscroll = () => {
+  if (log.clientHeight) log.follow = log.scrollHeight - log.scrollTop - log.clientHeight < 32
+}
+new ResizeObserver(() => {
+  if (log.follow && log.clientHeight) log.scrollTop = log.scrollHeight
+  measureCards()
+}).observe(log)
+function drawPage() {
+  const before = log.scrollHeight, top = log.scrollTop
+  const content = blocks(page.blocks)
+  if (page.more && wanted < MOST) content.unshift(button('more', e => {
+    e.currentTarget.disabled = true
+    wanted = Math.min(MOST, wanted + ROWS)
+    log.loading = true
+    watch()
+  }, 'Show earlier'))
+  for (const q of page.queue) {
+    const menu = button('icon', () => queueMenu(q), icon('menu'))
+    label(menu, 'Waiting prompt')
+    content.push(div('waiting', menu, icon('clock', 'tiny'), div('', q.text, small(q.files.join(', ')))))
+  }
+  if (!content.length) content.push(centre('No messages'))
+  let keep = 0
+  while (keep < content.length && log.children[keep] === content[keep]) keep++
+  while (log.children.length > keep) log.lastElementChild.remove()
+  log.append(...content.slice(keep))
+  const ask = $('ask'), old = ask.firstChild, card = page.ask
+  if (!card || answered.get(card.ask) === card.seen) fold(old)
+  else if (!same(old?.card, card)) {
+    ask.replaceChildren(cardView(card))
+  }
+  $('compose').hidden = false
+  const waits = !!card && answered.get(card.ask) !== card.seen && document.activeElement !== $('message')
+  $('compose').classList.toggle('slim', waits && !draft().text && !draft().photos.length)
+  drawChips()
+  drawPhotos()
+  growMessage()
+  updateSend()
+  measureCards()
+  log.scrollTop = log.loading ? top + log.scrollHeight - before : log.follow ? log.scrollHeight : top
+  log.onscroll()
+  log.loading = false
+}
+function selectTab(name) {
+  tab = name
+  $('chat').hidden = tab !== 'chat'
+  $('changes').hidden = tab !== 'changes'
+  $('toChat').setAttribute('aria-pressed', tab === 'chat')
+  $('toChanges').setAttribute('aria-pressed', tab === 'changes')
+  if (tab === 'changes') drawChanges()
+  else if (page) {
+    drawPage()
+    measureCards(true)
+  }
+  show()
+}
+$('toChanges').onclick = () => selectTab('changes')
+$('toChat').onclick = () => selectTab('chat')
+
+// Files
+function fileInfo({path, added, removed}) {
+  const at = Math.max(0, path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  const name = div('grow', el('span', 'soft', path.slice(0, at)), el('span', 'name', path.slice(at)))
+  const counts = div('small')
+  if (added) counts.append(el('span','good','+' + added))
+  if (removed) counts.append(el('span','danger','−' + removed))
+  return [name, counts]
+}
+function drawChanges() {
+  const list = $('files'), foot = $('commit')
+  foot.replaceChildren()
+  if (!changes?.ready || !changes.files.length) {
+    foot.hidden = true
+    return list.replaceChildren(centre(changes?.blocked || (changes?.ready ? 'No changes' : 'Loading…')))
+  }
+  const {seen, files, blocked} = changes
+  const top = list.scrollTop
+  list.replaceChildren()
+  for (const file of files) {
+    const {path} = file, places = div(), arrow = icon('next','tiny')
+    const toggle = button('file', () => {
+      if (expanded.has(path)) expanded.delete(path)
+      else {
+        expanded.set(path, null)
+        query({file: {thread, seen, path}}, hit => {
+          if (changes?.seen !== seen || !expanded.has(path)) return
+          expanded.set(path, hit)
+          if (places.isConnected) render()
+          else if (tab === 'changes') drawChanges()
+        })
+      }
+      render()
+    }, arrow, ...fileInfo(file))
+    function render() {
+      const open = expanded.has(path), hit = expanded.get(path)
+      toggle.setAttribute('aria-expanded', open)
+      toggle.firstChild.replaceWith(icon(open ? 'down' : 'next','tiny'))
+      places.replaceChildren()
+      if (!open) return
+      if (!hit?.file?.length) return places.append(centre(hit ? hit.nothing || 'No lines' : 'Loading…'))
+      for (const place of hit.file) {
+        const lines = div()
+        for (const {number, sign, text, spans: cell = [{text}]} of place.lines) {
+          const cls = sign === '+' ? 'added' : sign === '-' ? 'removed' : ''
+          const ref = path + ':' + number + '\n> ' + sign + ' ' + text
+          const remark = () => editor('Remark', 'Remark', 'Send', message => {
+            act({do: 'send', thread, text: ref + '\n\n' + message, files: []})
+          }, '', ref, message => {
+            const d = draft()
+            d.text = (d.text.trim() ? d.text + '\n\n' : '') + ref + '\n\n' + message
+            $('message').value = d.text
+            keep(thread, d.text)
+            say('Added')
+          })
+          const space = /^\s*/.exec(text)[0]
+          lines.append(indented(button('line ' + cls, remark, el('span','',String(number)), el('i','',sign), div('', ...spans(without(cell, space.length)))), space))
+        }
+        const discard = button('discard', () => confirmAction('Discard this change?', 'Discard', () => {
+          act({do: 'discard', thread, seen, path, place: place.id})
+        }, path), 'Discard')
+        discard.disabled = !!blocked
+        places.append(div('place', lines, discard))
+      }
+    }
+    list.append(toggle, places)
+    render()
+  }
+  list.scrollTop = top
+  foot.hidden = false
+  foot.append(blocked || button('button primary large', () => commitSheet(files, seen), commitLabel(files.length)))
+}
+const commitLabel = n => 'Commit ' + n + (n === 1 ? ' file' : ' files')
+function commitSheet(files, seen) {
+  const message = input('Commit message', true)
+  const commit = button('button large primary', () => {
+    if (changes?.seen !== seen || changes.blocked) return say(changes?.blocked || 'Changes updated. Review again.')
+    closeSheet()
+    act({do: 'commit', thread, seen, paths: paths(), message: message.value.trim()}, () => say('Committed'))
+  })
+  function paths() { return files.filter((_,i) => checks[i].checked).map(f => f.path) }
+  function update() {
+    const n = paths().length
+    commit.textContent = commitLabel(n)
+    commit.disabled = !n || !message.value.trim() || !!pending('commit')
+  }
+  const checks = files.map(() => {
+    const check = el('input')
+    check.type = 'checkbox'
+    check.checked = true
+    check.onchange = update
+    return check
+  })
+  message.oninput = update
+  update()
+  panel('Commit', message, el('h2','','Files to include'), ...files.map((f,i) => el('label','file', checks[i], ...fileInfo(f))), commit)
+}
+
+// Project and agent settings
+const modes = {
+  read_only: ['Read only', 'Restrict edits and shell commands.'],
+  ask: ['Ask', 'Review requests from the agent.'],
+  auto: ['Auto', 'Ask the agent to review actions automatically.'],
+  bypass: ['Bypass', 'Actions can run without approval.']
+}
+const modeIcon = mode => icon(mode === 'bypass' ? 'bypass' : 'shield', mode === 'bypass' ? 'bypass' : 'soft')
+const project = () => offer?.projects.find(p => p.folder === chosen)
+const agentFor = setup => offer?.agents.find(a => a.id === setup.agent)
+const modelFor = setup => agentFor(setup)?.models.find(m => m.id === setup.model)
+const modelName = setup => modelFor(setup)?.name || setup.model || agentFor(setup)?.name || 'Agent'
+function efforts(setup) {
+  const model = modelFor(setup)
+  return model?.efforts.length ? model.efforts : agentFor(setup)?.efforts || []
+}
+function preference() {
+  const p = project()
+  if (!preferences.has(chosen)) preferences.set(chosen, {setup: {...p.setup}, copy: false})
+  return preferences.get(chosen)
+}
+function saveSetup(setup) {
+  closeSheet()
+  if (thread) act({do: 'choose', thread, setup})
+  else {
+    preference().setup = setup
+    drawNew()
+  }
+}
+function accessSheet(setup) {
+  const available = (agentFor(setup)?.modes || []).filter(m => m !== 'bypass')
+  if (setup.mode === 'bypass') available.unshift('bypass')
+  panel('Access', ...available.map(mode => {
+    const [name, note] = modes[mode]
+    const row = option(name, () => saveSetup({...setup, mode}), setup.mode === mode, note, modeIcon(mode))
+    if (mode === 'bypass') {
+      row.classList.add('bypass')
+      row.disabled = true
+    }
+    return row
+  }))
+}
+function agentSheet(original) {
+  const setup = {...original}
+  function draw() {
+    const focus = [...body.children].indexOf(document.activeElement)
+    const a = agentFor(setup)
+    const nodes = offer.agents.map(agent => option(agent.name, () => {
+      if (agent === a) return
+      setup.agent = agent.id
+      setup.model = setup.effort = ''
+      if (!agent.modes.includes(setup.mode)) setup.mode = 'ask'
+      draw()
+    }, agent === a, '', logo(agent.logo)))
+    function section(name, prop, values) {
+      if (!values?.length) return
+      nodes.push(el('h2','',name))
+      for (const value of [{id:'', name:'Default'}, ...values.filter(v => v.id)]) {
+        nodes.push(option(value.name, () => {
+          setup[prop] = value.id
+          if (prop === 'model' && !efforts(setup).some(v => v.id === setup.effort)) setup.effort = ''
+          draw()
+        }, setup[prop] === value.id))
+      }
+    }
+    section('Model', 'model', a?.models)
+    section('Effort', 'effort', efforts(setup))
+    const done = button('button primary large', () => saveSetup(setup), 'Done')
+    done.disabled = !a
+    body.replaceChildren(...nodes, done)
+    if (focus >= 0) nodes[focus]?.focus({preventScroll: true})
+  }
+  panel('Agent')
+  draw()
+}
+function drawChips() {
+  const s = page.setup, a = agentFor(s), row = current()
+  $('model').replaceChildren(el('span','flex',logo(a?.logo || row?.logo, a?.name || row?.agent), modelName(s)))
+  $('access').replaceChildren(el('span','flex' + (s.mode === 'bypass' ? ' bypass' : ''), modeIcon(s.mode), modes[s.mode][0]))
+  $('model').onclick = () => agentSheet(s)
+  $('access').onclick = () => accessSheet(s)
+  $('context').hidden = page.context == null
+  bar($('context'), 'Context', page.context)
+}
+function drawNew() {
+  const list = $('settings')
+  if (!project()) chosen = offer?.projects[0]?.folder
+  drawPhotos()
+  updateStart()
+  if (!project() || !offer.agents.length) {
+    return list.replaceChildren(centre(!offer ? 'Loading…' : !project() ? 'No projects' : 'No agents'))
+  }
+  const p = project(), pref = preference(), s = pref.setup
+  const effort = efforts(s).find(e => e.id === s.effort)?.name || s.effort
+  const setting = (symbol, title, value, click) => button('setting', click, symbol, div('grow', title),
+    div('value' + (title === 'Access' && s.mode === 'bypass' ? ' bypass' : ''), value), icon('next','tiny soft'))
+  list.replaceChildren(
+    setting(icon('folder','soft'), 'Project', p.name, () => {
+      panel('Project', ...offer.projects.map(item => option(item.name, () => {
+        chosen = item.folder
+        closeSheet()
+        drawNew()
+      }, p === item, item.folder)))
+    }),
+    setting(logo(agentFor(s)?.logo, agentFor(s)?.name), 'Agent', [modelName(s), effort].filter(Boolean).join(' · '), () => agentSheet(s)),
+    setting(modeIcon(s.mode), 'Access', modes[s.mode][0], () => accessSheet(s)))
+  if (offer.workflows.length) {
+    list.append(setting(icon('flow','soft'), 'Workflow', s.workflow || (s.orchestra ? 'Orchestra' : 'None'), () => {
+      const pick = (name, orchestra = false, workflow = '') =>
+        option(name, () => saveSetup({...s, orchestra, workflow}), s.orchestra === orchestra && s.workflow === workflow)
+      panel('Workflow', pick('None'), pick('Orchestra', true), ...offer.workflows.map(w => pick(w, false, w)))
+    }))
+  }
+  if (p.copies) {
+    const toggle = button('setting', () => {
+      pref.copy = !pref.copy
+      toggle.setAttribute('aria-checked', pref.copy)
+    }, icon('copy','soft'), div('grow','Own copy'), div('switch'))
+    toggle.setAttribute('role','switch')
+    toggle.setAttribute('aria-checked',pref.copy)
+    list.append(toggle)
+  }
+}
+
+// Drafts and pictures
+function kept() {
+  try { return JSON.parse(store.drafts) || {} } catch { return {} }
+}
+function keep(id, text) {
+  const all = kept()
+  if (text.trim()) all[id || 0] = text
+  else delete all[id || 0]
+  try { store.drafts = JSON.stringify(all) } catch {}
+}
+function draft(id = thread) {
+  if (!drafts.has(id)) drafts.set(id, {text: kept()[id || 0] || '', photos: [], reading: false})
+  return drafts.get(id)
+}
+function drawPhotos() {
+  if (!thread && screen !== 'new') return
+  const box = $(screen).querySelector('.photos'), d = draft()
+  box.replaceChildren(...d.photos.map((url,i) => {
+    const image = el('img')
+    image.src = url
+    image.alt = ''
+    const remove = button('', () => {
+      if (d.busy) return
+      d.photos.splice(i,1)
+      drawPhotos()
+      refresh()
+    }, image, icon('close'))
+    label(remove, 'Remove photo ' + (i+1))
+    return remove
+  }))
+}
+async function jpeg(file) {
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight))
+    const canvas = el('canvas')
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    const data = canvas.toDataURL('image/jpeg', .88)
+    if (!data.startsWith('data:image/jpeg;base64,')) throw Error()
+    canvas.width = 0
+    return data
+  } finally { URL.revokeObjectURL(url) }
+}
+$('camera').onclick = $('plus').onclick = () => {
+  const picker = $('photos'), d = draft()
+  if (d.photos.length === 4) return say('Up to four photos')
+  picker.value = ''
+  picker.onchange = async () => {
+    d.reading = true
+    refresh()
+    for (const file of picker.files) {
+      if (d.photos.length === 4) { say('Up to four photos'); break }
+      try { d.photos.push(await jpeg(file)) }
+      catch { say('Could not read photo') }
+      if (draft() === d) drawPhotos()
+    }
+    d.reading = false
+    refresh()
+  }
+  picker.click()
+}
+function submit() {
+  const id = thread, d = draft(id)
+  if (!live() || d.busy || d.reading || (!d.text.trim() && !d.photos.length)) return
+  if (utf8(d.text).length > 200 * 1024) return say('Message too long')
+  const action = id ? {do:'send', thread:id} : {do:'start', setup:preference().setup, copy:project().copies && preference().copy}
+  const files = [], size = 512 * 1024
+  d.busy = true
+  refresh()
+  for (const url of d.photos) {
+    const base64 = url.split(',')[1], file = uid() + '.jpg'
+    files.push(file)
+    for (let at = 0; at < base64.length; at += size) {
+      send({type:'upload', file, data:base64.slice(at,at+size), last:at+size >= base64.length})
+    }
+  }
+  act({...action, text:d.text, files}, () => {
+    drafts.delete(id)
+    keep(id, '')
+    if (thread === id) {
+      $(id ? 'message' : 'task').value = ''
+      drawPhotos()
+      if (id) growMessage()
+    }
+  }, () => d.busy = false)
+}
+function updateStart() {
+  const d = draft()
+  $('task').readOnly = !!d.busy
+  $('camera').disabled = d.busy || d.reading
+  $('launch').textContent = d.busy ? 'Starting…' : d.reading ? 'Preparing…' : 'Start'
+  $('launch').disabled = !live() || d.busy || d.reading || !project() || !agentFor(preference().setup) || preference().setup.mode === 'bypass'
+}
+$('task').oninput = () => keep(null, draft().text = $('task').value)
+$('launch').onclick = () => {
+  if (!draft().text.trim() && !draft().photos.length) return $('task').focus()
+  submit()
+}
+function updateSend() {
+  const d = draft(), send = $('send'), run = current()?.run
+  const stop = !!run && !d.text.trim() && !d.photos.length
+  $('message').readOnly = !!d.busy
+  $('plus').disabled = d.busy || d.reading
+  $('model').disabled = $('access').disabled = !offer || !!pending('choose')
+  send.disabled = !live() || d.busy || d.reading || (stop ? !!pending('stop') : !d.text.trim() && !d.photos.length)
+  send.replaceChildren(d.busy || d.reading ? ring() : stop ? icon('stop') : el('span','round primary',icon('up')))
+  label(send, stop ? 'Stop' : 'Send')
+  send.onclick = stop ? () => confirmAction('Stop this run?', 'Stop', () => act({do:'stop', thread, run})) : submit
+}
+function growMessage() {
+  const field = $('message')
+  field.style.height = '0'
+  field.style.height = field.scrollHeight + 'px'
+}
+$('message').onfocus = () => $('compose').classList.remove('slim')
+$('message').oninput = () => {
+  keep(thread, draft().text = $('message').value)
+  growMessage()
+  updateSend()
+}
+
+const sight = window.visualViewport
+function fit() {
+  if (sight.scale > 1.01) return
+  const style = document.documentElement.style
+  style.setProperty('--height', sight.height + 'px')
+  style.setProperty('--top', sight.offsetTop + 'px')
+  if (document.activeElement === $('message')) $('chat').scrollTop = $('chat').scrollHeight
+  measureCards()
+}
+if (sight) {
+  sight.onresize = sight.onscroll = fit
+  fit()
+}
+
+invite = invitation()
+begin()
+</script>
+</body>
+</html>
