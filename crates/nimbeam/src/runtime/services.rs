@@ -1,20 +1,36 @@
-use super::Notify;
+use super::{Computer, Notify, app_tool, appearance::unknown_names, config::adopt};
 use crate::{
-    State,
+    Focus, State,
     terminal::{
         Terminals,
         service::{Service, ServiceRow},
         tab::TabEnd,
     },
 };
-use nimbeam_core::{Ask, Event, Mode, Seat, ServiceAction, ServiceCall};
+use nimbeam_core::{
+    Ask, Event, Mode, ProjectCommand, Seat, ServiceAction, ServiceCall, Settings, explain_settings,
+    propose_settings, still_fits,
+};
 use std::{
     mem::take,
+    path::Path,
     time::{Duration, Instant},
 };
 
 /// How long a new service may write before its agent hears back.
 const START_WAIT: Duration = Duration::from_secs(2);
+
+/// A call that waits for the user, with what the agent wants, the settings at that time and what
+/// the user was shown.
+struct Asked {
+    id: String,
+    seat: Seat,
+    mode: Mode,
+    action: ServiceAction,
+    settings: Settings,
+    detail: String,
+    call: ServiceCall,
+}
 
 /// Calls of agents that still wait for an answer.
 #[derive(Default)]
@@ -22,45 +38,121 @@ pub struct ServiceWork {
     /// How many services have been started, and how many times the user was asked.
     started: u32,
     asked: u32,
-    asks: Vec<(String, Seat, String, ServiceCall)>,
+    asks: Vec<Asked>,
     /// Reads by service, each with the moment from which it may be answered.
     reads: Vec<(u32, Instant, ServiceCall)>,
+    /// The services in the copies of a workflow, each with its conversation.
+    copied: Vec<(u32, u64)>,
+    computer: Computer,
 }
 
 impl ServiceWork {
     /// Answers the calls of agents and does what the interface asks for.
-    pub fn tick(&mut self, s: &mut State, terminals: &mut Terminals, notify: &Notify) {
+    pub fn tick(&mut self, s: &mut State, terminals: &mut Terminals, dir: &str, notify: &Notify) {
+        let shown = terminals.visible();
         terminals.poll();
+        // The panel closes with its last tab.
+        if terminals.visible().is_none()
+            && let Some(id) = shown
+            && s.terminals.remove(&id)
+        {
+            s.focus(Focus::Composer)
+        }
+        self.computer.tick(s);
         self.reads.retain(|(_, _, call)| !call.gone());
-        self.asks.retain(|(id, seat, _, call)| {
-            if call.gone() {
-                s.stage.hear(*seat, Event::Withdrawn(id.clone()))
+        self.asks.retain(|ask| {
+            let gone = ask.call.gone();
+            if gone {
+                s.stage.hear(ask.seat, Event::Withdrawn(ask.id.clone()))
             }
-            !call.gone()
+            !gone
         });
         while let Some((seat, mode, action, call)) =
             s.stage.services.as_mut().and_then(|t| t.next_call())
         {
-            self.accept(s, terminals, notify, (seat, mode), action, call)
+            self.accept(s, terminals, (dir, notify), (seat, mode), action, call)
         }
-        for (id, allowed) in take(&mut s.stage.service_answers) {
-            let Some(at) = self.asks.iter().position(|ask| ask.0 == id) else {
+        for (id, answer) in take(&mut s.stage.service_answers) {
+            let Some(at) = self.asks.iter().position(|ask| ask.id == id) else {
                 continue;
             };
-            let (_, seat, command, call) = self.asks.remove(at);
-            if allowed {
-                self.launch(s, terminals, notify, seat.thread, command, call)
-            } else {
-                call.reply("The user declined this service.", true)
+            let Asked {
+                seat,
+                mode,
+                action,
+                settings: shown,
+                detail,
+                call,
+                ..
+            } = self.asks.remove(at);
+            match (answer, action) {
+                (None, _) => call.reply("The user declined this.", true),
+                (Some(_), ServiceAction::Start(command)) => {
+                    self.launch(s, terminals, notify, seat.thread, command, call)
+                }
+                (Some(_), ServiceAction::ChangeSettings(change)) => match propose(s, &change) {
+                    Ok((settings, _)) if still_fits(&shown, &s.settings, &change) => {
+                        adopt(s, &settings);
+                        s.save_settings = true;
+                        call.reply("The settings were changed.", false)
+                    }
+                    Ok(_) => call.reply(
+                        "Nothing was changed. The settings changed while the user was asked, so read them and ask again.",
+                        true,
+                    ),
+                    Err(why) => call.reply(&why, true),
+                },
+                (Some(_), ServiceAction::App(action)) => {
+                    match app_tool::approval(s, seat, mode, &action) {
+                        Ok(Some(ask)) if ask.detail == detail => {
+                            app_tool::run(s, dir, notify, (seat, mode), action, call)
+                        }
+                        Ok(_) => call.reply(
+                            "Nothing was done. The thread changed while the user was asked, so ask again.",
+                            true,
+                        ),
+                        Err(why) => call.reply(&why, true),
+                    }
+                }
+                (Some(_), ServiceAction::Computer(act)) => match self.computer.approval(seat, &act) {
+                    Ok(None) => self.computer.run(seat, act, call, notify),
+                    Ok(Some(ask)) if ask.detail == detail => {
+                        self.computer.run(seat, act, call, notify)
+                    }
+                    Ok(_) => call.reply("Another app has this name now. Ask again.", true),
+                    Err(why) => call.reply(&why, true),
+                },
+                (Some(text), _) => call.reply(&text, false),
             }
+        }
+        // The end of a turn takes its requests away.
+        let open = &s.stage.questions;
+        let over = |ask: &mut Asked| !open.iter().any(|q| q.ask.id == ask.id);
+        for ask in self.asks.extract_if(.., over) {
+            ask.call.reply("This turn is over.", true)
+        }
+        // The copies are removed when the workflow ends.
+        let threads = &s.stage.threads;
+        let gone = |&mut (_, thread): &mut (u32, u64)| {
+            let thread = threads.iter().find(|t| t.id == thread);
+            thread.is_none_or(|t| t.lanes.copies.is_empty() || t.unmerged())
+        };
+        for (id, _) in self.copied.extract_if(.., gone) {
+            terminals.stop_service(id)
         }
         for id in take(&mut s.service_stops) {
             terminals.stop_service(id)
+        }
+        for (thread, command) in take(&mut s.project.runs) {
+            self.run(s, terminals, thread, command)
         }
         if let Some(id) = s.service_shown.take() {
             terminals.select_service(id)
         }
         self.answer(terminals);
+        if let Some(why) = terminals.failure.take() {
+            s.notice = why
+        }
         let rows = terminals.services();
         if s.services != rows {
             s.services = rows;
@@ -72,31 +164,75 @@ impl ServiceWork {
         &mut self,
         s: &mut State,
         terminals: &mut Terminals,
-        notify: &Notify,
+        (dir, notify): (&str, &Notify),
         (seat, mode): (Seat, Mode),
         action: ServiceAction,
         call: ServiceCall,
     ) {
-        let mut rows = terminals.services();
-        rows.retain(|row| row.thread == seat.thread);
+        let rows = agent_services(terminals.services(), seat.thread);
         let known = |id| rows.iter().any(|row| row.id == id);
         match action {
             ServiceAction::Start(command) if mode == Mode::Bypass => {
                 self.launch(s, terminals, notify, seat.thread, command, call)
             }
             ServiceAction::Start(command) => {
-                self.asked += 1;
-                let id = format!("service {}", self.asked);
+                let at = s.stage.find(seat.thread);
+                let mut detail = command.clone();
+                if at.is_none_or(|at| s.stage.threads[at].folder != call.folder) {
+                    detail.push_str(&format!("\n\nIn {}", call.folder))
+                }
                 let ask = Ask {
-                    id: id.clone(),
                     tool: "Background service".into(),
-                    detail: command.clone(),
-                    service: true,
+                    detail,
                     ..Ask::default()
                 };
-                s.stage.hear(seat, Event::Ask(ask));
-                self.asks.push((id, seat, command, call))
+                self.ask(s, (seat, mode), ask, ServiceAction::Start(command), call)
             }
+            ServiceAction::Ask(question) => {
+                let ask = Ask {
+                    tool: "Question".into(),
+                    questions: vec![*question.clone()],
+                    ..Ask::default()
+                };
+                self.ask(s, (seat, mode), ask, ServiceAction::Ask(question), call)
+            }
+            ServiceAction::ReadSettings(topic) => {
+                let at = s.stage.find(seat.thread);
+                let folder = at.map_or("", |at| &s.stage.threads[at].folder);
+                let text = explain_settings(&topic, &s.settings, &s.stage.offers, folder);
+                call.reply(&text, false)
+            }
+            ServiceAction::ChangeSettings(change) => match propose(s, &change) {
+                Ok((_, text)) if text.is_empty() => {
+                    call.reply("These settings already have these values.", false)
+                }
+                Ok((_, detail)) => {
+                    let ask = Ask {
+                        tool: "Change settings".into(),
+                        detail,
+                        lasting: true,
+                        ..Ask::default()
+                    };
+                    self.ask(
+                        s,
+                        (seat, mode),
+                        ask,
+                        ServiceAction::ChangeSettings(change),
+                        call,
+                    )
+                }
+                Err(why) => call.reply(&why, true),
+            },
+            ServiceAction::App(action) => match app_tool::approval(s, seat, mode, &action) {
+                Ok(Some(ask)) => self.ask(s, (seat, mode), ask, ServiceAction::App(action), call),
+                Ok(None) => app_tool::run(s, dir, notify, (seat, mode), action, call),
+                Err(why) => call.reply(&why, true),
+            },
+            ServiceAction::Computer(act) => match self.computer.approval(seat, &act) {
+                Ok(Some(ask)) => self.ask(s, (seat, mode), ask, ServiceAction::Computer(act), call),
+                Ok(None) => self.computer.run(seat, act, call, notify),
+                Err(why) => call.reply(&why, true),
+            },
             ServiceAction::Output(None) => {
                 let list: Vec<_> = rows
                     .iter()
@@ -121,6 +257,62 @@ impl ServiceWork {
         }
     }
 
+    fn ask(
+        &mut self,
+        s: &mut State,
+        (seat, mode): (Seat, Mode),
+        ask: Ask,
+        action: ServiceAction,
+        call: ServiceCall,
+    ) {
+        self.asked += 1;
+        let id = format!("service {}", self.asked);
+        let ask = Ask {
+            id: id.clone(),
+            service: true,
+            ..ask
+        };
+        self.asks.push(Asked {
+            id,
+            seat,
+            mode,
+            action,
+            settings: s.settings.clone(),
+            detail: ask.detail.clone(),
+            call,
+        });
+        s.stage.hear(seat, Event::Ask(ask))
+    }
+
+    /// Runs a command of the user, or shows the tab in which it still runs.
+    fn run(
+        &mut self,
+        s: &State,
+        terminals: &mut Terminals,
+        thread: u64,
+        ProjectCommand { name, command }: ProjectCommand,
+    ) {
+        let Some(at) = s.stage.find(thread) else {
+            return;
+        };
+        let mut rows = terminals.services().into_iter();
+        if let Some(row) = rows.find(|row| row.runs(thread, &command) && row.end.is_none()) {
+            return terminals.select_service(row.id);
+        }
+        self.started += 1;
+        let service = Service {
+            id: self.started,
+            title: Some(if name.is_empty() {
+                command.clone()
+            } else {
+                name
+            }),
+            command,
+        };
+        let folder = s.stage.threads[at].folder.clone().into();
+        terminals.start_service(thread, folder, service)
+    }
+
     fn launch(
         &mut self,
         s: &State,
@@ -133,10 +325,25 @@ impl ServiceWork {
         let Some(at) = s.stage.find(thread) else {
             return call.reply("The conversation is closed.", true);
         };
+        let folder = call.folder.clone();
+        if !Path::new(&folder).is_dir() {
+            let text = format!("Nothing was started. The folder {folder} no longer exists.");
+            return call.reply(&text, true);
+        }
         self.started += 1;
         let id = self.started;
-        let folder = s.stage.threads[at].folder.clone().into();
-        terminals.start_service(thread, folder, Service { id, command });
+        if folder != s.stage.threads[at].folder {
+            self.copied.push((id, thread))
+        }
+        terminals.start_service(
+            thread,
+            folder.into(),
+            Service {
+                id,
+                command,
+                title: None,
+            },
+        );
         self.reads.push((id, Instant::now() + START_WAIT, call));
         let notify = notify.clone();
         let _ = std::thread::Builder::new().spawn(move || {
@@ -154,7 +361,8 @@ impl ServiceWork {
                 continue;
             }
             let Some(row) = rows.iter().find(|row| row.id == id) else {
-                let why = terminals.error.as_deref().unwrap_or("It was stopped.");
+                let why = terminals.failure.as_deref().or(terminals.error.as_deref());
+                let why = why.unwrap_or("It was stopped.");
                 ready.push((id, format!("Service {id} is not running. {why}"), true));
                 continue;
             };
@@ -174,6 +382,34 @@ impl ServiceWork {
     }
 }
 
+/// The settings after a change of an agent, with the text the user approves.
+fn propose(s: &State, change: &serde_json::Value) -> Result<(Settings, String), String> {
+    if !s.page.config.problem.is_empty() {
+        return Err(format!(
+            "Nothing was changed. The user first has to repair the file. {}",
+            s.page.config.problem
+        ));
+    }
+    let (settings, text) = propose_settings(&s.settings, change)?;
+    let known = unknown_names(s, &s.settings.appearance);
+    let mut unknown = unknown_names(s, &settings.appearance);
+    unknown.retain(|name| !known.contains(name));
+    if unknown.is_empty() {
+        Ok((settings, text))
+    } else {
+        Err(format!(
+            "Nothing was changed: unknown theme or color, or no valid color value: {}.",
+            unknown.join(", ")
+        ))
+    }
+}
+
+/// The services an agent may list, read and stop. Commands of the user are not among them.
+fn agent_services(mut rows: Vec<ServiceRow>, thread: u64) -> Vec<ServiceRow> {
+    rows.retain(|row| row.thread == thread && row.title.is_none());
+    rows
+}
+
 fn status(row: &ServiceRow) -> String {
     let id = row.id;
     match row.end {
@@ -181,4 +417,18 @@ fn status(row: &ServiceRow) -> String {
         Some(TabEnd::Exited(code)) => format!("Service {id} ended with code {code}."),
         Some(TabEnd::Disconnected) => format!("Service {id} was disconnected."),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_agent_cannot_reach_a_command_the_user_started() {
+    let row = |id, title: Option<&str>| ServiceRow {
+        thread: 5,
+        id,
+        command: "npm run dev".into(),
+        title: title.map(str::to_owned),
+        end: None,
+    };
+    let rows = agent_services(vec![row(1, Some("Dev server")), row(2, None)], 5);
+    assert_eq!(rows, [row(2, None)]);
 }

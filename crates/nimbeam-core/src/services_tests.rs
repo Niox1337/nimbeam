@@ -11,7 +11,7 @@ use std::{
 fn send(address: &str, arguments: Value) -> TcpStream {
     let (port, token) = address.split_once(':').unwrap();
     let mut stream = TcpStream::connect(("127.0.0.1", port.parse().unwrap())).unwrap();
-    let line = json!({"token":token,"arguments":arguments});
+    let line = json!({"token":token,"tool":"service","arguments":arguments});
     stream.write_all(format!("{line}\n").as_bytes()).unwrap();
     stream
 }
@@ -23,7 +23,7 @@ fn a_service_call_needs_the_token_of_a_running_turn() {
     let notify = Arc::new(move || tx.lock().unwrap().send(()).unwrap());
     let mut services = Services::start("nimbeam".into(), notify).unwrap();
     let seat = job(Agent::Codex).seat;
-    let address = services.admit(seat, Mode::Ask).unwrap().address;
+    let address = services.admit(seat, Mode::Ask, "/copy").unwrap().address;
     let start = json!({"action":"start","command":"npm run dev"});
     let next = |services: &mut Services, address: &str| {
         let mut stream = send(address, start.clone());
@@ -32,12 +32,15 @@ fn a_service_call_needs_the_token_of_a_running_turn() {
         let accepted = call.is_some();
         if let Some((from, mode, action, call)) = call {
             assert_eq!((from, mode), (seat, Mode::Ask));
+            assert_eq!(call.folder, "/copy");
             assert_eq!(action, ServiceAction::Start("npm run dev".into()));
             call.reply("ok", false)
         }
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();
-        while rx.recv_timeout(Duration::from_millis(1)).is_ok() {}
+        // The second notice tells that the caller is gone.
+        drop(stream);
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
         (accepted, text)
     };
     assert_eq!(
@@ -51,8 +54,84 @@ fn a_service_call_needs_the_token_of_a_running_turn() {
 }
 
 #[test]
+fn a_read_only_turn_may_ask_and_read_settings_but_not_start_a_service() {
+    let mut services = Services::start("nimbeam".into(), Arc::new(|| ())).unwrap();
+    let mut j = job(Agent::Gemini);
+    j.mode = Mode::ReadOnly;
+    j.services = services.admit(j.seat, j.mode, "/a");
+    let link = j.services.as_ref().unwrap();
+    let start = json!({"title":"nimbeam_service","rawInput":{"action":"start","command":"ls"}});
+    let ask = json!({"title":"nimbeam_ask","rawInput":{"question":"Which?"}});
+    let read = json!({"title":"nimbeam_settings","rawInput":{"read":"prefs"}});
+    assert!(!link.offers(&start) && link.offers(&ask) && link.offers(&read));
+    let open = json!({"title":"nimbeam_app","rawInput":{"do":"open","thread":7}});
+    assert!(link.offers(&open));
+    let part = Seat {
+        part: Some(0),
+        ..j.seat
+    };
+    assert!(!services.admit(part, j.mode, "/a").unwrap().offers(&open));
+}
+
+#[test]
+fn an_action_in_the_app_needs_its_fields() {
+    let parse = |value: Value| parse_app(&value);
+    let sent = AppAction::Send(7, "Go on".into());
+    assert_eq!(
+        parse(json!({"do":"send","thread":"7","prompt":" Go on "})),
+        Ok(ServiceAction::App(sent))
+    );
+    for bad in [
+        json!({"do":"send","thread":7}),
+        json!({"do":"open"}),
+        json!({"do":"new","prompt":"Go","agent":"Nobody"}),
+        json!({"do":"quit"}),
+    ] {
+        assert!(parse(bad).is_err());
+    }
+}
+
+#[test]
+fn an_answer_goes_to_the_question_it_was_given_to() {
+    let mut g = Stage {
+        threads: vec![Thread::new(1, "Check", Setup::default())],
+        ..Default::default()
+    };
+    let seat = job(Agent::Gemini).seat;
+    for id in ["service 1", "service 2"] {
+        g.hear(
+            seat,
+            Event::Ask(Ask {
+                id: id.into(),
+                service: true,
+                questions: vec![Enquiry {
+                    multiple: true,
+                    options: ["A", "B"]
+                        .map(|label| OptionRow {
+                            label: label.into(),
+                            ..Default::default()
+                        })
+                        .into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        )
+    }
+    g.questions[0].ask.questions[0].choose(1);
+    assert!(!g.respond(seat, "service 2", FormAction::Accept));
+    g.questions[0].ask.questions[0].write("C".into());
+    assert!(g.respond(seat, "service 1", FormAction::Accept));
+    assert!(!g.respond(seat, "service 2", FormAction::Accept));
+    let answer = ("service 1".to_owned(), Some("B\nC".to_owned()));
+    assert_eq!(g.service_answers, [answer]);
+    assert!(g.deliveries.is_empty() && g.questions.len() == 1);
+}
+
+#[test]
 fn only_the_service_tool_skips_the_question_of_the_agent() {
-    let call = |title: &str, input: Value| names_service(&json!({"title":title,"rawInput":input}));
+    let call =
+        |title: &str, input: Value| names_tool(&json!({"title":title,"rawInput":input}), "service");
     let start = json!({"action":"start","command":"npm run dev"});
     assert!(call("nimbeam_service", start.clone()));
     assert!(!call("Shell", start));

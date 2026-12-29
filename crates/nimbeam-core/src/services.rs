@@ -1,6 +1,8 @@
-//! The tool with which agents run programs that outlive their turn.
-//! A hidden mode of the application offers it over MCP and passes each call to the open window.
+//! The tools with which agents run programs that outlive their turn, ask the user and reach the
+//! settings.
+//! A hidden mode of the application offers them over MCP and passes each call to the open window.
 
+use crate::settings_tool::{SETTINGS, parse_settings, settings_tool};
 use crate::*;
 use serde_json::{Value, json};
 use std::{
@@ -19,15 +21,17 @@ use std::{
 
 pub const SERVICE_ARG: &str = "--services";
 pub(crate) const SERVICE_VAR: &str = "NIMBEAM_SERVICES";
-const TOOL: &str = "service";
+const SERVICE: &str = "service";
+const ASK: &str = "ask";
 const CALL_BYTES: u64 = 65_536;
 const PROGRESS: Duration = Duration::from_secs(10);
 
-/// How one run reaches the tool. The address holds the port and the token of the run.
+/// How one run reaches its tools. The address holds the port and the token of the run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceLink {
     program: String,
     pub(crate) address: String,
+    tools: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,12 +40,20 @@ pub enum ServiceAction {
     /// The output of one service, or the list of all when no id is given.
     Output(Option<u32>),
     Stop(u32),
+    Ask(Box<Enquiry>),
+    ReadSettings(String),
+    ChangeSettings(Value),
+    App(AppAction),
+    Computer(Act),
 }
 
 /// A call that waits for its answer.
 pub struct ServiceCall {
     token: String,
+    tool: String,
     arguments: Value,
+    /// Where the agent that calls works.
+    pub folder: String,
     stream: TcpStream,
     gone: Arc<AtomicBool>,
 }
@@ -50,15 +62,63 @@ pub struct ServiceCall {
 pub struct Services {
     program: String,
     port: u16,
-    runs: Vec<(Seat, Mode, String)>,
+    /// Each with its mode, token and folder.
+    runs: Vec<(Seat, Mode, String, String)>,
     calls: Receiver<ServiceCall>,
+    /// Whether agents may operate the applications of this computer.
+    pub computer: bool,
+}
+
+/// The tools of a run. Claude and Pi have their own way to ask. Only the agent the user talks to
+/// acts in the app.
+fn offered(seat: Seat, mode: Mode, computer: bool) -> Vec<&'static str> {
+    let mut tools = vec![SETTINGS];
+    if seat.part.is_none() {
+        tools.push(APP)
+    }
+    if mode != Mode::ReadOnly {
+        tools.push(SERVICE)
+    }
+    if computer && seat.part.is_none() && mode != Mode::ReadOnly {
+        tools.push(COMPUTER)
+    }
+    if !matches!(seat.agent, Agent::Claude | Agent::Pi) {
+        tools.push(ASK)
+    }
+    tools
+}
+
+fn ask_tool() -> Value {
+    json!({
+        "name": ASK,
+        "description": "Ask the user one question and wait for the answer. The user picks from your options or types an answer. Use it when you need a decision or a preference before you go on.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string", "description": "A few words. This is what you get back."},
+                            "description": {"type": "string", "description": "What the option means."}
+                        },
+                        "required": ["label"]
+                    }
+                },
+                "multiple": {"type": "boolean", "description": "Whether the user may pick more than one option."}
+            },
+            "required": ["question"]
+        }
+    })
 }
 
 fn tool(name: &str, schema: &str) -> Value {
     let shell = if cfg!(windows) {
-        "Command line for start. It runs in cmd.exe in the folder of the conversation."
+        "Command line for start. It runs in cmd.exe in the folder you work in."
     } else {
-        "Command line for start. It runs in the user's shell in the folder of the conversation."
+        "Command line for start. It runs in the user's shell in the folder you work in."
     };
     json!({
         "name": name,
@@ -75,9 +135,39 @@ fn tool(name: &str, schema: &str) -> Value {
     })
 }
 
-/// The tool as a Pi extension registers it.
-pub(crate) fn pi_tool() -> Value {
-    tool("nimbeam_service", "parameters")
+/// The tools as a Pi extension registers them.
+pub(crate) fn pi_tools() -> Value {
+    json!([
+        tool("nimbeam_service", "parameters"),
+        settings_tool("nimbeam_settings", "parameters"),
+        app_tool("nimbeam_app", "parameters"),
+        computer_tool("nimbeam_computer", "parameters")
+    ])
+}
+
+fn parse_ask(arguments: &Value) -> Result<ServiceAction, String> {
+    let text = text_at(arguments, "question").trim();
+    if text.is_empty() {
+        return Err("ask needs a question.".into());
+    }
+    let mut options = Vec::<OptionRow>::new();
+    for option in rows(&arguments["options"]) {
+        let label = text_at(option, "label").trim();
+        if label.is_empty() || options.iter().any(|row| row.label == label) {
+            return Err("Each option needs a label of its own.".into());
+        }
+        options.push(OptionRow {
+            label: label.into(),
+            description: text_at(option, "description").into(),
+            ..Default::default()
+        })
+    }
+    Ok(ServiceAction::Ask(Box::new(Enquiry {
+        text: text.into(),
+        multiple: arguments["multiple"] == true,
+        options,
+        ..Default::default()
+    })))
 }
 
 fn parse(arguments: &Value) -> Result<ServiceAction, String> {
@@ -100,56 +190,105 @@ fn parse(arguments: &Value) -> Result<ServiceAction, String> {
     }
 }
 
-/// The names under which agents report this tool.
-fn is_service(name: &str) -> bool {
-    matches!(
-        name,
-        "mcp__nimbeam__service"
-            | "nimbeam_service"
-            | "nimbeam__service"
-            | "nimbeam-service"
-            | "nimbeam/service"
-            | "nimbeam.service"
-            | "service (nimbeam MCP Server)"
-    )
+fn parse_call(tool: &str, arguments: &Value) -> Result<ServiceAction, String> {
+    match tool {
+        ASK => parse_ask(arguments),
+        SETTINGS => parse_settings(arguments),
+        APP => parse_app(arguments),
+        COMPUTER => parse_computer(arguments),
+        _ => parse(arguments),
+    }
 }
 
-/// The step the timeline shows for a call of this tool.
+/// Whether agents report this tool under this name.
+fn is_named(name: &str, tool: &str) -> bool {
+    let starts = [
+        "mcp__nimbeam__",
+        "nimbeam__",
+        "nimbeam_",
+        "nimbeam-",
+        "nimbeam/",
+        "nimbeam.",
+    ];
+    starts.iter().any(|s| name.strip_prefix(s) == Some(tool))
+        || name.strip_suffix(" (nimbeam MCP Server)") == Some(tool)
+}
+
+/// The step the timeline shows for a call of one of these tools.
 pub(crate) fn service_step(name: &str, input: &Value) -> Option<String> {
-    is_service(name).then(|| {
+    if is_named(name, ASK) {
+        let question = headline(text_at(input, "question"), 120);
+        return Some(format!("Ask  {question}"));
+    }
+    if is_named(name, SETTINGS) {
+        let topic = text_at(input, "read");
+        let step = if topic.is_empty() { "Change" } else { topic };
+        return Some(format!("Settings  {step}"));
+    }
+    if is_named(name, APP) {
+        let words = ["do", "query", "prompt", "path"].map(|field| text_at(input, field));
+        let words = words.join(" ");
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Some(format!("Nimbeam  {}", headline(&words, 120)));
+    }
+    if is_named(name, COMPUTER) {
+        let words = ["do", "app", "text", "direction"].map(|field| text_at(input, field));
+        let words: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
+        return Some(format!("Computer  {}", headline(&words.join(" "), 120)));
+    }
+    is_named(name, SERVICE).then(|| {
         let words = format!("{} {}", text_at(input, "action"), text_at(input, "command"));
         format!("Service  {}", headline(words.trim(), 120))
     })
 }
 
 /// Whether a permission request of an ACP agent is about this tool and nothing else.
-pub(crate) fn names_service(call: &Value) -> bool {
+pub(crate) fn names_tool(call: &Value, tool: &str) -> bool {
     let input = &call["rawInput"];
-    (is_service(text_at(call, "title")) || is_service(text_at(call, "name")))
-        && parse(input).is_ok()
-        && input.as_object().is_some_and(|fields| {
-            fields
-                .keys()
-                .all(|k| matches!(k.as_str(), "action" | "command" | "id"))
-        })
+    let known: &[&str] = match tool {
+        ASK => &["question", "options", "multiple"],
+        SETTINGS => &["read", "change"],
+        APP => &APP_FIELDS,
+        COMPUTER => &COMPUTER_FIELDS,
+        _ => &["action", "command", "id"],
+    };
+    (is_named(text_at(call, "title"), tool) || is_named(text_at(call, "name"), tool))
+        && parse_call(tool, input).is_ok()
+        && input
+            .as_object()
+            .is_some_and(|fields| fields.keys().all(|k| known.contains(&k.as_str())))
 }
 
 impl ServiceLink {
+    /// Whether a permission request is about a tool of this run.
+    pub(crate) fn offers(&self, call: &Value) -> bool {
+        self.tools.iter().any(|tool| names_tool(call, tool))
+    }
+
+    /// The names under which Claude and Pi know the tools.
+    pub(crate) fn names(&self, start: &str) -> String {
+        let names = self.tools.iter().map(|tool| format!("{start}{tool}"));
+        names.collect::<Vec<_>>().join(",")
+    }
+
+    fn args(&self) -> Vec<&str> {
+        [SERVICE_ARG].iter().chain(&self.tools).copied().collect()
+    }
+
     /// The server as Claude reads it. The address stays out of the arguments of the process.
-    pub(crate) fn claude(&self) -> String {
-        json!({"mcpServers":{"nimbeam":{
+    pub(crate) fn claude(&self) -> Value {
+        json!({
             "command": self.program,
-            "args": [SERVICE_ARG],
+            "args": self.args(),
             "env": {SERVICE_VAR: format!("${{{SERVICE_VAR}}}")},
             "alwaysLoad": true
-        }}})
-        .to_string()
+        })
     }
 
     pub(crate) fn codex(&self) -> Value {
         json!({
             "command": self.program,
-            "args": [SERVICE_ARG],
+            "args": self.args(),
             "env": {SERVICE_VAR: self.address},
             "tool_timeout_sec": 86400,
             "default_tools_approval_mode": "approve"
@@ -157,12 +296,12 @@ impl ServiceLink {
     }
 
     pub(crate) fn acp(&self) -> Value {
-        json!([{
+        json!({
             "name": "nimbeam",
             "command": self.program,
-            "args": [SERVICE_ARG],
+            "args": self.args(),
             "env": [{"name": SERVICE_VAR, "value": self.address}]
-        }])
+        })
     }
 }
 
@@ -187,19 +326,20 @@ impl Services {
             port,
             runs: vec![],
             calls,
+            computer: false,
         })
     }
 
-    pub(crate) fn admit(&mut self, seat: Seat, mode: Mode) -> Option<ServiceLink> {
-        let mut bytes = [0; 32];
-        getrandom::fill(&mut bytes).ok()?;
-        let token = blake3::Hash::from_bytes(bytes).to_hex().to_string();
+    pub(crate) fn admit(&mut self, seat: Seat, mode: Mode, folder: &str) -> Option<ServiceLink> {
+        let tools = offered(seat, mode, self.computer);
+        let token = crate::random_key().ok()?;
         let address = format!("{}:{token}", self.port);
         self.dismiss(seat);
-        self.runs.push((seat, mode, token));
+        self.runs.push((seat, mode, token, folder.into()));
         Some(ServiceLink {
             program: self.program.clone(),
             address,
+            tools,
         })
     }
 
@@ -209,12 +349,18 @@ impl Services {
 
     /// The next valid call of a running agent. All others are answered here.
     pub fn next_call(&mut self) -> Option<(Seat, Mode, ServiceAction, ServiceCall)> {
-        while let Ok(call) = self.calls.try_recv() {
-            let Some(&(seat, mode, _)) = self.runs.iter().find(|run| run.2 == call.token) else {
+        while let Ok(mut call) = self.calls.try_recv() {
+            let Some(run) = self.runs.iter().find(|run| run.2 == call.token) else {
                 call.reply("This turn is over.", true);
                 continue;
             };
-            match parse(&call.arguments) {
+            let (seat, mode) = (run.0, run.1);
+            call.folder.clone_from(&run.3);
+            if !offered(seat, mode, self.computer).contains(&call.tool.as_str()) {
+                call.reply("This tool is not available.", true);
+                continue;
+            }
+            match parse_call(&call.tool, &call.arguments) {
                 Ok(action) => return Some((seat, mode, action, call)),
                 Err(error) => call.reply(&error, true),
             }
@@ -229,10 +375,19 @@ impl ServiceCall {
         self.gone.load(Ordering::Relaxed)
     }
 
-    pub fn reply(mut self, text: &str, error: bool) {
-        let _ = self
-            .stream
-            .write_all(json!({"text":text,"error":error}).to_string().as_bytes());
+    pub fn reply(self, text: &str, error: bool) {
+        self.send(&json!({"text":text,"error":error}))
+    }
+
+    /// Answers with a JPEG picture below the text.
+    pub fn reply_picture(self, text: &str, picture: &[u8]) {
+        let mut data = String::new();
+        push_base64(&mut data, picture);
+        self.send(&json!({"text":text,"error":false,"picture":data}))
+    }
+
+    fn send(mut self, answer: &Value) {
+        let _ = self.stream.write_all(answer.to_string().as_bytes());
         let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
@@ -242,22 +397,26 @@ fn receive(
     calls: &Sender<ServiceCall>,
     notify: &(dyn Fn() + Send + Sync),
 ) -> Option<()> {
-    stream.set_read_timeout(Some(PROGRESS)).ok()?;
     stream
         .set_write_timeout(Some(Duration::from_secs(1)))
         .ok()?;
+    // On Windows each copy of a socket has a time limit of its own.
     let mut reader = BufReader::new(stream.try_clone().ok()?);
+    reader.get_ref().set_read_timeout(Some(PROGRESS)).ok()?;
     let mut line = String::new();
     reader.by_ref().take(CALL_BYTES).read_line(&mut line).ok()?;
     let mut call: Value = serde_json::from_str(&line).ok()?;
     let gone = Arc::new(AtomicBool::new(false));
     let token = text_at(&call, "token").into();
+    let tool = text_at(&call, "tool").into();
     let arguments = call["arguments"].take();
-    stream.set_read_timeout(None).ok()?;
+    reader.get_ref().set_read_timeout(None).ok()?;
     calls
         .send(ServiceCall {
             token,
+            tool,
             arguments,
+            folder: String::new(),
             stream,
             gone: gone.clone(),
         })
@@ -271,8 +430,10 @@ fn receive(
 
 type Waiting = Arc<Mutex<HashMap<String, TcpStream>>>;
 
-/// Offers the tool over standard input and output until the agent closes them.
+/// Offers the tools named in the arguments over standard input and output until the agent closes
+/// them.
 pub fn serve_tool() -> io::Result<()> {
+    let tools: Vec<_> = env::args().skip(2).collect();
     let address = env::var(SERVICE_VAR).unwrap_or_default();
     let waiting = Waiting::default();
     for line in io::stdin().lock().lines() {
@@ -293,12 +454,22 @@ pub fn serve_tool() -> io::Result<()> {
             "initialize" => json!({
                 "protocolVersion": params["protocolVersion"],
                 "capabilities": {"tools": {}},
+                "instructions": "Nimbeam is the app the user talks to you in. Its settings tool covers looks, shortcuts, agents, prompts, MCP servers and workflows, its app tool other threads, files, changes and the terminal. Replies render LaTeX, mermaid, csv and media links. Tables of 2 to 5 columns with one unit per column can be charted.",
                 "serverInfo": {"name": "nimbeam", "version": env!("CARGO_PKG_VERSION")}
             }),
             "ping" => json!({}),
-            "tools/list" => json!({"tools": [tool(TOOL, "inputSchema")]}),
-            "tools/call" if text_at(params, "name") == TOOL => {
-                match call(&address, &params["arguments"]) {
+            "tools/list" => {
+                let list = tools.iter().map(|name| match name.as_str() {
+                    ASK => ask_tool(),
+                    SETTINGS => settings_tool(SETTINGS, "inputSchema"),
+                    APP => app_tool(APP, "inputSchema"),
+                    COMPUTER => computer_tool(COMPUTER, "inputSchema"),
+                    _ => tool(SERVICE, "inputSchema"),
+                });
+                json!({"tools": list.collect::<Vec<_>>()})
+            }
+            "tools/call" if tools.iter().any(|name| name == text_at(params, "name")) => {
+                match call(&address, text_at(params, "name"), &params["arguments"]) {
                     Ok((stream, copy)) => {
                         lock(&waiting).insert(encode(id), copy);
                         let (id, waiting) = (id.clone(), waiting.clone());
@@ -337,12 +508,15 @@ fn outcome(text: &str, error: bool) -> Value {
 }
 
 /// Sends one call and returns the connection with a copy that can end it.
-fn call(address: &str, arguments: &Value) -> io::Result<(TcpStream, TcpStream)> {
+fn call(address: &str, tool: &str, arguments: &Value) -> io::Result<(TcpStream, TcpStream)> {
     let (port, token) = address.split_once(':').ok_or(ErrorKind::InvalidInput)?;
     let port: u16 = port.parse().map_err(|_| ErrorKind::InvalidInput)?;
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     stream.set_read_timeout(Some(PROGRESS))?;
-    let line = format!("{}\n", json!({"token":token,"arguments":arguments}));
+    let line = format!(
+        "{}\n",
+        json!({"token":token,"tool":tool,"arguments":arguments})
+    );
     if line.len() as u64 > CALL_BYTES {
         return Err(ErrorKind::InvalidInput.into());
     }
@@ -371,7 +545,15 @@ fn answer(mut stream: TcpStream, id: Value, progress: Value, waiting: &Waiting) 
         return;
     }
     let result = match serde_json::from_slice::<Value>(&bytes) {
-        Ok(v) => outcome(text_at(&v, "text"), v["error"] == true),
+        Ok(mut v) => {
+            let mut result = outcome(text_at(&v, "text"), v["error"] == true);
+            if let Value::String(data) = v["picture"].take()
+                && let Value::Array(content) = &mut result["content"]
+            {
+                content.push(json!({"type":"image","mimeType":"image/jpeg","data":data}))
+            }
+            result
+        }
         Err(_) => outcome("Nimbeam closed the connection.", true),
     };
     send(&json!({"jsonrpc":"2.0","id":id,"result":result}));
