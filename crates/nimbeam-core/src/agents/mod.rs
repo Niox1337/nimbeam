@@ -10,6 +10,7 @@ pub(crate) mod codex;
 pub(crate) mod commands;
 pub(crate) mod copilot;
 mod cue;
+pub(crate) mod custom;
 pub(crate) mod deepseek;
 pub(crate) mod event;
 mod forms;
@@ -26,12 +27,14 @@ pub(crate) mod plan;
 pub(crate) mod qoder;
 pub(crate) mod questions;
 pub(crate) mod qwen;
+pub(crate) mod servers;
 mod time;
 pub(crate) mod tools;
 pub(crate) mod trae;
 pub(crate) mod usage;
 mod usage_codex;
 pub(crate) mod usage_deepseek;
+mod usage_desktop;
 pub(crate) mod usage_store;
 mod wire;
 pub(crate) mod workbuddy;
@@ -45,20 +48,23 @@ pub(crate) use children::*;
 pub(crate) use claude::*;
 pub(crate) use codex::*;
 pub use commands::*;
+pub use custom::*;
 #[cfg(windows)]
 pub(crate) use deepseek::*;
 pub use event::*;
 pub(crate) use forms::*;
 pub use models::*;
-pub(crate) use patch::*;
+pub use patch::*;
 pub(crate) use permissions::*;
 pub use plan::*;
 pub use questions::*;
+pub use servers::*;
 pub(crate) use time::*;
 pub use tools::*;
 pub use usage::*;
 pub(crate) use usage_codex::*;
 pub use usage_deepseek::*;
+pub use usage_desktop::*;
 pub use usage_store::*;
 
 #[cfg(test)]
@@ -75,6 +81,8 @@ mod input_tests;
 mod models_tests;
 #[cfg(test)]
 mod plan_tests;
+#[cfg(test)]
+mod servers_tests;
 #[cfg(test)]
 mod usage_tests;
 #[cfg(test)]

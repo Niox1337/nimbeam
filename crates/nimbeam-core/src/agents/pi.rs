@@ -2,13 +2,10 @@ use crate::*;
 use serde_json::Value;
 use std::{fs, io};
 
-pub(crate) const PI_LOGO: &str = r#"<svg viewBox="0 0 16 16"><path fill="currentColor" d="M1 1H11.7692V7.9999H8.17942V11.4999H4.58982V15H1V1ZM4.58982 4.50005V7.9999H8.17942V4.50005H4.58982Z"/><path fill="currentColor" d="M11.7692 7.46154H15V15H11.7692V7.46154Z"/></svg>"#;
-
 pub(crate) fn pi_profile() -> Profile {
     Profile {
         label: "Pi",
         program: "pi",
-        logo: PI_LOGO,
         edit_modes: &[],
         read_modes: &[],
         sign_in: &[],
@@ -27,6 +24,8 @@ pub(crate) fn pi_profile() -> Profile {
 fn pi_arguments(job: Job) -> Vec<String> {
     let mut args = vec!["--mode".into(), "rpc".into()];
     let resumed = !job.session.is_empty();
+    let services = job.services.as_ref();
+    let tools = |start| services.map_or(String::new(), |s| format!(",{}", s.names(start)));
     if resumed {
         args.extend(["--session".into(), job.session])
     }
@@ -39,17 +38,16 @@ fn pi_arguments(job: Job) -> Vec<String> {
     if job.compact {
         args.push("--no-mcp".into())
     } else if job.mode == Mode::ReadOnly {
-        args.extend(["--tools", "read,grep,find,ls", "--no-mcp"].map(String::from))
-    } else if resumed {
-        // Pi restores the tools of the last turn, which may have been read only.
-        let service = if job.services.is_some() {
-            ",+nimbeam_service"
-        } else {
-            ""
-        };
         args.extend([
             "--tools".into(),
-            format!("+read,+bash,+edit,+write{service}"),
+            format!("read,grep,find,ls{}", tools("nimbeam_")),
+            "--no-mcp".into(),
+        ])
+    } else if resumed {
+        // Pi restores the tools of the last turn, which may have been read only.
+        args.extend([
+            "--tools".into(),
+            format!("+read,+bash,+edit,+write{}", tools("+nimbeam_")),
         ])
     }
     args
@@ -57,7 +55,7 @@ fn pi_arguments(job: Job) -> Vec<String> {
 
 /// Writes the extension that asks Nimbeam before Pi runs a tool, and returns its path.
 pub(crate) fn pi_extension() -> io::Result<String> {
-    let text = include_str!("pi_extension.js").replace("\"SERVICE_TOOL\"", &pi_tool().to_string());
+    let text = include_str!("pi_extension.js").replace("\"TOOLS\"", &pi_tools().to_string());
     let dir = std::path::absolute(data_dir())?;
     let path = dir.join("pi_extension.js").to_string_lossy().into_owned();
     if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
@@ -102,24 +100,19 @@ fn pi_call(tool: &str, input: &str) -> (String, String) {
         "write" if shown(&["path", "content"]) && !path.is_empty() => {
             return (
                 "File edit".into(),
-                format!("{path}\n{}", signed('+', text_at(&v, "content"))),
+                format!("{path}\n{}", signed("", text_at(&v, "content"))),
             );
         }
         "edit" if shown(&["path", "edits"]) && !path.is_empty() => {
             let mut detail = format!("{path}\n");
             for edit in rows(&v["edits"]) {
-                detail.push_str(&signed('-', text_at(edit, "oldText")));
-                detail.push_str(&signed('+', text_at(edit, "newText")));
+                detail.push_str(&signed(text_at(edit, "oldText"), text_at(edit, "newText")))
             }
             return ("File edit".into(), detail);
         }
         _ => {}
     }
     (tool.into(), codex_raw(&v))
-}
-
-fn signed(sign: char, text: &str) -> String {
-    text.lines().map(|line| format!("{sign}{line}\n")).collect()
 }
 
 fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
@@ -224,6 +217,7 @@ fn pi_response(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
                 return;
             }
             out.push(Event::Session(job.session.clone()));
+            job.handed = true;
             out.push(Event::Send(if job.compact {
                 "{\"type\":\"compact\"}\n".into()
             } else {
@@ -320,6 +314,8 @@ fn pi_message(message: &mut Value, job: &mut Job, out: &mut Vec<Event>) {
                 } else {
                     text.push_str(text_at(block, "text"))
                 }
+            } else if let Some(media) = media_text(block) {
+                text.push_str(&format!("\n\n{media}\n\n"))
             }
         }
     }

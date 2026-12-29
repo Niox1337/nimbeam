@@ -159,6 +159,13 @@ pub(crate) fn acp_configure(id: &str, job: &mut Job, out: &mut Vec<Event>) {
         out.push(Event::PlanReady)
     }
     job.acp_request = 4;
+    let told = job.told || job.instructions.is_empty() || is_command(&job.prompt);
+    if !told {
+        job.prompt = format!(
+            "<instructions>\n{}\n</instructions>\n\n{}",
+            job.instructions, job.prompt
+        );
+    }
     if job.image
         && let Some(prompt) = job.attachment.take()
     {
@@ -169,6 +176,7 @@ pub(crate) fn acp_configure(id: &str, job: &mut Job, out: &mut Vec<Event>) {
             ..Default::default()
         });
     } else {
+        job.handed = true;
         out.push(acp_prompt(job));
         if job.steering {
             out.push(Event::Steering(Steering::Ready(job.session.clone())))

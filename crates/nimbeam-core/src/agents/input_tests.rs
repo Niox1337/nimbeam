@@ -122,3 +122,35 @@ fn open_code_steers_only_when_supported_and_consumes_each_injected_prompt_once()
     assert!(entries.len() == 3 && entries[1].text == "Follow" && entries[2].text == "After");
     Ok(())
 }
+
+#[test]
+fn an_acp_request_is_answered_with_the_chosen_option_and_never_by_itself() {
+    let mut j = job(Agent::Gemini);
+    let mut g = Stage {
+        threads: vec![Thread::new(1, "Check", Setup::default())],
+        ..Default::default()
+    };
+    let line = r#"{"id":9,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"t","kind":"execute","title":"ls"},"options":[{"optionId":"server","name":"Always allow the server","kind":"allow_always"},{"optionId":"tool","name":"Always allow the tool","kind":"allow_always"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"#;
+    hear_line(&mut g, &mut j, line);
+    let names = g.questions[0].ask.permits.iter().map(|p| p.name.as_str());
+    let names: Vec<_> = names.collect();
+    assert_eq!(
+        names,
+        ["Always allow the server", "Always allow the tool", "No"]
+    );
+    g.answer(j.seat, "9", Answer::Allow);
+    g.permit(j.seat, "8", 1);
+    g.permit(j.seat, "9", 3);
+    assert!(g.deliveries.is_empty());
+    g.permit(j.seat, "9", 1);
+    assert!(g.questions.is_empty() && g.deliveries.len() == 1);
+    assert!(g.deliveries[0].line.contains(r#""id":9,"#));
+    assert!(g.deliveries[0].line.contains(r#""optionId":"tool""#));
+    for mode in [Mode::Bypass, Mode::ReadOnly] {
+        j.mode = mode;
+        let events = decode(&mut j, line);
+        assert!(
+            matches!(events.last(), Some(Event::Send(no)) if !no.contains("server") && !no.contains("tool"))
+        );
+    }
+}

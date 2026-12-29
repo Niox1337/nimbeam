@@ -7,21 +7,24 @@ use serde_json::Value;
 )]
 pub enum Agent {
     #[default]
-    Claude = 0,
-    Codex = 1,
-    Antigravity = 2,
-    OpenCode = 3,
-    Gemini = 4,
-    Copilot = 5,
-    Grok = 6,
-    DeepSeek = 7,
-    WorkBuddy = 8,
-    Kimi = 9,
-    Qwen = 10,
-    Qoder = 11,
-    TRAE = 12,
-    MiniMax = 13,
-    Pi = 14,
+    Claude,
+    Codex,
+    Antigravity,
+    OpenCode,
+    Gemini,
+    Copilot,
+    Grok,
+    DeepSeek,
+    WorkBuddy,
+    Kimi,
+    Qwen,
+    Qoder,
+    TRAE,
+    MiniMax,
+    Pi,
+    /// A program the user has added, with its number.
+    #[serde(untagged)]
+    Custom(#[serde(with = "super::custom::custom_name")] u64),
 }
 
 /// Every known agent, in the order the interface shows them.
@@ -49,8 +52,6 @@ pub struct Profile {
     pub label: &'static str,
     /// The program to start, which is also the agent's name in a score.
     pub program: &'static str,
-    /// The maker's logo as an SVG image. `currentColor` stands for the colour of the text.
-    pub logo: &'static str,
     /// Arguments that start one turn.
     pub arguments: fn(Job) -> Vec<String>,
     /// The session modes for a run that may edit and for one that may not, best first.
@@ -94,12 +95,29 @@ impl Agent {
             Self::TRAE => super::trae::trae_profile(),
             Self::MiniMax => super::minimax::minimax_profile(),
             Self::Pi => super::pi::pi_profile(),
+            Self::Custom(_) => super::custom::custom_profile(self),
         }
     }
 
     /// Position of the agent's data in saved threads.
-    pub const fn index(self) -> usize {
-        self as usize
+    pub fn index(self) -> usize {
+        ENSEMBLE.iter().position(|&a| a == self).unwrap_or(255)
+    }
+
+    /// The number under which a thread keeps what an account knows. An added agent has its own.
+    pub(crate) fn place(self, account: u64) -> u64 {
+        match self {
+            Self::Custom(id) => id,
+            _ => account,
+        }
+    }
+
+    /// What the agent is called in a score.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Custom(_) => self.label(),
+            _ => self.program(),
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -129,6 +147,7 @@ impl Agent {
         ENSEMBLE
             .into_iter()
             .find(|a| matches(a.program()) || matches(a.label()))
+            .or_else(|| super::custom::custom_named(matches))
     }
 }
 

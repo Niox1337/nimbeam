@@ -13,6 +13,18 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             agent_row(ui, s, look, a, true);
         }
     }
+    if !s.settings.custom_agents.is_empty() {
+        menu_rule(ui, look);
+    }
+    for custom in &s.settings.custom_agents {
+        super::custom::custom_row(ui, s, look, custom)
+    }
+    on(s, add_item(ui, look, "Add agent"), || {
+        Msg::Custom(CustomMsg::Add)
+    });
+    if let Some(edit) = &s.custom.edit {
+        super::custom::custom_popup(ui, s, look, edit)
+    }
     let missing: Vec<Agent> = ENSEMBLE.into_iter().filter(|&a| !s.usable(a)).collect();
     if missing.is_empty() {
         return;
@@ -69,20 +81,25 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
         };
         let (_, row_r) = container
             .w_fill()
-            .h(40)
+            .h(look.spacing(36.))
             .gap(10)
             .children_with_response(|ui| {
-                if more {
-                    let trigger = action(ui, &format!("{} accounts", a.label()), open, 40.);
-                    claim(ui, s, &trigger, Focus::Menu(a.program()));
-                    on(s, trigger, || Msg::Accounts(a));
-                }
                 ui.row()
                     .w(LOGO)
                     .opacity(if here { 1. } else { 0.5 })
                     .children(|ui| {
                         face(ui, s, look, a, LOGO);
                     });
+                if more {
+                    let trigger = action(
+                        ui,
+                        &format!("{} accounts", a.label()),
+                        open,
+                        look.spacing(36.),
+                    );
+                    claim(ui, s, &trigger, Focus::Menu(a.program()));
+                    on(s, trigger, || Msg::Accounts(a));
+                }
                 caption(
                     ui,
                     look,
@@ -277,7 +294,7 @@ fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
             caption(ui, look, "API key", 13., Face::Regular, INK);
             if !ready {
                 ui.row().w_fill().h(1).children(|_| {});
-                caption(ui, look, "…", 12., Face::Regular, FAINT);
+                caption(ui, look, "Checking…", 12., Face::Regular, SOFT);
             } else if s.keys.status == KeyStatus::Unavailable {
                 ui.row().w_fill().h(1).children(|_| {});
                 let source = if s.stage.usage.deepseek.environment.is_empty() {
@@ -295,7 +312,7 @@ fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 if cancel.focused() && pressed(ui, s, "menu_next") {
                     s.send(Msg::MoveFocus(Focus::Menu("delete")));
                 }
-                let del = chip(ui, look, "Delete", |_| {});
+                let del = main_button(ui, look, "Delete", FAULT);
                 claim(ui, s, &del, Focus::Menu("delete"));
                 on(s, del, || Msg::Keys(KeyMsg::Delete));
             } else if s.keys.status == KeyStatus::Stored {

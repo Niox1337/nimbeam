@@ -1,17 +1,17 @@
 import { connect } from "node:net";
 
-const service = "SERVICE_TOOL";
+const tools = "TOOLS";
 const free = ["read", "grep", "find", "ls", "codemode", "tool_search"];
 
-// Passes one call to Nimbeam, which asks the user before it starts anything.
-function call(token, port, args, signal) {
+// Passes one call to Nimbeam, which asks the user before it starts or changes anything.
+function call(token, port, tool, args, signal) {
   return new Promise((resolve, reject) => {
     const socket = connect(port, "127.0.0.1");
     const abort = () => socket.destroy();
     let text = "";
     socket.setEncoding("utf8");
     socket.on("connect", () =>
-      socket.write(`${JSON.stringify({ token, arguments: args })}\n`),
+      socket.write(`${JSON.stringify({ token, tool, arguments: args })}\n`),
     );
     socket.on("data", (part) => (text += part));
     socket.on("error", () => {});
@@ -22,7 +22,12 @@ function call(token, port, args, signal) {
         answer = JSON.parse(text);
       } catch {}
       if (answer.error) reject(new Error(answer.text));
-      else resolve({ content: [{ type: "text", text: answer.text }], details: {} });
+      else {
+        const content = [{ type: "text", text: answer.text }];
+        if (answer.picture)
+          content.push({ type: "image", mimeType: "image/jpeg", data: answer.picture });
+        resolve({ content, details: {} });
+      }
     });
     signal?.addEventListener("abort", abort);
     if (signal?.aborted) abort();
@@ -32,12 +37,17 @@ function call(token, port, args, signal) {
 export default function (pi) {
   const [port, token] = (process.env.NIMBEAM_SERVICES ?? "").split(":");
   if (token) {
-    pi.registerTool({
-      ...service,
-      label: "Service",
-      execute: (_id, args, signal) => call(token, Number(port), args, signal),
-    });
-    free.push(service.name);
+    for (const { name, description, parameters } of tools) {
+      const tool = name.replace("nimbeam_", "");
+      pi.registerTool({
+        name,
+        description,
+        parameters,
+        label: tool,
+        execute: (_id, args, signal) => call(token, Number(port), tool, args, signal),
+      });
+      free.push(name);
+    }
   }
   pi.on("tool_call", async (event, ctx) => {
     if (free.includes(event.toolName)) return undefined;

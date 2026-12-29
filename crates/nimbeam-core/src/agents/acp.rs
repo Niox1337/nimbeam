@@ -5,6 +5,16 @@ pub(crate) fn acp_opening(_: Job) -> String {
     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false,\"elicitation\":{\"form\":{}}}}}\n".into()
 }
 
+/// The first line of a run whose agent process has already said `hello`.
+pub(crate) fn acp_again(hello: &Value, job: &mut Job) -> Option<String> {
+    let mut out = Vec::new();
+    acp_answered(&serde_json::json!({"result": hello}), "1", job, &mut out);
+    match out.pop() {
+        Some(Event::Send(line)) if out.is_empty() => Some(line),
+        _ => None,
+    }
+}
+
 pub(crate) fn acp_call(id: u64, method: &str, params: &str) -> Event {
     Event::Send(format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\",\"params\":{{{params}}}}}\n"
@@ -22,7 +32,12 @@ pub(crate) fn acp_outcome(id: &str, options: &Value, answer: Answer) -> String {
         Answer::Always => "allow_always",
         Answer::Deny => "reject_once",
     };
-    let outcome = if let Some(choice) = acp_option(options, wanted) {
+    acp_chosen(id, acp_option(options, wanted))
+}
+
+/// Answers a permission request with the option of this id, or cancels it.
+pub(crate) fn acp_chosen(id: &str, option: Option<&str>) -> String {
+    let outcome = if let Some(choice) = option {
         format!(r#"{{"outcome":"selected","optionId":{}}}"#, encode(choice))
     } else {
         r#"{"outcome":"cancelled"}"#.into()
@@ -151,9 +166,12 @@ pub(super) fn decode_acp_request(
             let Some(content) = update.get_mut("content") else {
                 return;
             };
-            let text = take_text(content, "text");
+            let mut text = take_text(content, "text");
             if text.is_empty() {
-                return;
+                let Some(media) = media_text(content) else {
+                    return;
+                };
+                text = format!("\n\n{media}\n\n")
             }
             if parent.is_empty() {
                 job.said.push_str(&text);
@@ -214,6 +232,10 @@ fn acp_error(error: &Value, agent: Agent) -> String {
         .iter()
         .any(|term| lower.contains(term))
     {
+        if matches!(agent, Agent::Custom(_)) {
+            let first = format!("Sign in to {} in a terminal first.", agent.label());
+            return format!("{first}\n\n{message}").trim().into();
+        }
         return format!(
             "{} Sign in from the settings.\n\n{message}",
             signed_out(agent)
@@ -228,10 +250,13 @@ fn acp_error(error: &Value, agent: Agent) -> String {
     }
 }
 
-fn acp_servers(job: &Job) -> String {
-    job.services
-        .as_ref()
-        .map_or_else(|| "[]".into(), |link| link.acp().to_string())
+/// Takes the servers out of a run whose agent refused them. Its answer may repeat their values.
+pub(crate) fn drop_servers(job: &mut Job) -> Event {
+    job.servers.clear();
+    let label = job.seat.agent.label();
+    Event::Step(format!(
+        "{label} refused the MCP servers. This run goes on without them."
+    ))
 }
 
 fn acp_new(job: &Job) -> Event {
@@ -248,6 +273,7 @@ fn acp_new(job: &Job) -> Event {
 
 fn acp_fresh(job: &mut Job) -> Event {
     job.session.clear();
+    job.told = false;
     job.loading = false;
     job.prompt = std::mem::take(&mut job.fresh_prompt);
     acp_new(job)
@@ -265,12 +291,16 @@ fn acp_session(result: &Value, job: &mut Job) -> Event {
     if !resume && !job.loading {
         return acp_fresh(job);
     }
+    acp_open(job)
+}
+
+fn acp_open(job: &Job) -> Event {
     acp_call(
         2,
-        if resume {
-            "session/resume"
-        } else {
+        if job.loading {
             "session/load"
+        } else {
+            "session/resume"
         },
         &format!(
             r#""sessionId":{},"cwd":{},"mcpServers":{}"#,
@@ -308,7 +338,25 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
         job.acp.waiting.clear();
     }
     if let Some(error) = v.get("error") {
-        if id == "2" && !job.session.is_empty() && !job.fresh_prompt.is_empty() {
+        let lost = agent == Agent::Antigravity && error["code"].as_i64() == Some(-32002);
+        if id == "2"
+            && !lost
+            && !job.servers.is_empty()
+            && !acp_error(error, agent).starts_with(&signed_out(agent))
+        {
+            out.push(drop_servers(job));
+            out.push(if job.session.is_empty() {
+                acp_new(job)
+            } else {
+                acp_open(job)
+            });
+            return;
+        }
+        if id == "2"
+            && !job.session.is_empty()
+            && !job.fresh_prompt.is_empty()
+            && (lost || agent != Agent::Antigravity)
+        {
             job.acp.waiting = "2".into();
             out.push(acp_fresh(job));
             return;
@@ -340,6 +388,10 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
     let result = &v["result"];
     match id {
         "1" => {
+            job.hello = result.clone();
+            if !flag_at(&result["agentCapabilities"]["mcpCapabilities"], "http") {
+                job.servers.retain(|s| s.url.is_empty())
+            }
             job.image = flag_at(&result["agentCapabilities"]["promptCapabilities"], "image");
             job.steering =
                 agent == Agent::OpenCode && flag_at(&result["_meta"]["steering"], "supported");
@@ -408,6 +460,9 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
         "4" => {
             job.acp_request = 0;
             settle_message(job, out);
+            if !job.instructions.is_empty() && !job.told && !is_command(&job.prompt) {
+                out.push(Event::Told(job.instructions.clone()))
+            }
             let reason = text_at(result, "stopReason");
             if reason != "end_turn" {
                 out.push(Event::Fault(format!("The turn did not finish ({reason}).")))

@@ -17,7 +17,7 @@ pub struct Account {
 
 impl Member {
     pub fn key(self) -> u64 {
-        self.account.wrapping_mul(256) + self.agent.index() as u64
+        self.agent.place(self.account).wrapping_mul(256) + self.agent.index() as u64
     }
 }
 
@@ -27,6 +27,20 @@ impl Settings {
             .iter()
             .find(|a| a.id == m.account)
             .map_or(m.agent.label(), |a| a.name.as_str())
+    }
+
+    /// Every agent there is, in the order the interface shows them.
+    pub fn ensemble(&self) -> Vec<Agent> {
+        let added = self.custom_agents.iter().map(CustomAgent::agent);
+        ENSEMBLE.into_iter().chain(added).collect()
+    }
+
+    pub fn remove_custom(&mut self, id: u64) {
+        let agent = Agent::Custom(id);
+        self.custom_agents.retain(|a| a.id != id);
+        self.agents.retain(|&a| a != agent);
+        self.choices.retain(|c| c.agent != agent);
+        self.favourites.retain(|c| c.agent != agent)
     }
 
     pub fn members(&self, agent: Agent) -> Vec<Member> {
@@ -58,17 +72,21 @@ impl Settings {
         }
     }
 
-    pub fn add_account(&mut self, agent: Agent, now_ms: u64) -> u64 {
-        let mut id = self
-            .accounts
+    /// A number that no account and no added agent has.
+    pub fn new_id(&self, now_ms: u64) -> u64 {
+        let added = self.custom_agents.iter().map(|a| a.id);
+        let used: Vec<_> = self.accounts.iter().map(|a| a.id).chain(added).collect();
+        let id = used
             .iter()
-            .fold(now_ms, |id, a| id.max(a.id.saturating_add(1)));
-        if id >= u64::MAX / 256 || id == 0 {
-            id = 1;
-            while self.accounts.iter().any(|a| a.id == id) {
-                id += 1;
-            }
+            .fold(now_ms, |id, old| id.max(old.saturating_add(1)));
+        if id < u64::MAX / 256 && id != 0 {
+            return id;
         }
+        (1..).find(|id| !used.contains(id)).unwrap_or(1)
+    }
+
+    pub fn add_account(&mut self, agent: Agent, now_ms: u64) -> u64 {
+        let id = self.new_id(now_ms);
         let mut number = 2;
         let name = loop {
             let name = format!("{} {number}", agent.label());
