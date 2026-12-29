@@ -8,6 +8,16 @@ pub struct Allowance {
     pub failed: bool,
 }
 
+/// The use of a saved reset. An attempt without a clear answer is repeated with the same key, so
+/// that it cannot use a second reset.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Attempt {
+    pub(crate) reset: String,
+    pub(crate) key: String,
+    /// What the user reads, or nothing while the request runs.
+    pub note: Option<&'static str>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub(crate) struct Charge {
     pub(crate) day: String,
@@ -21,6 +31,9 @@ pub(crate) struct Charge {
 #[derive(Default)]
 pub struct Usage {
     pub accounts: HashMap<u64, Allowance>,
+    pub attempts: HashMap<u64, Attempt>,
+    /// The saved resets of Claude accounts as Claude Desktop last saw them.
+    pub desktop: HashMap<u64, Resets>,
     pub now_ms: u64,
     pub day: String,
     pub deepseek: DeepSeekKey,
@@ -57,6 +70,13 @@ pub(crate) fn report_usage(u: &mut Usage, m: Member, data: Reading) {
             u.record(row)
         }
     }
+    if let Some(saved) = &data.resets
+        && let Some(attempt) = u.attempts.get(&m.key())
+        && !attempt.reset.is_empty()
+        && !saved.list.iter().any(|r| r.id == attempt.reset)
+    {
+        u.attempts.remove(&m.key());
+    }
     u.accounts.insert(
         m.key(),
         Allowance {
@@ -69,9 +89,44 @@ pub(crate) fn report_usage(u: &mut Usage, m: Member, data: Reading) {
 
 impl Usage {
     pub fn request(&mut self, m: Member) {
+        if self
+            .attempts
+            .get(&m.key())
+            .is_some_and(|a| a.key.is_empty())
+        {
+            self.attempts.remove(&m.key());
+        }
         if m.can_read() && !self.waiting.contains(&m) {
             self.waiting.push(m)
         }
+    }
+
+    /// Uses the saved reset that expires first.
+    pub fn use_reset(&mut self, m: Member) {
+        let data = self.allowance(m).data;
+        let old = self.attempts.get(&m.key());
+        if !data.can_reset(self.now_ms) || old.is_some_and(|a| a.note.is_none()) {
+            return;
+        }
+        if let Some(old) = self
+            .attempts
+            .get_mut(&m.key())
+            .filter(|a| !a.key.is_empty())
+        {
+            old.note = None
+        } else if let Ok(k) = crate::random_key() {
+            let first = data.resets.and_then(|r| r.list.into_iter().next());
+            let (a, b, c, d, e) = (&k[..8], &k[8..12], &k[13..16], &k[17..20], &k[20..32]);
+            let attempt = Attempt {
+                reset: first.unwrap_or_default().id,
+                key: format!("{a}-{b}-4{c}-8{d}-{e}"),
+                note: None,
+            };
+            self.attempts.insert(m.key(), attempt);
+        } else {
+            return;
+        }
+        self.request(m)
     }
 
     pub fn allowance(&self, m: Member) -> Allowance {

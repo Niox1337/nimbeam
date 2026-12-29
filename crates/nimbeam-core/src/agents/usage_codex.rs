@@ -56,6 +56,24 @@ pub(crate) fn codex_usage(v: &Value) -> Reading {
     if r.limits.is_empty() {
         codex_bucket(&v["rateLimits"], &mut r)
     }
+    let saved = &v["rateLimitResetCredits"];
+    if let Some(count) = count_at(saved, "availableCount") {
+        let usable = |row: &&Value| text_at(row, "status") == "available";
+        let mut list: Vec<_> = rows(&saved["credits"])
+            .iter()
+            .filter(usable)
+            .map(|row| Reset {
+                id: text_at(row, "id").into(),
+                expires: row["expiresAt"].as_i64().unwrap_or_default(),
+            })
+            .collect();
+        list.sort_by_key(|reset| (reset.expires == 0, reset.expires));
+        r.resets = Some(Resets {
+            count,
+            list,
+            ..Default::default()
+        })
+    }
     r
 }
 

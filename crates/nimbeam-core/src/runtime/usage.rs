@@ -1,6 +1,8 @@
 use crate::*;
 
 pub(crate) const USAGE_NS: u64 = 20000000000;
+const UNCONFIRMED: &str = "Not confirmed, try again";
+const READ_LIMITS: &str = "{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n";
 
 /// A control exchange with no user input. Only a context read resumes a session.
 pub struct Probe {
@@ -11,6 +13,8 @@ pub struct Probe {
     pub until_ns: u64,
     pub(crate) bytes: Vec<u8>,
     pub(crate) billing: Billing,
+    /// The saved reset to use before the limits are read.
+    attempt: Option<Attempt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +29,7 @@ use super::{
     process::{Message, Output, Process},
 };
 use crate::agents::codex::CODEX_HELLO;
+use serde_json::json;
 use std::{io, process::Command};
 
 pub(super) fn read_after_turn(p: &mut Player, u: &mut Usage, now_ns: u64) -> bool {
@@ -114,6 +119,7 @@ fn probe(
         until_ns: now_ns.saturating_add(USAGE_NS),
         bytes: Vec::new(),
         billing: Billing::Unknown,
+        attempt: None,
     })
 }
 
@@ -159,6 +165,17 @@ impl Probe {
         let Some(id) = v.get("id").and_then(|v| v.as_u64()) else {
             return Poll::More;
         };
+        if id == 4 {
+            if let Some(attempt) = &mut self.attempt {
+                attempt.note = Some(match text_at(&v["result"], "outcome") {
+                    "reset" | "alreadyRedeemed" => "",
+                    "nothingToReset" => "Nothing to reset",
+                    "noCredit" => "No reset left",
+                    _ => UNCONFIRMED,
+                })
+            }
+            return self.send(READ_LIMITS);
+        }
         if v.get("error").is_some() {
             return if self.billing == Billing::Metered {
                 Poll::Done(Box::new(Reading {
@@ -181,7 +198,11 @@ impl Probe {
                     "chatgpt" => Billing::Subscription,
                     _ => return Poll::Failed
                 };
-                self.send("{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n")
+                let Some(attempt) = &self.attempt else { return self.send(READ_LIMITS) };
+                let mut params = json!({"idempotencyKey":attempt.key});
+                if !attempt.reset.is_empty() { params["creditId"] = json!(attempt.reset) }
+                let line = json!({"id":4,"method":"account/rateLimitResetCredit/consume","params":params});
+                self.send(&format!("{line}\n"))
             }
             2 => {
                 let mut r = codex_usage(result);
@@ -240,6 +261,20 @@ impl Probe {
 }
 
 impl Usage {
+    /// Ends an attempt. Only one without a clear answer keeps its key. A used reset hides the
+    /// saved ones until the account is read again.
+    fn settle_reset(&mut self, m: Member, note: &'static str) {
+        if note.is_empty() {
+            self.attempts.remove(&m.key());
+            self.accounts.entry(m.key()).or_default().data.resets = None;
+        } else if let Some(attempt) = self.attempts.get_mut(&m.key()) {
+            attempt.note = Some(note);
+            if note != UNCONFIRMED {
+                attempt.key.clear()
+            }
+        }
+    }
+
     fn failure(&mut self, m: Member, seat: Option<Seat>) {
         if seat.is_some() {
             self.missed = seat;
@@ -272,6 +307,10 @@ pub fn read_usage(
             busy.push(p.member);
             return true;
         }
+        if let Some(done) = &p.attempt {
+            g.usage
+                .settle_reset(p.member, done.note.unwrap_or(UNCONFIRMED))
+        }
         if let Some(s) = p.seat {
             if let Some(i) = g.find(s.thread)
                 && !g.busy(s.thread)
@@ -298,6 +337,7 @@ pub fn read_usage(
         g.usage.resumed = None;
         if let Some(i) = g.find(s.thread)
             && !g.busy(s.thread)
+            && !crate::is_remote(&g.threads[i].folder)
             && g.threads[i].context(s.member()).size == 0
         {
             let t = &g.threads[i];
@@ -349,12 +389,23 @@ pub fn read_usage(
                 wake,
             )
         };
+        let attempt = g.usage.attempts.get(&m.key());
+        let attempt = attempt.filter(|a| a.note.is_none()).cloned();
         match started {
-            Ok(p) => {
+            Ok(mut p) => {
+                if attempt.is_some() {
+                    p.until_ns = p.until_ns.saturating_add(2 * USAGE_NS);
+                    p.attempt = attempt
+                }
                 busy.push(m);
                 running.push(p);
             }
-            Err(_) => g.usage.failure(m, None),
+            Err(_) => {
+                if attempt.is_some() {
+                    g.usage.settle_reset(m, UNCONFIRMED)
+                }
+                g.usage.failure(m, None)
+            }
         }
     }
     g.usage.reading = busy;
@@ -364,10 +415,8 @@ pub fn read_usage(
     running.iter().map(|p| p.until_ns).min()
 }
 
-fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Result<Probe> {
-    if !valid_token(token) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
+/// The curl of the system.
+pub(super) fn curl() -> io::Result<Command> {
     #[cfg(windows)]
     let curl = {
         let root = std::env::var("SystemRoot")
@@ -382,7 +431,14 @@ fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Resul
     };
     #[cfg(not(windows))]
     let curl = "/usr/bin/curl";
-    let mut cmd = Command::new(curl);
+    Ok(Command::new(curl))
+}
+
+fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Result<Probe> {
+    if !valid_token(token) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut cmd = curl()?;
     cmd.args([
         "--disable",
         "--silent",
@@ -394,6 +450,7 @@ fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Resul
         "https://api.deepseek.com/user/balance",
     ])
     .env_clear();
+    super::use_proxy(&mut cmd);
     let mut child = Process::spawn(
         cmd,
         true,
@@ -418,5 +475,6 @@ fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Resul
         until_ns: now_ns.saturating_add(USAGE_NS),
         bytes: Vec::new(),
         billing: Billing::Unknown,
+        attempt: None,
     })
 }

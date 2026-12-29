@@ -9,8 +9,9 @@ pub enum Meter {
 }
 pub enum MeterMsg {
     Open(Meter),
-    Refresh,
-    Credits,
+    Refresh(Member),
+    UseReset(Member),
+    Page(&'static str),
     Compact,
     Continue,
     StopService(u32),
@@ -20,9 +21,13 @@ pub enum MeterMsg {
 pub struct Meters {
     pub resets: HashMap<i64, String>,
     pub open: Option<Meter>,
-    pub credits: bool,
+    /// The web page to open.
+    pub page: Option<&'static str>,
     pub check_age: bool,
     pub quiet: u64,
+    pub elapsed: u64,
+    /// Whether any part of the window can be seen.
+    pub shown: bool,
     pub thread: Option<u64>,
     pub retry_ms: u64,
     pub retry_time: String,
@@ -33,18 +38,30 @@ impl State {
             .map(|i| self.stage.threads[i].context(self.setup.lead()))
             .unwrap_or_default()
     }
-    /// The services of a conversation that still run, or of all.
-    pub fn running_services(&self, thread: Option<u64>) -> usize {
-        self.services
-            .iter()
-            .filter(|row| row.end.is_none() && thread.is_none_or(|id| row.thread == id))
+    /// The services, commands and setups of a conversation that still run, or of all.
+    pub fn running_programs(&self, thread: Option<u64>) -> usize {
+        let services = self.services.iter().filter(|row| row.end.is_none());
+        let copies = self.project.copies.iter().map(|c| c.thread);
+        services
+            .map(|row| row.thread)
+            .chain(copies.filter(|&id| self.project.preparing(id)))
+            .filter(|&id| thread.is_none_or(|wanted| id == wanted))
             .count()
+    }
+    /// Whether a prompt is planned that only runs while Nimbeam is open.
+    pub fn cue_waits(&self) -> bool {
+        let threads = self.stage.threads.iter().flat_map(|t| &t.cues);
+        let first = self.git.first.iter().filter_map(|f| f.cue.as_ref());
+        threads
+            .chain(first)
+            .any(|c| !matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_)))
     }
     pub fn asks_to_quit(&self) -> bool {
         self.settings.prefs.confirm_quit
             && (!self.stage.live.is_empty()
+                || self.cue_waits()
                 || !self.stage.jobs.is_empty()
-                || self.running_services(None) > 0)
+                || self.running_programs(None) > 0)
     }
     pub fn can_compact(&self) -> bool {
         let Some(i) = self.at() else { return false };
@@ -83,7 +100,11 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
             }
             return;
         }
-        MeterMsg::Refresh => {
+        MeterMsg::UseReset(m) => {
+            s.stage.usage.use_reset(m);
+            return;
+        }
+        MeterMsg::Refresh(m) => {
             if !s.stage.usage.reading.contains(&m) {
                 s.stage.usage.request(m)
             }
@@ -100,11 +121,17 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
         }
         MeterMsg::ShowService(id) => {
             s.terminals.extend(s.current);
+            s.focus(Focus::Menu("terminal"));
             s.service_shown = Some(id);
             s.meters.open = None;
             return;
         }
-        MeterMsg::Credits => s.meters.credits = true,
+        MeterMsg::Page(url) => {
+            s.meters.page = Some(url);
+            if s.in_settings {
+                return;
+            }
+        }
         MeterMsg::Compact => {
             if let Some(i) = s.at()
                 && s.can_compact()
@@ -143,7 +170,8 @@ pub fn local_date(ms: u64) -> String {
         t.tm_mday
     )
 }
-pub fn reset_label(seconds: i64, day: &str) -> String {
+/// The time of a moment today, the weekday within six days, else the date.
+pub fn reset_label(seconds: i64, day: &str, now_ms: u64) -> String {
     if !(1..=9223372036).contains(&seconds) {
         return String::new();
     }
@@ -153,6 +181,12 @@ pub fn reset_label(seconds: i64, day: &str) -> String {
     };
     if local_date(ms) == day {
         format!("{:02}:{:02}", t.tm_hour, t.tm_min)
+    } else if ms > now_ms.saturating_add(6 * 86_400_000) {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let month = MONTHS.get(t.tm_mon as usize).copied().unwrap_or_default();
+        format!("{month} {}", t.tm_mday)
     } else {
         ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
             .get(t.tm_wday as usize)
@@ -172,6 +206,7 @@ pub fn usage_share(s: &State, data: &nimbeam_core::Reading, c: &Context) -> Opti
     data.tightest(if model.is_empty() { &c.model } else { model })
 }
 pub const CREDITS_URL: &str = "https://www.codebuddy.ai/profile/plans-usage";
+pub const RESETS_URL: &str = "https://claude.ai/settings/usage";
 pub fn poll_meters(
     s: &mut State,
     probes: &mut Vec<Probe>,
@@ -182,22 +217,36 @@ pub fn poll_meters(
     open_url: impl FnOnce(&str) -> bool,
 ) -> Option<u64> {
     poll_status(s, now_ns, visible);
-    if take(&mut s.meters.credits) && !open_url(CREDITS_URL) {
-        s.notice = "The credits page could not be opened.".into()
+    if let Some(url) = s.meters.page.take()
+        && !open_url(url)
+    {
+        s.notice = "The page could not be opened.".into()
     }
     if s.finding {
         return None;
     }
     let m = s.setup.lead();
+    let page = s.in_settings && s.page.section == Section::Usage;
+    let mut shown = s.stage.available.clone();
+    shown.retain(|&other| page || !s.in_settings && other == m);
+    // The account on a host is known from the runs there.
+    let here = page || !nimbeam_core::is_remote(&s.setup.folder);
     let u = &mut s.stage.usage;
-    if !s.in_settings
-        && s.stage.available.contains(&m)
-        && m.can_read()
-        && !u.reading.contains(&m)
-        && (!u.accounts.contains_key(&m.key())
-            || s.meters.check_age && s.now_ms.saturating_sub(u.allowance(m).at) > 60000)
-    {
-        u.request(m)
+    for &m in &shown {
+        if here
+            && m.can_read()
+            && !u.reading.contains(&m)
+            && (!u.accounts.contains_key(&m.key())
+                || s.meters.check_age && s.now_ms.saturating_sub(u.allowance(m).at) > 60000)
+        {
+            u.request(m)
+        }
+        if s.meters.check_age || u.waiting.contains(&m) {
+            match nimbeam_core::desktop_resets(m, s.now_ms) {
+                Some(saved) => u.desktop.insert(m.key(), saved),
+                None => u.desktop.remove(&m.key()),
+            };
+        }
     }
     let next = if !probes.is_empty() || !u.waiting.is_empty() || u.resumed.is_some() {
         read_usage(&mut s.stage, probes, now_ns, wake)
@@ -205,12 +254,17 @@ pub fn poll_meters(
         None
     };
     let u = &mut s.stage.usage;
-    if s.meters.open == Some(Meter::Usage) {
+    if page || s.meters.open == Some(Meter::Usage) {
         s.meters.resets.clear();
-        for l in u.allowance(m).data.limits {
-            s.meters
-                .resets
-                .insert(l.reset, reset_label(l.reset, &u.day));
+        for &m in &shown {
+            let data = u.allowance(m).data;
+            let limits = data.limits.iter().map(|l| l.reset);
+            let saved = data.resets.iter().chain(u.desktop.get(&m.key()));
+            let saved = saved.flat_map(|r| r.list.iter().map(|r| r.expires));
+            for at in limits.chain(saved) {
+                let label = reset_label(at, &u.day, s.now_ms);
+                s.meters.resets.insert(at, label);
+            }
         }
     }
     s.meters.check_age = false;

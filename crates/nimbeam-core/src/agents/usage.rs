@@ -41,12 +41,30 @@ pub struct Limit {
     pub active: bool,
 }
 
+/// A saved reset, which fills up the limits once. It never expires when `expires` is 0.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Reset {
+    pub id: String,
+    pub expires: i64,
+}
+
+/// The saved resets of an account. The list can hold fewer than the count and begins with the
+/// one that expires first.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Resets {
+    pub count: u64,
+    pub list: Vec<Reset>,
+    /// When a kept answer was given, in milliseconds. It is 0 for one that was just read.
+    pub seen: u64,
+}
+
 /// One message can report both a context window and a cumulative session cost in millionths of a dollar.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Reading {
     pub billing: Billing,
     pub balance: Balance,
     pub limits: Vec<Limit>,
+    pub resets: Option<Resets>,
     pub context: Option<Context>,
     pub cost: Option<u64>,
     pub session: String,
@@ -142,6 +160,19 @@ impl Reading {
         }
     }
 
+    /// Whether a saved reset can be used: with less than 80% left, or with anything used in the
+    /// last 48 hours before it expires.
+    pub fn can_reset(&self, now_ms: u64) -> bool {
+        let Some(saved) = self.resets.as_ref().filter(|r| r.count > 0) else {
+            return false;
+        };
+        let covered = |l: &&Limit| l.group.is_empty() && l.name != "Budget";
+        let used = self.limits.iter().filter(covered).map(|l| l.used).max();
+        let ends = saved.list.first().map_or(0, |r| r.expires);
+        let soon = ends > 0 && ends as u64 <= now_ms / 1000 + 48 * 3600;
+        used.is_some_and(|used| used > 20 || soon && used > 0)
+    }
+
     pub fn tightest(&self, model: &str) -> Option<u64> {
         self.limits
             .iter()
@@ -160,7 +191,7 @@ pub(crate) fn dollars(v: &Value, name: &str) -> Option<u64> {
     (0.0..1e12).contains(&n).then(|| (n * 1e6).round() as u64)
 }
 
-fn reset_time(text: &str) -> i64 {
+pub(crate) fn reset_time(text: &str) -> i64 {
     parse_rfc3339(text).unwrap_or_default() / 1_000_000_000
 }
 

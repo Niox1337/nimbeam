@@ -88,7 +88,7 @@ fn project_slug(folder: &str) -> String {
     format!("--{slug}--")
 }
 
-fn session_uuid(id: &str) -> bool {
+pub(crate) fn session_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -136,16 +136,6 @@ fn read_regular_bounded_nofollow(path: &Path) -> Option<Vec<u8>> {
         }
     }
     bounded(file)
-}
-
-pub(crate) fn home_dir() -> Option<String> {
-    #[cfg(windows)]
-    if let Ok(profile) = env::var("USERPROFILE")
-        && !profile.is_empty()
-    {
-        return Some(profile);
-    }
-    env::var("HOME").ok().filter(|home| !home.is_empty())
 }
 
 fn deepseek_log(folder: &str, id: &str) -> Option<Context> {

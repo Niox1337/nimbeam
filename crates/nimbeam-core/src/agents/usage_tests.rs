@@ -94,3 +94,32 @@ fn deep_seek_counts_only_the_matching_session_and_uses_the_last_cached_input() -
     assert!(!r.balance.available && r.balance.amounts == ["CNY 0.00", "USD 2"]);
     Ok(())
 }
+
+#[test]
+fn resets_kept_by_claude_desktop_count_only_what_can_still_be_used() -> std::io::Result<()> {
+    let id = "00000000-0000-4000-8000-000000000001";
+    let key =
+        format!("1/0/https://claude.ai/api/organizations/{id}/usage?cedar_ember=1&skip_spend=1");
+    assert_eq!(entry_name("abc"), "6a810647363e99a9_0");
+    let dir = std::env::temp_dir().join(format!("nimbeam-desktop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let body = r#"{"cedar_ember":{"eligible":true,"grants":[
+        {"id":"late","resets_left":1,"ends_at":"2027-03-09T07:59:00+00:00"},
+        {"id":"soon","resets_left":2,"ends_at":"2027-01-09T07:59:00+00:00"},
+        {"id":"over","resets_left":1,"ends_at":"2026-12-01T00:00:00+00:00"},
+        {"id":"used","resets_left":0},
+        {"id":"held","resets_left":1,"paused":true}]}}"#;
+    let mut entry = 0xfcfb_6d1b_a772_5c30u64.to_le_bytes().to_vec();
+    entry.resize(24, 0);
+    entry.extend(key.as_bytes());
+    entry.extend(zstd::encode_all(body.as_bytes(), 0)?);
+    entry.extend(b"\0HTTP/1.1 200\0date:Tue, 29 Dec 2026 01:23:59 GMT\0content-encoding:zstd\0");
+    std::fs::write(dir.join(entry_name(&key)), entry)?;
+    let saved = cached_resets(&dir, id, 1_798_510_000).unwrap_or_default();
+    let other = cached_resets(&dir, "00000000-0000-4000-8000-000000000002", 1_798_510_000);
+    std::fs::remove_dir_all(&dir)?;
+    let ids: Vec<_> = saved.list.iter().map(|r| r.id.as_str()).collect();
+    assert!(saved.count == 3 && ids == ["soon", "late"] && other.is_none());
+    assert_eq!(saved.seen, 1_798_507_439_000);
+    Ok(())
+}

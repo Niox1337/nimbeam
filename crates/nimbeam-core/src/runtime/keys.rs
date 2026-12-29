@@ -18,7 +18,7 @@ pub(super) fn wipe(bytes: &mut [u8]) {
 }
 
 #[derive(Default)]
-pub(super) struct Secret(pub Vec<u8>);
+pub(crate) struct Secret(pub Vec<u8>);
 
 impl Drop for Secret {
     fn drop(&mut self) {

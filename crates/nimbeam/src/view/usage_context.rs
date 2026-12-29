@@ -11,15 +11,20 @@ use nimbeam_core::{Agent, Category, Context};
 pub(super) fn context_mark(ui: &mut Ui<'_>, look: &Look, level: f32) {
     ui.column()
         .size(12, 16)
-        .rounded(4)
-        .border(1, look.color(SOFT))
+        .rounded(look.radius(4.))
+        .border(1, look.color(if level > 0. { SOFT } else { OFF }))
         .p(2)
         .justify_end()
         .children(|ui| {
             if level > 0. {
                 let h = (12. * level).round().max(1.);
                 let bg = look.color(warning(level, SOFT));
-                ui.row().w_fill().h(h).rounded(2).bg(bg).children(|_| {});
+                ui.row()
+                    .w_fill()
+                    .h(h)
+                    .rounded(look.radius(2.))
+                    .bg(bg)
+                    .children(|_| {});
             }
         });
 }
@@ -73,7 +78,7 @@ fn context_bar(
         ui.row()
             .w_fill()
             .h(8)
-            .rounded(4)
+            .rounded(look.radius(4.))
             .bg(look.color(LINE))
             .overflow_hidden()
             .children(|ui| {
@@ -83,7 +88,7 @@ fn context_bar(
                 ui.row()
                     .w(total)
                     .h_fill()
-                    .rounded(4)
+                    .rounded(look.radius(4.))
                     .overflow_hidden()
                     .children(|ui| {
                         let (mut through, mut x) = (0.0_f32, 0.0_f32);
@@ -126,10 +131,9 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
     if c.size > 0 {
         let parts = context_parts(&c);
-        let local_hi = ui.local("context_highlight", || None::<usize>);
-        let highlight = local_hi;
+        let highlight = ui.local("context_highlight", || None::<usize>);
         let mut hovered = None;
-        meter_row(ui, 38.).items_baseline().children(|ui| {
+        meter_row(ui, 34.).children(|ui| {
             let word = if level >= 1. {
                 "Full"
             } else if level > 0.75 {
@@ -160,7 +164,7 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 hovered = Some(i);
             }
         }
-        if hovered != local_hi {
+        if hovered != highlight {
             ui.local_mut(
                 "context_highlight",
                 || None::<usize>,
