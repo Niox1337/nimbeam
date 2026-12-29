@@ -2,9 +2,9 @@ use super::*;
 #[derive(Default)]
 pub struct HeldTimeline {
     pub ids: Vec<u64>,
-    pub waiting: usize,
     pub pins: usize,
-    pub grouped: bool,
+    /// The threads that had news.
+    pub news: HashSet<u64>,
 }
 #[derive(PartialEq, Debug, Clone)]
 pub enum Focus {
@@ -52,18 +52,37 @@ impl State {
         }
     }
     pub fn usable(&self, a: Agent) -> bool {
-        self.installed.contains(&a) || self.finding && self.settings.uses(a)
+        self.installed.contains(&a)
+            || self.finding && self.settings.uses(a)
+            || nimbeam_core::on_a_host(a)
+    }
+    /// Hands the instructions and MCP servers to the next runs.
+    pub fn brief(&mut self) {
+        let settings = &self.settings;
+        let folders = settings.projects.iter().map(|p| p.folder.as_str());
+        let told = folders.chain([""]);
+        let told = told.map(|folder| (folder.to_owned(), settings.instructions_for(folder)));
+        self.stage.instructions = told.collect();
+        self.stage.servers.clone_from(&settings.servers);
+        self.stage.workflows.clone_from(&settings.workflows)
     }
     pub fn offer(&mut self) {
         self.stage.allow_bypass = self.settings.prefs.allow_bypass;
         self.stage.choices.clone_from(&self.settings.choices);
+        self.stage.policy = self.settings.prefs.orchestra;
+        self.stage.auto_play = self.settings.prefs.orchestra_auto;
+        self.brief();
+        nimbeam_core::know_custom_agents(&self.settings.custom_agents);
         self.stage.available.clear();
-        for a in ENSEMBLE {
+        for a in self.settings.ensemble() {
             if self.usable(a) && self.settings.uses(a) {
                 self.stage.available.extend(self.settings.members(a))
             }
         }
+        self.ranks.led = false;
+        rank_models(self);
         if self.current.is_none() && self.composer.has_prompt() {
+            self.take_only_agent();
             return;
         }
         if let Some(account) = self
@@ -73,6 +92,21 @@ impl State {
             self.setup.account = account
         } else if self.current.is_none() {
             self.lead_with_most_used()
+        }
+        if self.current.is_none() {
+            self.project_defaults()
+        }
+    }
+    /// Chooses the only agent that is on when the chosen one is not.
+    pub fn take_only_agent(&mut self) {
+        let all = &self.stage.available;
+        if let Some(&first) = all.first()
+            && first.agent != self.setup.conductor
+            && all.iter().all(|m| m.agent == first.agent)
+        {
+            self.setup.choose(first);
+            default_model(self);
+            self.composer.drafts.dirty = true
         }
     }
     pub fn lead_with_most_used(&mut self) {
@@ -104,9 +138,18 @@ pub struct State {
     pub service_shown: Option<u32>,
     pub stage: Stage,
     pub unsaved: HashSet<u64>,
+    /// When the output of each running thread was last saved.
+    pub kept_ns: HashMap<u64, u64>,
     pub skipped: UnreadThreads,
     pub settings: Settings,
+    pub computer: ComputerSetup,
     pub in_settings: bool,
+    /// The visible share of the sidebar while it moves.
+    pub side_moves: Option<f32>,
+    /// Whether the window draws its own minimize, maximize and close buttons.
+    pub own_buttons: bool,
+    /// Whether the window draws its own rounded corners.
+    pub own_corners: bool,
     pub keys: Keys,
     pub page: SettingsPage,
     pub installed: Vec<Agent>,
@@ -128,21 +171,34 @@ pub struct State {
     pub git: GitState,
     pub guard: Guard,
     pub cue: CueState,
+    pub project: ProjectState,
+    pub pull: PullState,
+    pub library: LibraryState,
+    pub flow: FlowState,
+    pub import: ImportState,
+    pub host: HostState,
+    pub servers: ServerState,
+    pub phones: Phones,
+    pub remotes: Remotes,
+    pub custom: CustomState,
     pub meters: Meters,
     pub pick: Pick,
     pub permissions: ModeMenu,
     pub models: ModelMenu,
+    pub ranks: Ranks,
     pub composer: Composer,
     pub sending: Sending,
     pub setup: Setup,
     pub choose_folder: bool,
     pub copy: Option<String>,
+    pub export: Option<Export>,
     pub to_end: bool,
     pub notice: String,
     pub front: bool,
     pub unread: HashMap<u64, News>,
     pub told: Vec<u64>,
     pub inbox: InboxState,
+    pub cleanup: Cleanup,
     pub timeline: Timeline,
     pub held: Option<HeldTimeline>,
     pub choosing: bool,
@@ -157,6 +213,10 @@ pub struct State {
     pub messages: std::cell::RefCell<VecDeque<Msg>>,
     pub focus: Option<Focus>,
     pub quit: bool,
+    /// Whether the user gives up the threads that could not be saved.
+    pub leave_unsaved: bool,
+    /// Whether Nimbeam opens again once it has quit.
+    pub restart: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -167,9 +227,14 @@ impl Default for State {
             service_shown: None,
             stage: Default::default(),
             unsaved: Default::default(),
+            kept_ns: Default::default(),
             skipped: Default::default(),
+            computer: ComputerSetup::default(),
             settings: Default::default(),
             in_settings: Default::default(),
+            side_moves: None,
+            own_buttons: !cfg!(target_os = "macos"),
+            own_corners: false,
             keys: Default::default(),
             page: Default::default(),
             installed: Default::default(),
@@ -191,21 +256,34 @@ impl Default for State {
             git: Default::default(),
             guard: Default::default(),
             cue: Default::default(),
+            project: Default::default(),
+            pull: Default::default(),
+            library: Default::default(),
+            flow: Default::default(),
+            import: Default::default(),
+            host: Default::default(),
+            servers: Default::default(),
+            phones: Default::default(),
+            remotes: Default::default(),
+            custom: Default::default(),
             meters: Default::default(),
             pick: Default::default(),
             permissions: Default::default(),
             models: Default::default(),
+            ranks: Default::default(),
             composer: Default::default(),
             sending: Default::default(),
             setup: Default::default(),
             choose_folder: Default::default(),
             copy: Default::default(),
+            export: Default::default(),
             to_end: Default::default(),
             notice: Default::default(),
             front: true,
             unread: Default::default(),
             told: Default::default(),
             inbox: Default::default(),
+            cleanup: Default::default(),
             timeline: Default::default(),
             held: Default::default(),
             choosing: Default::default(),
@@ -220,6 +298,8 @@ impl Default for State {
             messages: Default::default(),
             focus: Default::default(),
             quit: false,
+            leave_unsaved: false,
+            restart: false,
         }
     }
 }

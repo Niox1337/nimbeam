@@ -9,7 +9,7 @@ fn settling_leaves_the_thread_searchable_and_a_cue_returns_it_to_the_timeline() 
     s.stage.live.clear();
     s.update(Msg::HoldTimeline(true));
     s.update(Msg::Inbox(InboxMsg::Settle(7)));
-    assert!(timeline(&s).0.is_empty());
+    assert!(timeline(&s).is_empty());
     s.stage.threads[0].worktree = Some(Worktree {
         origin: "/work".into(),
         path: "/copy".into(),
@@ -23,7 +23,7 @@ fn settling_leaves_the_thread_searchable_and_a_cue_returns_it_to_the_timeline() 
             .submit(s.current, prompt("Check"), s.setup.clone(), 8, true),
         s.current
     );
-    assert_eq!(timeline(&s).0, [0]);
+    assert_eq!(timeline(&s), [0]);
     Ok(())
 }
 #[test]
@@ -39,18 +39,16 @@ fn snooze_keeps_working_and_a_failure_wakes_the_thread_unread_across_a_restart()
     assert!(s.timeline.times);
     s.update(Msg::Inbox(InboxMsg::Snooze(Snooze::Hour)));
     assert!(inbox_work(&mut s, dir, 1) && s.stage.busy(7));
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     s.stage.threads = load(dir);
-    assert!(
-        wake_threads(&mut s, 1) && s.inbox.due_ns == 3600000000001 && timeline(&s).0.is_empty()
-    );
+    assert!(wake_threads(&mut s, 1) && s.inbox.due_ns == 3600000000001 && timeline(&s).is_empty());
     assert!(
         !receive_news(&mut s, 0, News::Failed) && wake_threads(&mut s, 2) && s.inbox.due_ns == 0
     );
     s.update(Msg::Tick);
-    assert_eq!(timeline(&s).0, [0]);
+    assert_eq!(timeline(&s), [0]);
     assert_eq!(s.unread.get(&7), Some(&News::Failed));
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     assert_eq!(load(dir)[0].inbox.unread, Some(News::Failed));
     Ok(())
 }
@@ -62,7 +60,7 @@ fn archive_undo_restores_the_file_and_permanent_deletion_removes_only_its_draft(
     s.composer.show("Keep");
     save(dir, &s.stage.threads[0])?;
     s.update(Msg::Archive(7));
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     s.composer.show("Other");
     s.update(Msg::Inbox(InboxMsg::Undo));
     assert!(inbox_work(&mut s, dir, 0) && load(dir)[0].id == 7);
@@ -106,9 +104,12 @@ fn a_new_conversation_preserves_unreadable_files_and_reports_them_at_startup() -
     s.stage.threads = threads;
     s.setup.folder = "/work".into();
     s.stage.available.push(s.setup.lead());
+    s.notice = notice;
+    s.update(Msg::Front(true));
+    assert!(!s.notice.is_empty());
     s.composer.show("New");
     send_prompt(&mut s);
-    keep(&mut s, dir);
+    keep_now(&mut s, dir);
     assert_eq!(s.current, Some(9));
     assert_eq!(load(dir)[0].id, 9);
     assert_eq!(fs::read_to_string(&bad)?, "private text");
@@ -144,7 +145,7 @@ fn sidebar_spacers_preserve_every_visible_row_and_the_title_being_edited() {
     }
     s.timeline.renaming = Some(8);
     s.timeline.field = "New name".into();
-    let rows = timeline(&s).0;
+    let rows = timeline(&s);
     assert!(!rows.contains(&5));
     assert!(rows.contains(&1));
     s.update(Msg::Timeline(TimelineMsg::Save));

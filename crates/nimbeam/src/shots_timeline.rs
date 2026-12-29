@@ -189,7 +189,9 @@ fn meters_state(theme: Theme) -> State {
     s
 }
 
-const CASES: [(&str, Theme, f32, f32); 2] = [
+const CASES: [(&str, Theme, f32, f32); 4] = [
+    ("light-small", Theme::Light, 760., 460.),
+    ("dark-wide", Theme::Dark, 1080., 720.),
     ("light-wide", Theme::Light, 1080., 720.),
     ("dark-small", Theme::Dark, 760., 460.),
 ];
@@ -197,9 +199,32 @@ const CASES: [(&str, Theme, f32, f32); 2] = [
 #[test]
 fn timeline_sidebar_shots() {
     for (tag, theme, w, h) in CASES {
-        let s = rich_timeline(theme);
+        let mut s = rich_timeline(theme);
+        if w > 1000. {
+            s.settings.appearance.sidebar_width = 200;
+            for (id, origin, title) in [
+                (16, 7, "Cache hits"),
+                (17, 16, "Read once"),
+                (18, 17, "Check size"),
+                (19, 18, "Test again"),
+                (20, 7, "Compare"),
+                (21, 20, "Trace calls"),
+            ] {
+                let mut t = Thread::new(id, title, s.setup.clone());
+                t.origin = Some(origin);
+                s.stage.restore(t);
+            }
+        }
         let mut harness = window_of(s, w, h);
+        if w > 1000. {
+            harness.click(cpui_test::Role::Button, "Collapse forks of Compare");
+            harness.leave();
+            harness.settle();
+        }
         shot(&mut harness, &format!("timeline-sidebar-{tag}"));
+        harness.hover(cpui_test::Role::Button, "Refactor auth middleware");
+        harness.frame();
+        shot(&mut harness, &format!("timeline-hover-{tag}"));
         audit(&mut harness);
     }
 }
@@ -307,10 +332,27 @@ fn meters_and_popups_shots() {
     for (tag, theme, w, h) in CASES {
         for (kind, meter) in [("context", Meter::Context), ("usage", Meter::Usage)] {
             let mut s = meters_state(theme);
+            let m = s.setup.lead();
+            s.meters.resets.insert(1, "Jan 12".into());
+            let reset = nimbeam_core::Reset {
+                id: "one".into(),
+                expires: 1,
+            };
+            let saved = nimbeam_core::Resets {
+                count: 1,
+                list: vec![reset],
+                seen: s.now_ms.saturating_sub(7_200_000),
+            };
+            s.stage.usage.desktop.insert(m.key(), saved);
             s.meters.open = Some(meter);
             let mut harness = window_of(s, w, h);
             harness.settle();
             shot(&mut harness, &format!("meters-{kind}-{tag}"));
+            if kind == "usage" {
+                harness.hover(cpui_test::Role::Button, "Refresh usage");
+                harness.frame();
+                shot(&mut harness, &format!("meters-copy-{tag}"));
+            }
             audit(&mut harness);
         }
     }
@@ -392,4 +434,218 @@ fn timeline_large_list_and_deepseek_shots() {
     harness.settle();
     shot(&mut harness, "meters-deepseek-dark-small");
     audit(&mut harness);
+}
+
+#[test]
+fn rewind_and_fork_shots() {
+    for (checkpoint, suffix, theme, w, h) in [
+        (1, "light", Theme::Light, 1080., 720.),
+        (0, "dark-small", Theme::Dark, 760., 460.),
+    ] {
+        let mut s = sample();
+        s.settings.prefs.theme = theme;
+        let i = s.at().expect("thread");
+        let t = &mut s.stage.threads[i];
+        t.title = "Fork of Write the release notes".into();
+        t.push(
+            nimbeam_core::EntryKind::Prompt,
+            nimbeam_core::Agent::Claude,
+            "Now read it once",
+        );
+        t.entries[3].checkpoint = checkpoint;
+        t.push(
+            nimbeam_core::EntryKind::Reply,
+            nimbeam_core::Agent::Claude,
+            "Done. The size check is gone.",
+        );
+        s.update(Msg::Rewind(RewindMsg::Open(3)));
+        let mut harness = window_of(s, w, h);
+        harness.settle();
+        shot(&mut harness, &format!("rewind-{checkpoint}-{suffix}"));
+        audit(&mut harness)
+    }
+}
+
+#[test]
+fn workspace_shots() {
+    for (tag, theme, w, h) in CASES {
+        let base = || {
+            let mut s = sample();
+            s.still = true;
+            s.settings.prefs.theme = theme;
+            s
+        };
+        let check = |kind: &str, s| {
+            let mut window = window_of(s, w, h);
+            window.settle();
+            shot(&mut window, &format!("workspace-{kind}-{tag}"));
+            audit(&mut window);
+        };
+
+        let mut s = base();
+        s.current = None;
+        s.stage.threads.clear();
+        s.setup.folder.clear();
+        check("welcome", s);
+
+        for (button, kind) in [
+            ("Claude", "agents"),
+            ("Model and effort", "models"),
+            ("Ask", "access"),
+            ("Orchestra", "orchestra"),
+        ] {
+            let mut s = base();
+            if kind == "access" {
+                allow_bypass(&mut s, true);
+            }
+            let mut window = window_of(s, w, h);
+            window.click(cpui_test::Role::Button, button);
+            window.settle();
+            shot(&mut window, &format!("workspace-{kind}-{tag}"));
+            audit(&mut window);
+        }
+        let mut s = base();
+        s.host.open = true;
+        s.host.target = nimbeam_core::ssh_target("dev@studio");
+        s.host.folders = Some(nimbeam_core::Folders {
+            path: "/srv".into(),
+            names: vec!["parser".into()],
+        });
+        s.host.rows = vec![HostRow::Use, HostRow::Up, HostRow::Folder("parser".into())];
+        check("host", s);
+
+        let mut s = base();
+        s.import.open = true;
+        s.import.list = Some(vec![nimbeam_core::Conversation {
+            member: s.setup.lead(),
+            session: "one".into(),
+            title: "Fix cache invalidation".into(),
+            folder: s.setup.folder.clone(),
+            at_ms: s.now_ms - 60_000,
+            path: Default::default(),
+        }]);
+        s.import.hits = vec![0];
+        check("import", s);
+
+        let mut s = base();
+        s.update(Msg::Project(ProjectMsg::Open(s.setup.folder.clone())));
+        check("project", s);
+
+        let mut s = base();
+        s.composer.show("Check @src");
+        s.composer.files = vec![
+            "/work/parser/Cargo.toml".into(),
+            "/work/parser/tests/cache.rs".into(),
+        ];
+        let m = &mut s.composer.mentions;
+        m.start = Some(6);
+        m.files = vec!["src/cache.rs".into(), "src/lib.rs".into()];
+        m.matches = vec![0, 1];
+        check("mentions", s);
+
+        let mut s = base();
+        s.composer.show("/");
+        s.composer.mentions.commands = vec![
+            nimbeam_core::Slash {
+                name: "review".into(),
+                hint: "[file]".into(),
+                description: "Review the changes".into(),
+            },
+            nimbeam_core::Slash {
+                name: "compact".into(),
+                description: "Compact the context".into(),
+                ..Default::default()
+            },
+        ];
+        check("commands", s);
+
+        let mut s = meters_state(theme);
+        s.show_section(Section::Routines);
+        check("routines", s);
+
+        let mut s = meters_state(theme);
+        s.show_section(Section::Usage);
+        let mut window = window_of(s, w, h);
+        window.settle();
+        window.hover(cpui_test::Role::Button, "Refresh Claude");
+        window.frame();
+        shot(&mut window, &format!("workspace-usage-{tag}"));
+        audit(&mut window);
+    }
+}
+
+#[test]
+fn dragging_pinned_threads_shots() {
+    use cpui_test::Role::Button;
+    for (tag, theme, w, h) in CASES {
+        let mut s = rich_timeline(theme);
+        let mut other = Thread::new(16, "Check release notes", s.setup.clone());
+        other.pinned = true;
+        s.stage.restore(other);
+        let mut window = window_of(s, w, h);
+        let from = window.get(Button, "Check release notes").rect();
+        let to = window.get(Button, "Refactor auth middleware").rect();
+        window.press_at((from.x + 60., from.y + 12.));
+        window.move_to((to.x + 50., to.y + 16.));
+        let y = if from.y > to.y {
+            to.y + 2.
+        } else {
+            to.bottom() - 2.
+        };
+        window.move_to((to.x + 48., y));
+        window.frame();
+        shot(&mut window, &format!("timeline-drag-{tag}"));
+        window.release();
+        audit(&mut window);
+    }
+}
+
+#[test]
+fn spending_shots() {
+    let dir = crate::state::test_helper::TempDir::new().unwrap();
+    std::fs::create_dir(dir.timeline()).unwrap();
+    let charge = |day, thread, micros| {
+        serde_json::json!({
+            "agent": Agent::Claude, "account": 0, "thread": thread,
+            "day": day, "session": "one", "micros": micros
+        })
+    };
+    let ledger = [
+        charge("2026-12-28", 3, 14_800_000),
+        charge("2026-12-29", 3, 1_200_000),
+        charge("2026-12-29", 5, 840_000),
+    ];
+    std::fs::write(
+        format!("{}/usage.json", dir.0),
+        serde_json::to_vec(&ledger).unwrap(),
+    )
+    .unwrap();
+    for (tag, theme, w, h) in CASES {
+        for page in [false, true] {
+            let mut s = sample();
+            s.still = true;
+            s.settings.prefs.theme = theme;
+            let m = s.setup.lead();
+            s.stage.usage.day = "2026-12-29".into();
+            s.stage.usage.restore(&dir.timeline(), &[]);
+            s.stage
+                .usage
+                .accounts
+                .entry(m.key())
+                .or_default()
+                .data
+                .billing = Billing::Metered;
+            let kind = if page {
+                s.show_section(Section::Usage);
+                "page"
+            } else {
+                s.meters.open = Some(Meter::Usage);
+                "popup"
+            };
+            let mut window = window_of(s, w, h);
+            window.settle();
+            shot(&mut window, &format!("spending-{kind}-{tag}"));
+            audit(&mut window);
+        }
+    }
 }

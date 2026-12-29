@@ -5,13 +5,14 @@ use crate::{
 use cpui::Bitmap;
 use nimbeam_core::{Agent, Chord, Theme, Thread};
 
-fn settings_sample(section: Section, theme: Theme) -> State {
+pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
     let mut s = sample();
     s.settings.prefs.theme = theme;
     s.settings.prefs.folder = "/work/parser".into();
     s.settings.prefs.editor = "Visual Studio Code".into();
     s.page.editors = vec!["Visual Studio Code".into(), "Cursor".into(), "Zed".into()];
     s.page.data = "/Users/alex/Library/Application Support/Nimbeam".into();
+    s.page.store.clone_from(&s.page.data);
     s.design.families = vec!["Avenir Next".into(), "Menlo".into(), "SF Pro".into()];
     s.installed = vec![
         Agent::Claude,
@@ -48,6 +49,140 @@ fn settings_sample(section: Section, theme: Theme) -> State {
     s.stage.signed.insert(m3.key(), false);
     s.show_section(section);
     s.page.work = None;
+    if section == Section::Agents {
+        for (id, name, command) in [
+            (7, "Goose", "goose acp"),
+            (
+                8,
+                "Review bot",
+                "npx -y review-bot --acp --root /work/parser/with/a/long/path",
+            ),
+        ] {
+            s.settings.custom_agents.push(nimbeam_core::CustomAgent {
+                id,
+                name: name.into(),
+                command: command.into(),
+                icon: String::new(),
+            });
+        }
+        s.installed.push(Agent::Custom(7));
+        s.settings.turn(Agent::Custom(7), true);
+        s.offer()
+    }
+    if section == Section::Phones {
+        let phone = |key: &str, name: &str, kind: &str| PairedPhone {
+            key: key.into(),
+            name: name.into(),
+            kind: kind.into(),
+            ..PairedPhone::default()
+        };
+        s.settings.prefs.phones = true;
+        s.phones.list = vec![
+            phone("a", "Pixel 9", "android"),
+            phone("b", "iPhone Safari", "web"),
+        ];
+        s.phones.online.insert("a".into());
+    }
+    if section == Section::Servers {
+        for (name, command, url, off) in [
+            ("github", "", "https://api.example.com/mcp", false),
+            (
+                "files",
+                "npx -y files-server --root /work/parser/with/a/long/path/that/does/not/fit/in/the/row",
+                "",
+                false,
+            ),
+            (
+                "a-long-server-name-that-does-not-fit",
+                "uvx database",
+                "",
+                true,
+            ),
+        ] {
+            s.settings.servers.push(nimbeam_core::Server {
+                name: name.into(),
+                command: command.into(),
+                url: url.into(),
+                off,
+                ..Default::default()
+            });
+        }
+    }
+    if section == Section::Usage {
+        s.offer();
+        s.now_ms = 1_798_500_000_000;
+        s.stage.usage.now_ms = s.now_ms;
+        let limit = |name: &str, used, reset| nimbeam_core::Limit {
+            name: name.into(),
+            used,
+            reset,
+            ..Default::default()
+        };
+        let saved = |list: &[i64]| nimbeam_core::Resets {
+            count: list.len() as u64,
+            list: list
+                .iter()
+                .map(|&expires| nimbeam_core::Reset {
+                    id: expires.to_string(),
+                    expires,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let later = 1_801_100_000;
+        for (at, label) in [(1, "18:00"), (2, "Thu"), (3, "Jan 12"), (later, "Jan 28")] {
+            s.meters.resets.insert(at, label.into());
+        }
+        for (m, limits, resets) in [
+            (
+                m0,
+                vec![limit("5 hours", 22, 1), limit("Week", 53, 2)],
+                None,
+            ),
+            (m1, vec![limit("Week", 81, 2)], Some(saved(&[3, later]))),
+            (m2, vec![limit("Week", 4, 2)], Some(saved(&[later]))),
+        ] {
+            let mut a = nimbeam_core::Allowance {
+                at: s.now_ms - 120_000,
+                ..Default::default()
+            };
+            a.data.billing = nimbeam_core::Billing::Subscription;
+            a.data.limits = limits;
+            a.data.resets = resets;
+            s.stage.usage.accounts.insert(m.key(), a);
+        }
+        let mut seen = saved(&[later, later]);
+        seen.seen = s.now_ms - 7_200_000;
+        s.stage.usage.desktop.insert(m0.key(), seen);
+    }
+    if section == Section::Storage {
+        s.page.store = "/Volumes/Work/Agents/Nimbeam".into();
+        s.settings.prefs.archive_after = 30;
+        let mut sizes = nimbeam_core::Sizes {
+            conversations: 12_400_000,
+            files: 36_100_000,
+            ..Default::default()
+        };
+        for (id, title, archived, bytes) in [
+            (1, "Record the demo video", false, 31_200_000),
+            (
+                2,
+                "Long archived conversation title that should truncate cleanly instead of widening the row",
+                true,
+                4_800_000,
+            ),
+            (3, "Fix the parser", false, 640),
+        ] {
+            sizes.threads.push(nimbeam_core::ThreadSize {
+                id,
+                title: title.into(),
+                folder: "/work/parser".into(),
+                archived,
+                bytes,
+            });
+        }
+        s.page.sizes = Some(sizes);
+    }
     if section == Section::Archive {
         for (id, title, folder) in [
             (1_798_100_000_000, "Refactor the tokenizer", "/work/parser"),
@@ -65,10 +200,12 @@ fn settings_sample(section: Section, theme: Theme) -> State {
     s
 }
 
-fn sizes_and_themes() -> [(&'static str, Theme, f32, f32); 2] {
+fn sizes_and_themes() -> [(&'static str, Theme, f32, f32); 4] {
     [
         ("light-lg", Theme::Light, 1080., 720.),
         ("dark-sm", Theme::Dark, 760., 460.),
+        ("dark-lg", Theme::Dark, 1080., 720.),
+        ("light-sm", Theme::Light, 760., 460.),
     ]
 }
 
@@ -98,6 +235,35 @@ fn settings_overlays_shots() {
         s.update(Msg::Preference(Preference::Menu(Setting::Mode)));
         check(&format!("settings-menu-mode-{tag}"), s, w, h);
 
+        let mut s = settings_sample(Section::Servers, theme);
+        s.update(Msg::Server(ServerMsg::Edit(0)));
+        s.update(Msg::Server(ServerMsg::Names("NIMBEAM_TEST_UNSET".into())));
+        check(&format!("settings-server-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Servers, theme);
+        s.update(Msg::Server(ServerMsg::Add));
+        s.update(Msg::Server(ServerMsg::Name("files".into())));
+        s.update(Msg::Server(ServerMsg::Target("npx \"files".into())));
+        s.update(Msg::Server(ServerMsg::Names("TOKEN=1".into())));
+        check(&format!("settings-server-problems-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Phones, theme);
+        s.update(Msg::Phones(PhonesMsg::Add));
+        let keys = "0123456789abcdef".repeat(6);
+        s.phones.link =
+            format!("http://192.168.1.20:47823/#{keys},10.0.0.2:47823,Studio.local:47823");
+        check(&format!("settings-phones-add-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Agents, theme);
+        s.update(Msg::Custom(CustomMsg::Edit(8)));
+        check(&format!("settings-agent-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Agents, theme);
+        s.update(Msg::Custom(CustomMsg::Add));
+        s.update(Msg::Custom(CustomMsg::Name("kimi".into())));
+        s.update(Msg::Custom(CustomMsg::Command("goose \"acp".into())));
+        check(&format!("settings-agent-problems-{tag}"), s, w, h);
+
         let mut s = settings_sample(Section::Appearance, theme);
         s.update(Msg::Preference(Preference::Menu(Setting::LightTheme)));
         check(&format!("settings-menu-theme-{tag}"), s, w, h);
@@ -109,6 +275,37 @@ fn settings_overlays_shots() {
         let mut s = settings_sample(Section::Appearance, theme);
         s.update(Msg::Preference(Preference::Menu(Setting::InterfaceFont)));
         check(&format!("settings-menu-font-{tag}"), s, w, h);
+
+        for (name, section, menu, draft) in [
+            (
+                "invalid-accent",
+                Section::Appearance,
+                Setting::Accent,
+                "#12gg",
+            ),
+            (
+                "font-empty",
+                Section::Appearance,
+                Setting::InterfaceFont,
+                "No such family",
+            ),
+            ("invalid-proxy", Section::General, Setting::Proxy, "http://"),
+        ] {
+            let mut s = settings_sample(section, theme);
+            s.update(Msg::Preference(Preference::Menu(menu)));
+            s.design.field = draft.into();
+            check(&format!("settings-{name}-{tag}"), s, w, h);
+        }
+
+        for (name, menu) in [("store", Setting::Store), ("delete", Setting::DeleteAfter)] {
+            let mut s = settings_sample(Section::Storage, theme);
+            s.update(Msg::Preference(Preference::Menu(menu)));
+            check(&format!("settings-menu-{name}-{tag}"), s, w, h);
+        }
+        let mut s = settings_sample(Section::Storage, theme);
+        let folder = String::from("/work/files/Nimbeam");
+        s.update(Msg::Preference(Preference::Store(folder)));
+        check(&format!("settings-store-{tag}"), s, w, h);
 
         let mut s = settings_sample(Section::Agents, theme);
         s.update(Msg::Accounts(Agent::Codex));
@@ -164,6 +361,14 @@ fn settings_overlays_shots() {
             "new".into(),
         ))));
         check(&format!("settings-shortcuts-filtered-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Shortcuts, theme);
+        s.page.filter = "No such command".into();
+        check(&format!("settings-shortcuts-empty-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Storage, theme);
+        s.page.sizes = Some(Default::default());
+        check(&format!("settings-storage-empty-{tag}"), s, w, h);
 
         let mut s = settings_sample(Section::Archive, theme);
         s.page.archive.clear();

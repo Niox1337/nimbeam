@@ -1,5 +1,8 @@
 mod appearance;
 pub use appearance::*;
+#[cfg_attr(not(target_os = "macos"), path = "computer_none.rs")]
+mod computer;
+pub use computer::*;
 mod config;
 pub use config::*;
 mod desktop;
@@ -12,6 +15,19 @@ mod attachments;
 pub use attachments::*;
 mod pictures;
 pub use pictures::*;
+mod media;
+pub use media::*;
+mod speech;
+pub use speech::*;
+mod phones;
+#[cfg(test)]
+mod phones_tests;
+pub use phones::*;
+mod remotes;
+#[cfg(test)]
+mod remotes_tests;
+pub use remotes::*;
+mod app_tool;
 mod services;
 pub use services::*;
 mod watch;

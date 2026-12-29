@@ -1,7 +1,7 @@
 use super::{
     code::code_block,
     inline::Files,
-    markdown::{MarkdownCache, Reply, markdown},
+    markdown::{MarkdownCache, Reply, Shown, Source, markdown},
     palettes::*,
     reply::{pieces, render_row},
     theme::{AppearanceExt, Look},
@@ -30,9 +30,9 @@ fn theme_contrast_and_per_mode_overrides_survive_a_settings_round_trip() {
     for t in THEMES {
         for dark in [true, false] {
             let p = t.mode(dark);
-            let bg = lightness(p.rgba[PAPER.slot]);
+            let bg = lightness(p.rgba[PAPER.slot as usize]);
             for tone in [INK, FAINT] {
-                let text = lightness(p.rgba[tone.slot]);
+                let text = lightness(p.rgba[tone.slot as usize]);
                 assert!(bg.max(text) / bg.min(text) >= if tone == INK { 4.5 } else { 3. });
             }
         }
@@ -49,29 +49,34 @@ fn theme_contrast_and_per_mode_overrides_survive_a_settings_round_trip() {
     assert_eq!(saved, appearance);
     assert_eq!(saved.reduce_motion, ReduceMotion::Off);
     let dark = saved.palette(true, std::slice::from_ref(&own));
-    assert_eq!(dark.rgba[LINE.slot], 0x123456ff);
-    assert_eq!(dark.rgba[ACCENT.slot], 0x1234ab80);
+    assert_eq!(dark.rgba[LINE.slot as usize], 0x123456ff);
+    assert_eq!(dark.rgba[ACCENT.slot as usize], 0x1234ab80);
     assert_eq!(
-        dark.rgba[INK.slot],
-        palette("Nord", true, &[]).rgba[INK.slot]
+        dark.rgba[INK.slot as usize],
+        palette("Nord", true, &[]).rgba[INK.slot as usize]
     );
-    assert_eq!(saved.palette(false, &[own]).rgba[ACCENT.slot], 0x205bd5ff)
+    assert_eq!(
+        saved.palette(false, &[own]).rgba[ACCENT.slot as usize],
+        0x205bd5ff
+    )
 }
 
 struct Transcript {
     look: Look,
-    entries: Vec<Reply>,
+    entries: Vec<Shown>,
     pick: Pick,
     opened: Option<String>,
     offset: f32,
 }
 impl App for Transcript {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        let texts: Vec<_> = self.entries.iter().collect();
+        let texts: Vec<_> = (self.entries.iter())
+            .map(|shown| shown.text(Source::Kept, 1))
+            .collect();
         let mut rows = vec![];
-        for (at, reply) in texts.iter().enumerate() {
+        for (at, &text) in texts.iter().enumerate() {
             let width = ui.available_width();
-            pieces(ui, &self.look, reply, width, |row, part| {
+            pieces(ui, &self.look, text, width, |row, part| {
                 rows.push((at, row, part))
             })
         }
@@ -83,7 +88,15 @@ impl App for Transcript {
             .fill()
             .show(|ui, k| {
                 let (at, row, part) = rows[k];
-                let link = render_row(ui, &self.look, &mut self.pick, at, texts[at], row, part);
+                let link = render_row(
+                    ui,
+                    &self.look,
+                    &mut self.pick,
+                    at,
+                    texts[at].reply(),
+                    row,
+                    part,
+                );
                 opened = link.or(opened)
             });
         if std::mem::take(&mut self.pick.reveal) {
@@ -109,7 +122,7 @@ fn transcript(entries: Vec<Reply>) -> Harness<Transcript> {
             .fonts(look.fonts.clone()),
         Transcript {
             look,
-            entries,
+            entries: entries.into_iter().map(Shown::new).collect(),
             pick: Pick::default(),
             opened: None,
             offset: 0.,
@@ -148,7 +161,8 @@ fn find_crosses_colours_and_dragging_a_link_selects_without_opening() {
     cache.update(7, 1, "Visit [exa", &files);
     let middle = "line\n".repeat(40);
     let rest = format!("mple](https://example.org) now\n{middle}```python\nprint('example')\n```");
-    let reply = cache.append(7, 2, &rest, &files).expect("entry");
+    let reply = cache.update(7, 2, &format!("Visit [exa{rest}"), &files);
+    let reply = reply.text(Source::Kept, 1);
     assert_eq!(matches(&[reply], "visit example").len(), 1);
     let mut h = transcript(vec![markdown(7, &format!("Visit [exa{rest}"), &files)]);
     h.resize(760, 460);
@@ -263,7 +277,7 @@ fn appearance_choices_and_confirmed_reset_at_the_smallest_window_leave_other_pre
             });
             let Some(menu) = self.menu else { return };
             if menu == "Reset appearance" {
-                if let Some(ok) = confirm_popup(ui, l, "Reset appearance?", "Reset", "") {
+                if let Some(ok) = confirm_popup(ui, l, "Reset appearance?", ("Reset", INK), "") {
                     if ok {
                         self.a = Appearance::default()
                     }
@@ -365,8 +379,8 @@ fn a_reply_written_in_pieces_has_the_rows_of_the_whole_text() {
             });
             let kind = match b.kind {
                 super::markdown::Kind::Code { first } => first,
-                super::markdown::Kind::Formula => 1000,
-                super::markdown::Kind::Diagram => 1001,
+                super::markdown::Kind::Formula(_) => 1000,
+                super::markdown::Kind::Diagram(_) => 1001,
                 _ => 0,
             };
             format!(
@@ -383,11 +397,13 @@ fn a_reply_written_in_pieces_has_the_rows_of_the_whole_text() {
         cache.update(1, 0, "", &files);
         let mut end = 0;
         while end < text.len() {
-            let from = end;
             end = text.ceil_char_boundary((end + size).min(text.len()));
-            let part = cache.append(1, end as u64, &text[from..end], &files);
+            if end % 5 == 0 {
+                cache.settle(1)
+            }
+            let part = cache.update(1, end as u64, &text[..end], &files);
             assert_eq!(
-                rows(part.expect("reply")),
+                rows(part.text(Source::Kept, 1).reply()),
                 rows(&markdown(1, &text[..end], &files)),
                 "{size} {:?}",
                 &text[..end]
@@ -403,6 +419,23 @@ fn a_reply_written_in_pieces_has_the_rows_of_the_whole_text() {
     });
     let formulas: Vec<_> = runs.filter(|(math, _)| *math).map(|(_, s)| s).collect();
     assert_eq!(formulas, ["$x + y + z + a + b$", "$n$"]);
-    let drawn = |b: &super::markdown::Block| matches!(b.kind, super::markdown::Kind::Diagram);
+    let drawn = |b: &super::markdown::Block| matches!(b.kind, super::markdown::Kind::Diagram(_));
     assert_eq!(whole.blocks.iter().filter(|b| drawn(b)).count(), 1);
+}
+
+#[test]
+fn a_double_click_does_not_answer_the_question_that_follows() {
+    use super::{palettes::INK, settings_sections::confirm_popup};
+    struct Page(u8);
+    impl App for Page {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let l = &Look::of(&Appearance::default(), false, 14, &[]);
+            if confirm_popup(ui, l, "Quit?", ("Quit", INK), "") == Some(true) {
+                self.0 += 1
+            }
+        }
+    }
+    let mut h = Harness::new(Page(0));
+    h.double_click(Role::Button, "Quit");
+    assert_eq!(h.app.0, 1);
 }

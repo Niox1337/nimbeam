@@ -11,6 +11,9 @@ pub enum Msg {
     MoveFocus(Focus),
     New,
     Open(u64),
+    /// Copies a thread, up to one of its entries if there is one, and opens the copy.
+    Fork(u64, Option<usize>),
+    Rewind(RewindMsg),
     Timeline(TimelineMsg),
     Inbox(InboxMsg),
     Search(SearchMsg),
@@ -27,6 +30,8 @@ pub enum Msg {
         member: Member,
     },
     Stop,
+    /// Stops when it comes twice in a short time.
+    Halt,
     Play,
     Model(ModelMsg),
     Ensemble,
@@ -53,6 +58,16 @@ pub enum Msg {
     },
     Changes,
     Git(GitMsg),
+    Project(ProjectMsg),
+    Pull(PullMsg),
+    Library(LibraryMsg),
+    Flow(FlowMsg),
+    Import(ImportMsg),
+    Host(HostMsg),
+    Server(ServerMsg),
+    Phones(PhonesMsg),
+    Remotes(RemotesMsg),
+    Custom(CustomMsg),
     Review(ReviewMsg),
     Inspect(Inspect),
     OpenFile(String),
@@ -65,6 +80,8 @@ pub enum Msg {
     UndoReject,
     Copy(usize),
     PickCopy,
+    /// Saves a part of the output as a file.
+    Export(Export),
     Front(bool),
     Look,
     ConfigChanged,
@@ -78,13 +95,20 @@ impl State {
             return;
         }
         let focusing = matches!(msg, Editor(EditorMsg::Focus(_)));
+        // The question about a repository lies over the open file.
+        let trusting =
+            !self.git.untrusted.is_empty() && matches!(msg, Dismiss | Git(GitMsg::Trust));
         if self.file.open()
             && !matches!(msg, File(_) | Tick | Look | Front(_) | MoveFocus(_))
             && !focusing
+            && !trusting
         {
             return;
         }
         if !focusing && git_intercepts(self, &msg) {
+            if self.host.again {
+                self.host.next.get_or_insert((self.current, msg));
+            }
             return;
         }
         if !focusing
@@ -92,6 +116,7 @@ impl State {
                 msg,
                 MoveFocus(_)
                     | Tick
+                    | Front(_)
                     | Search(SearchMsg::Select(..))
                     | HoldTimeline(_)
                     | Accounts(_)
@@ -102,12 +127,19 @@ impl State {
             self.notice.clear()
         }
         let switching = matches!(msg, New | Open(_) | Settings(_));
+        if switching || matches!(msg, Changes) {
+            keep_comment(self)
+        }
+        if matches!(msg, New | Open(_)) {
+            self.leave_remote()
+        }
         let reset = switching || matches!(msg, Conduct(_));
         if reset
             || matches!(
                 msg,
                 Ensemble
                     | Stop
+                    | Halt
                     | Folder
                     | Mode(_)
                     | Orchestra(_)
@@ -119,6 +151,9 @@ impl State {
             )
         {
             self.composer.dismiss()
+        }
+        if switching {
+            self.pull.dismiss()
         }
         if reset {
             self.dismiss_settings();
@@ -133,7 +168,8 @@ impl State {
         }
         if matches!(msg, Dismiss | Changes | Settings(_) | Ensemble) {
             self.reading.menu = false;
-            self.reading.pages.open = false
+            self.reading.pages.open = false;
+            self.project.menu = None
         }
         if matches!(msg, Changes | Settings(_)) {
             self.reading.search = Find::default()
@@ -164,6 +200,18 @@ impl State {
             && matches!(msg, Conduct(_) | Orchestra(_) | Model(_) | Git(GitMsg::Own))
         {
             self.composer.drafts.dirty = true
+        }
+        if self.current.is_none()
+            && matches!(
+                msg,
+                Conduct(_)
+                    | Orchestra(_)
+                    | Model(ModelMsg::Select(_) | ModelMsg::Effort(_) | ModelMsg::Apply)
+                    | Mode(ModeMsg::Next | ModeMsg::Choose(_))
+            )
+        {
+            self.project.chosen = true;
+            self.project.mode_chosen |= matches!(msg, Mode(_))
         }
         if close || menus || matches!(msg, Changes | Model(ModelMsg::Open)) {
             self.guard.part = None
@@ -218,8 +266,10 @@ impl State {
                 self.offer();
                 self.focus(Focus::Composer)
             }
+            Fork(id, entry) => fork_thread(self, id, entry),
+            Rewind(a) => update_rewind(self, a),
             HoldTimeline(hold) => self.held = hold.then(|| hold_timeline(self)),
-            Archive(id) if !self.stage.busy(id) && self.running_services(Some(id)) > 0 => {
+            Archive(id) if !self.stage.busy(id) && self.running_programs(Some(id)) > 0 => {
                 preference(self, super::Preference::Ask(Confirmation::Archive(id)))
             }
             Archive(id) => archive_thread(self, id),
@@ -227,7 +277,10 @@ impl State {
             Prompt(a) => update_prompt(self, a),
             Compose(a) => compose(self, a),
             Editor(a) => update_editor(self, a),
-            Send => send_prompt(self),
+            Send => {
+                self.activity.sent_ms = self.now_ms;
+                send_prompt(self)
+            }
             Continue { thread, member } => {
                 let label = self.settings.label(member);
                 if self.current == Some(thread) && self.stage.continue_with(thread, member, label) {
@@ -241,7 +294,17 @@ impl State {
                     self.notice = format!("Could not continue with {label}.")
                 }
             }
-            Stop => self.stage.stops.extend(self.current),
+            Stop => {
+                self.activity.halting = None;
+                self.stage.stops.extend(self.current)
+            }
+            Halt => {
+                let busy = self.current.filter(|&id| self.stage.busy(id));
+                match busy {
+                    Some(id) if !self.halting() => self.activity.halting = Some((id, self.now_ms)),
+                    _ => return self.update(Stop),
+                }
+            }
             Play => check_score(self),
             Ensemble => self.choosing = true,
             Accounts(agent) => {
@@ -249,20 +312,25 @@ impl State {
                 self.anchor = None
             }
             Dismiss => {
-                if let Some(repository) = self.git.untrusted.take() {
+                if let Some(repository) = self.next_untrusted() {
                     self.git
                         .declined
                         .push((repository.root, repository.fingerprint));
                     return;
                 }
-                if self.models.open {
+                self.pull.dismiss();
+                let over_prompt = self.library.edit.is_some() || self.import.open || self.host.open;
+                if self.models.open || over_prompt && !self.in_settings {
                     self.focus(Focus::Composer)
                 }
                 self.models.open = false;
                 self.choosing = false;
                 self.popup = None;
                 self.dismiss_settings();
-                self.naming = None
+                self.naming = None;
+                if let Some(i) = self.remote() {
+                    self.remotes.list[i].session.close()
+                }
             }
             Conduct(member) => {
                 let switched = member.agent != self.setup.conductor;
@@ -313,7 +381,11 @@ impl State {
                     }
                 }
             }
-            Orchestra(on) => self.setup.orchestra = on,
+            Orchestra(on) => {
+                self.setup.orchestra = on;
+                self.setup.workflow.clear();
+                self.flow.dismiss()
+            }
             Mode(a) => update_mode(self, a),
             Folder => {
                 self.choose_folder = true;
@@ -330,6 +402,7 @@ impl State {
                     && !self.terminals.remove(&id)
                 {
                     self.terminals.insert(id);
+                    self.focus(Focus::Menu("terminal"))
                 }
             }
             Changes => {
@@ -337,6 +410,16 @@ impl State {
                     self.review.toggle()
                 }
             }
+            Project(action) => update_project(self, action),
+            Pull(action) => update_pull(self, action),
+            Library(action) => update_library(self, action),
+            Flow(action) => update_flow(self, action),
+            Import(action) => update_import(self, action),
+            Host(action) => update_host(self, action),
+            Server(action) => update_servers(self, action),
+            Phones(action) => update_phones(self, action),
+            Remotes(action) => update_remotes(self, action),
+            Custom(action) => update_custom(self, action),
             OpenFile(path) => self.review.unfold(&path),
             Hunk {
                 file,
@@ -364,6 +447,7 @@ impl State {
                 }
             }
             PickCopy => self.pick.copy = true,
+            Export(file) => self.export = Some(file),
             Front(on) => {
                 self.front = on;
                 if !on {
@@ -379,8 +463,10 @@ impl State {
             self.keys.dismiss()
         }
         if self.current != before {
+            if self.current.is_some() {
+                self.leave_remote()
+            }
             self.reading = Reading {
-                edit: self.reading.edit,
                 refresh: self.current.is_some(),
                 pending: self.reading.pending,
                 ..Default::default()
@@ -406,6 +492,7 @@ pub fn archive_thread(s: &mut State, id: u64) {
         s.notice = "Wait for the agent to finish before archiving.".into()
     } else if s.current == Some(id) {
         s.defaults();
+        s.project_defaults();
         s.switch_draft(None);
         s.current = None;
         default_model(s);

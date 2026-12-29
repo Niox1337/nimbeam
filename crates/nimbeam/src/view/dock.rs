@@ -21,20 +21,47 @@ pub struct PromptField {
     selection: Range<usize>,
 }
 
-pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
+pub(super) fn prompt_card<'u, 'a>(ui: &'u mut Ui<'a>, look: &Look) -> cpui::Container<'u, 'a> {
+    let edge = if ui.files_hovering() { ACCENT } else { LINE };
+    ui.column()
+        .w_fill()
+        .p(look.spacing(10.))
+        .gap(look.spacing(6.))
+        .rounded(look.radius(18.))
+        .border(1, look.color(edge))
+        .bg(look.color(PAPER))
+        .shadow(18, 4, Color::hex(0).alpha(0.06))
+}
+
+pub(super) fn folder_choice(ui: &mut Ui<'_>, look: &Look, name: &str) -> Response {
+    let width = (ui.available_width() - 72.).max(80.);
+    let r = menu_item(ui, look, false, 8.)
+        .max_w(width)
+        .h(26)
+        .gap(6)
+        .children(|ui| {
+            symbol(ui, look, "folder", 13., SOFT);
+            caption(ui, look, name, 12., Face::Medium, SOFT);
+            action(ui, name, false, 26.)
+        });
+    if r.rect().w >= width {
+        hint_label(ui, look, &r, name, "");
+    }
+    r
+}
+
+/// Draws the prompt box and returns the height it takes.
+pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) -> f32 {
     let Scene { look, prompt, .. } = scene;
     let look = &*look;
-    let pad = column_pad(ui, look, 0., 20., 0.);
+    let pad = column_pad(look, 0., 20., 0.);
     let (_, card) = ui.row().w_fill().padding(pad).children(|ui| {
-        ui.column()
-            .w_fill()
-            .p(10)
-            .gap(6)
-            .rounded(look.radius(18.))
-            .border(1, look.color(LINE))
-            .bg(look.color(PAPER))
-            .shadow(18, 4, Color::hex(0).alpha(0.06))
-            .children_with_response(|ui| {
+        let fresh = s.current.is_none();
+        let tray = ui.column().w_fill().rounded(look.radius(18.));
+        let tray = tray.when(fresh, |tray| tray.bg(look.color(MIST)));
+        tray.children(|ui| {
+            let card = prompt_card(ui, look);
+            let card = card.children_with_response(|ui| {
                 pending_prompts(ui, s, look);
                 attachments(ui, s, look);
                 prompt_field(ui, s, look, prompt);
@@ -44,11 +71,40 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
                     .gap(2)
                     .items_center()
                     .children(|ui| tools(ui, s, look))
-            })
+            });
+            if fresh {
+                place(ui, s, look)
+            }
+            card
+        })
     });
+    if card.clicked()
+        && let Some(field) = &prompt.field
+    {
+        ui.focus(field)
+    }
     if s.mentioning() {
         mention_menu(ui, s, look, card.rect())
     }
+    card.rect().h + pad.bottom
+}
+
+/// Where a new thread works, under the prompt box.
+fn place(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let row = ui.row().w_fill().h(36).px(10).gap(2).items_center();
+    row.children(|ui| {
+        let name = if s.setup.folder.is_empty() {
+            "Choose folder".into()
+        } else {
+            project_name(&s.settings, &s.setup.folder)
+        };
+        let r = folder_choice(ui, look, &name);
+        on(s, r, || Msg::Folder);
+        let remote = nimbeam_core::is_remote(&s.setup.folder);
+        let r = toggle(ui, look, "server", "Open folder over SSH", remote, SOFT);
+        on(s, r, || Msg::Host(HostMsg::Open));
+        own_copy(ui, s, look)
+    })
 }
 
 fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptField) {
@@ -78,17 +134,32 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
         ..ui.theme()
     };
     let mut text = std::mem::take(&mut s.composer.field);
-    let r = ui.row().w_fill().px(5).pt(4).pb(6).children(|ui| {
-        ui.with_theme(theme, |ui| {
-            ui.textarea(&mut text)
-                .multiline(1)
-                .max_rows(8)
-                .unframed()
-                .placeholder(&hint)
-                .aria_label("Prompt")
-                .w_fill()
-                .response()
-        })
+    let r = ui.row().w_fill().items_end().children(|ui| {
+        let words = ui.row().w(Sizing::FILL).px(5).pt(4).pb(6);
+        let r = words.children(|ui| {
+            let r = ui.with_theme(theme, |ui| {
+                ui.textarea(&mut text)
+                    .multiline(1)
+                    .max_rows(8)
+                    .unframed()
+                    .placeholder(&hint)
+                    .aria_label("Prompt")
+                    .w_fill()
+                    .response()
+            });
+            still(ui, &r);
+            r
+        });
+        if SPEECH && s.sending.revision.is_none() {
+            // As wide as the send button below it, and level with the last line.
+            ui.row().w(28).pb(2).children(|ui| {
+                let listening = s.composer.voice.is_some();
+                let tone = if listening { FAULT } else { FAINT };
+                let r = toggle(ui, look, "mic", "Voice input", listening, tone);
+                on(s, r, || Msg::Compose(Writing::Speak))
+            });
+        }
+        r
     });
     s.composer.field = text;
     let range = ui
@@ -118,9 +189,7 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
         return;
     }
     let lead = s.setup.lead();
-    let known = s.stage.available.contains(&lead)
-        || s.current.is_none() && s.composer.has_prompt() && !s.stage.available.is_empty();
-    if known {
+    if !s.stage.available.is_empty() {
         let r = square(ui, look, s.settings.label(lead), s.choosing, |ui| {
             face(ui, s, look, lead.agent, 18.);
         });
@@ -136,38 +205,87 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.row()
         .px(4)
         .children(|ui| ui.row().size(1, 14).bg(look.color(LINE)).children(|_| {}));
-    let orchestra = s.setup.orchestra;
-    let tone = if orchestra { ACCENT } else { FAINT };
-    let r = toggle(ui, look, "orchestra", "Orchestra", orchestra, tone);
-    on(s, r, || Msg::Orchestra(!orchestra));
+    orchestra_button(ui, s, look);
     mode_button(ui, s, look);
     let r = icon_button(ui, look, "paperclip", "Attach files");
     on(s, r, || Msg::Compose(Writing::Attach));
-    if s.current.is_none() {
-        let r = if s.setup.folder.is_empty() {
-            toggle(ui, look, "folder", "Choose folder", false, ACCENT)
-        } else {
-            chip(ui, look, folder_name(&s.setup.folder), |ui| {
-                symbol(ui, look, "folder", 13., SOFT)
-            })
-        };
-        on(s, r, || Msg::Folder);
-        own_copy(ui, s, look)
-    }
     ui.row().w(Sizing::FILL).children(|_| {});
+    if s.halting() && !s.composer.field.is_empty() {
+        let text = format!("{} again", shortcut(s, "Close or stop"));
+        caption(ui, look, &text, 12., Face::Regular, FAULT);
+    }
     cue_button(ui, s, look);
     services(ui, s, look);
     meters(ui, s, look);
     send_button(ui, s, look)
 }
 
-/// The services of the open conversation, as a count that opens their list.
+/// Who plays the next prompt: one agent, the ensemble with a score of the conductor, or a workflow.
+fn orchestra_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let (orchestra, workflow) = (s.setup.orchestra, &s.setup.workflow);
+    let open = s.flow.menu == Some(FlowMenu::Prompt);
+    let used = orchestra || !workflow.is_empty();
+    let label = if workflow.is_empty() {
+        "Orchestra"
+    } else {
+        workflow
+    };
+    let tone = if used { ACCENT } else { FAINT };
+    let r = square(ui, look, label, open || used, |ui| {
+        symbol(ui, look, "orchestra", 15., tone)
+    });
+    on(s, r, || Msg::Flow(FlowMsg::Choose));
+    if !open {
+        return;
+    }
+    menu_at(ui, s, look, r.rect(), super::menus::CHOICE_W, |ui| {
+        let r = menu_row(ui, look, false).children(|ui| {
+            menu_mark(ui, look, "orchestra", SOFT);
+            menu_text(ui, look, "Orchestra", INK, Face::Regular);
+            menu_check(ui, look, orchestra);
+            action(ui, "Orchestra", orchestra, MENU_H)
+        });
+        on(s, r, || Msg::Orchestra(!orchestra));
+        if !s.settings.workflows.is_empty() {
+            menu_rule(ui, look)
+        }
+        for (i, w) in s.settings.workflows.iter().enumerate() {
+            let chosen = w.name == *workflow;
+            let broken = w.problem().is_some();
+            let r = ui.key(i, |ui| {
+                menu_row(ui, look, false).children(|ui| {
+                    menu_mark(ui, look, "arrow.triangle.branch", SOFT);
+                    menu_text(ui, look, &w.name, INK, Face::Regular);
+                    if broken {
+                        symbol(ui, look, "exclamationmark.circle.fill", 12., FAULT)
+                    }
+                    menu_check(ui, look, chosen);
+                    action(ui, &w.name, chosen, MENU_H)
+                })
+            });
+            on(s, r, || {
+                Msg::Flow(if broken {
+                    FlowMsg::Show(i)
+                } else if chosen {
+                    FlowMsg::Use(String::new())
+                } else {
+                    FlowMsg::Use(w.name.clone())
+                })
+            })
+        }
+        let r = add_item(ui, look, "Add workflow");
+        on(s, r, || Msg::Flow(FlowMsg::Add))
+    })
+}
+
+/// The services agents started in the open conversation, as a count that opens their list.
 fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let mine = |row: &&ServiceRow| Some(row.thread) == s.current;
+    let mine = |row: &&ServiceRow| Some(row.thread) == s.current && row.title.is_none();
     if !s.services.iter().any(|row| mine(&row)) {
         return;
     }
-    let count = s.running_services(s.current);
+    let rows = s.services.iter().filter(mine);
+    let count = rows.filter(|row| row.end.is_none()).count();
     let open = s.meters.open == Some(Meter::Services);
     let label = format!("Services, {count} running");
     let tone = if count > 0 { ACCENT } else { FAINT };
@@ -187,6 +305,7 @@ fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
             ui.key(("service", row.id), |ui| {
                 ui.row().w_fill().items_center().children(|ui| {
                     let r = menu_row(ui, look, false).w(Sizing::FILL).children(|ui| {
+                        menu_mark(ui, look, "terminal", SOFT);
                         let running = row.end.is_none();
                         let tone = if running { INK } else { FAINT };
                         caption(ui, look, &row.command, 12.5, Face::Mono, tone).w_fill();
@@ -201,7 +320,8 @@ fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     } else {
                         ("xmark", "Remove")
                     };
-                    let r = text_button(ui, look, icon, label);
+                    let r = reveal_actions(ui, r.hovered() || r.focused())
+                        .children(|ui| text_button(ui, look, icon, label));
                     on(s, r, || Msg::Meter(MeterMsg::StopService(row.id)))
                 })
             });
@@ -209,25 +329,41 @@ fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
     });
 }
 
+/// Sends the prompt, or stops the run while there is nothing to send.
 fn send_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let busy = s.current.is_some_and(|id| s.stage.busy(id));
     let waiting = !busy && s.at().is_some_and(|i| !s.stage.threads[i].queue.is_empty());
-    if busy {
-        let r = icon_button(ui, look, "stop.fill", "Stop");
-        on(s, r, || Msg::Stop)
-    }
+    let stop = busy && !s.ready();
     let label = match (busy, waiting && !s.ready()) {
+        _ if stop => "Stop",
         (true, _) => "Queue prompt",
         (_, true) => "Send next prompt",
         _ => "Send",
     };
-    let (rest, over, down) = if s.ready() || waiting {
+    let (rest, over, down) = if stop && s.halting() {
+        (FAULT, FAULT, FAULT)
+    } else if stop || s.ready() || waiting {
         (INK, INK_HOVER, SOFT)
     } else {
         (LINE, LINE, LINE)
     };
-    let r = ui
-        .row()
+    let r = send_circle(ui, look, label, (rest, over, down), stop, false);
+    hint_label(ui, look, &r, label, &shortcut(s, label));
+    // The second click of a double click on "Send" does not stop the run.
+    if !stop || s.now_ms >= s.activity.sent_ms + 500 {
+        on(s, r, || if stop { Msg::Stop } else { Msg::Send })
+    }
+}
+
+pub(super) fn send_circle(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    label: &str,
+    (rest, over, down): (Tone, Tone, Tone),
+    stop: bool,
+    sending: bool,
+) -> Response {
+    ui.row()
         .size(28, 28)
         .center()
         .rounded(look.radius(14.))
@@ -235,9 +371,16 @@ fn send_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .hover(|s| s.bg(look.color(over)))
         .active(|s| s.bg(look.color(down)))
         .children(|ui| {
-            symbol(ui, look, "arrow.up", 14., PAPER);
+            if sending {
+                spinner(ui, look, 14., PAPER, "Sending")
+            } else {
+                let (mark, size) = if stop {
+                    ("stop.fill", 13.)
+                } else {
+                    ("arrow.up", 14.)
+                };
+                symbol(ui, look, mark, size, PAPER);
+            }
             action(ui, label, false, 28.)
-        });
-    hint_label(ui, look, &r, label, &shortcut(s, label));
-    on(s, r, || Msg::Send)
+        })
 }

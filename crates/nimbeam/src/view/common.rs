@@ -1,8 +1,7 @@
 use super::{logos::agent_mark, theme::Face, widgets::*};
 use crate::*;
-use cpui::{Bitmap, Color, Rect, Response, Ui};
+use cpui::{Color, Rect, Response, Ui};
 use nimbeam_core::{Agent, Member};
-use std::time::Duration;
 
 /// Moves the focus to a control that the state has asked for.
 pub fn claim(ui: &mut Ui<'_>, s: &State, r: &Response, target: Focus) {
@@ -31,6 +30,12 @@ pub fn beside(ui: &mut Ui<'_>, s: &State) {
         s.send(Msg::Rename(None))
     }
 }
+/// Dims the window behind a dialog, which closes like a menu.
+pub fn behind(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    if outside_dialog(ui, look) {
+        s.send(Msg::Dismiss)
+    }
+}
 /// A menu at a control, above it in the lower half of the window and below it otherwise.
 pub fn menu_at<R>(
     ui: &mut Ui<'_>,
@@ -56,14 +61,14 @@ pub fn menu_line(ui: &mut Ui<'_>, look: &Look, mark: &str, label: &str, hint: &s
         action(ui, label, false, MENU_H)
     })
 }
-/// A turning mark that asks for a frame only when its next spoke lights up.
+/// A turning mark that lights up its next spoke with every beat.
 pub fn spinner(ui: &mut Ui<'_>, look: &Look, size: f32, tone: Tone, label: &str) {
     const SPOKES: u32 = 8;
-    let step = Duration::from_secs(1) / SPOKES;
-    let passed = ui.elapsed().as_nanos();
-    let head = (passed / step.as_nanos()) as u32 % SPOKES;
-    let rest = (step.as_nanos() - passed % step.as_nanos()) as u64;
-    ui.request_repaint_after(Duration::from_nanos(rest));
+    let head = if look.reduced || ui.theme().motion == 0. {
+        0
+    } else {
+        beat(ui) as u32 % SPOKES
+    };
     let color = look.color(tone);
     ui.canvas(size, size)
         .aria_role(cpui::accesskit::Role::ProgressIndicator)
@@ -111,31 +116,119 @@ pub fn paper_edge(s: &State, look: &Look) -> f32 {
         0.
     }
 }
-pub fn backdrop(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let opacity = picture_opacity(s);
-    let Some(image) = s.background(s.is_dark()).filter(|_| opacity > 0.) else {
+/// The ground of the window around the content.
+pub fn desk(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    if s.settings.pictures.background_area == "window" {
+        picture(ui, s, (0., 0.))
+    }
+    let paper = sidebar_paper(s, look);
+    ui.row().absolute().inset(0).bg(paper).children(|_| {});
+    let bar = ui.row().absolute().top(0).left(0).right(0).h(BAR_H);
+    bar.drag_window().items_center().children(|ui| {
+        if s.settings.pictures.background_area == "window" && picture_opacity(s) > 0. {
+            ui.row()
+                .absolute()
+                .inset(0)
+                .bg(look.color(MIST).alpha(0.9))
+                .children(|_| {});
+        }
+        let rule = |ui: &mut Ui<'_>| {
+            ui.row()
+                .size(1, look.spacing(20.))
+                .bg(look.color(OFF))
+                .children(|_| {})
+        };
+        if s.in_settings || !s.timeline.hidden {
+            ui.row().w(look.side).justify_end().children(rule);
+        }
+        if s.own_buttons {
+            ui.spacer();
+            rule(ui);
+            ui.row()
+                .w(super::window::BUTTONS + BAR_H / 2.)
+                .children(|_| {});
+        }
+    });
+}
+/// The background picture, moved by `at`.
+fn picture(ui: &mut Ui<'_>, s: &State, at: (f32, f32)) {
+    if picture_opacity(s) == 0. {
+        return;
+    }
+    let Some(image) = s.background(s.is_dark()).cloned() else {
         return;
     };
-    let image: Bitmap = image.clone();
-    let paper = look.color(PAPER);
-    let paper = paper.alpha(paper.a * (1. - opacity));
     let (w, h) = ui.window_size();
-    let side = s.picture_side();
-    ui.row()
-        .absolute()
-        .inset(0)
-        .pl(side)
-        .overflow_hidden()
-        .children(|ui| {
-            ui.image(&image).size((w - side).max(1.), h);
-        });
-    ui.row()
-        .absolute()
-        .inset(0)
-        .pl(if s.timeline.hidden { 0. } else { look.side })
-        .children(|ui| {
-            ui.row().fill().bg(paper).children(|_| {});
-        });
+    let place = s.picture_place(w, h);
+    let layer = ui.row().absolute().inset(0).overflow_hidden();
+    layer.children(|ui| {
+        let image = ui.image(&image).size(place.w, place.h);
+        image.absolute().left(at.0).top(at.1);
+    })
+}
+/// The ground of the content.
+fn backdrop(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let (w, h) = ui.window_size();
+    let (sheet, place) = (s.shown_sheet(w, h), s.picture_place(w, h));
+    picture(ui, s, (place.x - sheet.x - 1., place.y - sheet.y - 1.));
+    let paper = look.color(PAPER);
+    let paper = paper.alpha(paper.a * (1. - picture_opacity(s)));
+    ui.row().absolute().inset(0).bg(paper).children(|_| {})
+}
+fn thread_opacity(ui: &mut Ui<'_>, current: Option<u64>) -> f32 {
+    let now = ui.elapsed();
+    let start = ui.local_mut(
+        "thread",
+        || (current, None),
+        |(last, start)| {
+            if *last != current {
+                *last = current;
+                *start = Some(now);
+            }
+            *start
+        },
+    );
+    start.map_or(1., |at| 0.75 + 0.25 * progress(ui, at, super::theme::QUICK))
+}
+
+/// The content as a sheet that lies on the ground of the window.
+pub fn sheet(
+    ui: &mut Ui<'_>,
+    s: &mut State,
+    scene: &mut Scene,
+    content: impl FnOnce(&mut Ui<'_>, &mut State, &mut Scene),
+) {
+    let (w, h) = ui.window_size();
+    let place = s.shown_sheet(w, h);
+    let left = SHEET_GAP * (1. - s.shown_side());
+    let settings = slide(ui, "settings", s.in_settings);
+    let distance = f32::from(s.in_settings) - settings;
+    let shift = pixel(ui, scene.look.spacing(5.) * distance);
+    let alpha = if s.in_settings && s.page.section == Section::Workflows {
+        ui.key("workflow", arriving)
+    } else if s.in_settings {
+        1.
+    } else {
+        thread_opacity(ui, s.current)
+    };
+    let around = ui.row().w_fill().h(place.h + SHEET_GAP).pl(left);
+    around.pr(SHEET_GAP).pb(SHEET_GAP).children(|ui| {
+        let look = &scene.look;
+        let sheet = ui
+            .stack()
+            .fill()
+            .rounded(look.radius(10.))
+            .overflow_hidden();
+        let sheet = sheet.border(1, look.color(LINE)).bg(look.color(PAPER));
+        sheet.children(|ui| {
+            backdrop(ui, s, &scene.look);
+            ui.column()
+                .fill()
+                .opacity(alpha)
+                .offset(0, shift)
+                .children(|ui| content(ui, s, scene))
+        })
+    })
 }
 /// The key of a member for lists.
 pub fn member_key(m: Member) -> u64 {
@@ -145,6 +238,16 @@ pub fn member_key(m: Member) -> u64 {
 pub fn field(
     ui: &mut Ui<'_>,
     look: &Look,
+    hint: &str,
+    text: &str,
+    change: impl FnOnce(String),
+) -> Response {
+    named_field(ui, look, hint, hint, text, change)
+}
+fn named_field(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    label: &str,
     hint: &str,
     text: &str,
     change: impl FnOnce(String),
@@ -160,7 +263,7 @@ pub fn field(
         ui.text_input(&mut own)
             .unframed()
             .placeholder(hint)
-            .aria_label(hint)
+            .aria_label(label)
             .w_fill()
             .response()
     });
@@ -168,6 +271,72 @@ pub fn field(
         change(own)
     }
     r
+}
+/// A framed field of one line, or of several lines when `rows` is more than one.
+pub fn text_box(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    hint: &str,
+    text: &str,
+    rows: u32,
+    change: impl FnOnce(String),
+) -> Response {
+    named_box(ui, look, hint, hint, text, rows, change)
+}
+/// Takes the hover from the scroll area of a text field in this row while all of its text shows.
+/// The height of the text counts as a few pixels more than that of the field.
+pub fn still(ui: &mut Ui<'_>, field: &Response) {
+    let over = ui.scroll_metrics(field).map_or(0., |m| m.max_offset());
+    if over < ui.theme().font_size {
+        ui.scroll().absolute().inset(0).children(|_| {})
+    }
+}
+/// A framed field whose label for assistive tools differs from its hint.
+pub fn named_box(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    label: &str,
+    hint: &str,
+    text: &str,
+    rows: u32,
+    change: impl FnOnce(String),
+) -> Response {
+    let frame = ui
+        .row()
+        .w_fill()
+        .px(8)
+        .items_center()
+        .py(if rows < 2 { 0 } else { 7 })
+        .min_h(30)
+        .rounded(look.radius(7.))
+        .border(1, look.color(LINE))
+        .focus_within(|s| s.ring(1, look.color(ACCENT)));
+    frame.children(|ui| {
+        if rows < 2 {
+            return named_field(ui, look, label, hint, text, change);
+        }
+        let mut own = text.to_owned();
+        let f = look.font(13., Face::Regular, false);
+        let theme = cpui::Theme {
+            font_size: f.size,
+            ..ui.theme()
+        };
+        let r = ui.with_theme(theme, |ui| {
+            ui.textarea(&mut own)
+                .multiline(rows)
+                .max_rows(rows.max(8))
+                .unframed()
+                .placeholder(hint)
+                .aria_label(label)
+                .w_fill()
+                .response()
+        });
+        still(ui, &r);
+        if own != text {
+            change(own)
+        }
+        r
+    })
 }
 /// Right-aligned tabular caption for numbers and times.
 pub fn digits<'u, 'a>(

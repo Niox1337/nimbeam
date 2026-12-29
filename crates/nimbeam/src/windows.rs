@@ -1,8 +1,13 @@
 //! Opens programs, sizes the window and sets its icon on Windows.
 use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::{
     Foundation::RECT,
-    System::{LibraryLoader::GetModuleHandleW, Threading::CREATE_NEW_CONSOLE},
+    Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
+    System::{
+        LibraryLoader::GetModuleHandleW, SystemInformation::OSVERSIONINFOW,
+        Threading::CREATE_NEW_CONSOLE,
+    },
     UI::WindowsAndMessaging::*,
 };
 
@@ -79,12 +84,32 @@ pub fn fitting(size: (f32, f32)) -> (f32, f32) {
     (size.0.min(w as f32 - 32.), size.1.min(h as f32 - 64.))
 }
 
-/// Shows the icon of the program on the window and its taskbar button.
-pub fn window_icon(ui: &cpui::Ui<'_>) {
+/// Whether the system rounds the corners of windows, as Windows 11 does.
+pub fn rounds_windows() -> bool {
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The structure is live and holds its own size.
+    unsafe { RtlGetVersion(&mut version) == 0 && version.dwBuildNumber >= 22000 }
+}
+
+/// Rounds the corners of the window and shows the icon of the program on it and its taskbar button.
+pub fn dress_window(ui: &cpui::Ui<'_>) {
     use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let Ok(RawWindowHandle::Win32(window)) = ui.window_handle().map(|h| h.as_raw()) else {
         return;
     };
+    let round = DWMWCP_ROUND;
+    // SAFETY: The window is live, and the value has the size given with it.
+    unsafe {
+        DwmSetWindowAttribute(
+            window.hwnd.get() as _,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const round).cast(),
+            size_of_val(&round) as u32,
+        );
+    }
     for (kind, w, h) in [
         (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
         (ICON_BIG, SM_CXICON, SM_CYICON),

@@ -64,7 +64,13 @@ pub(super) fn handle_grid_input(
             ui.set_ime_caret(resp, caret);
         }
         if focused {
+            let live = terminals.pending_paste.is_none()
+                && !terminals.crashed
+                && (terminals.active_tab(conversation)).is_some_and(|t| t.ended.is_none());
             handle_keyboard(ui, terminals, conversation, &ime_text, pasted);
+            if live {
+                ui.take_key(Key::Escape);
+            }
         }
     } else if !terminals.preedit.is_empty() {
         terminals.preedit.clear();
@@ -91,18 +97,6 @@ fn handle_keyboard(
         return;
     }
 
-    if pasted {
-        let text = if !ime_text.is_empty() {
-            ime_text.to_owned()
-        } else {
-            ui.clipboard_text().unwrap_or_default()
-        };
-        if !text.is_empty() {
-            terminals.paste_text(conversation, text);
-        }
-        return;
-    }
-
     let Some(tab_meta) = terminals
         .active_tab(conversation)
         .map(|t| (t.modes, t.keyboard, t.ended.is_some(), t.grid_rows()))
@@ -111,13 +105,24 @@ fn handle_keyboard(
     };
     let (modes, keyboard, ended, grid_rows) = tab_meta;
 
-    if ended || terminals.crashed {
+    let stopped = ended || terminals.crashed;
+    if stopped {
         if shortcuts
             .iter()
             .any(|s| s.key == KeyCode::Named(Key::Enter))
             || keys.contains(&Key::Enter)
         {
             terminals.restart_active(conversation);
+            return;
+        }
+    } else if pasted {
+        let text = if !ime_text.is_empty() {
+            ime_text.to_owned()
+        } else {
+            ui.clipboard_text().unwrap_or_default()
+        };
+        if !text.is_empty() {
+            terminals.paste_text(conversation, text);
         }
         return;
     }
@@ -147,7 +152,7 @@ fn handle_keyboard(
                     handled_text = true;
                     continue;
                 }
-                KeyCode::Char('k') => {
+                KeyCode::Char('k') if !stopped => {
                     terminals.clear_active(conversation);
                     handled_text = true;
                     continue;
@@ -175,7 +180,11 @@ fn handle_keyboard(
             && !m.ctrl
             && !m.alt
             && !m.cmd
-            && terminals.find.is_some()
+            && terminals
+                .find
+                .as_ref()
+                .zip(terminals.active_tab(conversation))
+                .is_some_and(|(f, t)| f.tab == t.id)
         {
             terminals.close_find();
             handled_text = true;
@@ -199,12 +208,19 @@ fn handle_keyboard(
             continue;
         }
 
+        if stopped {
+            continue;
+        }
         if let Some(bytes) = encode_shortcut(*shortcut, modes, keyboard, !ime_text.is_empty()) {
             if matches!(shortcut.key, KeyCode::Char(_)) {
                 handled_text = true;
             }
             terminals.write_input(conversation, &bytes);
         }
+    }
+
+    if stopped {
+        return;
     }
 
     // Handles direct Key injections such as tests calling Harness::key without Shortcut entries.
@@ -394,6 +410,20 @@ fn handle_pointer(
         .is_some_and(|t| t.ended.is_none() && input::wants_mouse(t.modes));
     let reports_mouse = !shift && wants_mouse;
 
+    if !reports_mouse
+        && terminals.active_tab(conversation).is_some()
+        && ui.context_menu(resp).children(|ui| {
+            let mut item = ui.menu_item("Copy terminal output");
+            if let Some(icon) = super::super::widgets::common_symbol("doc.on.doc") {
+                item = item.icon(icon);
+            }
+            item.clicked()
+        }) == Some(true)
+    {
+        super::copy_output(ui, terminals, conversation);
+        ui.focus(resp);
+    }
+
     // Hover link detection and cursor icon.
     if let Some((x, y)) = pointer.filter(|_| resp.hovered()) {
         let point = terminals
@@ -538,6 +568,7 @@ fn handle_pointer(
     if down && let Some((x, y)) = pointer {
         match drag.mode {
             DragMode::Select => {
+                scroll_selection(ui, terminals, conversation, geom, y);
                 if let Some(tab) = terminals.active_tab_mut(conversation) {
                     let between = tab.selection.is_some_and(|s| s.unit == Unit::Char);
                     if let Some(head) = geom.point_at(tab, x, y, between)
@@ -633,6 +664,31 @@ fn handle_pointer(
     ui.local_mut(("term_drag", conversation), DragState::default, |state| {
         *state = drag;
     });
+}
+
+/// Scrolls while a selection is dragged past the first or the last line.
+fn scroll_selection(
+    ui: &mut Ui<'_>,
+    terminals: &mut Terminals,
+    conversation: u64,
+    geom: &GridGeometry,
+    y: f32,
+) {
+    let Some(tab) = terminals.active_tab_mut(conversation) else {
+        return;
+    };
+    let view = geom.view_rect(tab);
+    let past = (view.y - y).max(0.) - (y - view.bottom()).max(0.);
+    if past == 0. {
+        return;
+    }
+    let (from, _) = tab.scroll_position();
+    let lines = (past / geom.line_height.max(1.)).clamp(-1., 1.);
+    tab.set_scroll_position(from + f64::from(lines));
+    if tab.scroll_position().0 != from {
+        terminals.fetch_history(conversation);
+        ui.request_repaint();
+    }
 }
 
 fn start_selection(

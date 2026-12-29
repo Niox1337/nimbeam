@@ -3,8 +3,53 @@ use super::{
     widgets::*,
 };
 use crate::*;
-use cpui::{Rect, Sizing, Ui};
+use cpui::{Rect, Ui};
 use nimbeam_core::{Agent, Member, Mode};
+
+pub(super) const CHOICE_W: f32 = 240.;
+pub(super) const DETAIL_W: f32 = 360.;
+pub(super) const WIDE_W: f32 = 440.;
+
+pub(super) fn mark_slot(ui: &mut Ui<'_>, draw: impl FnOnce(&mut Ui<'_>)) {
+    ui.row().size(20, 20).center().children(draw)
+}
+
+pub(super) fn option(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    name: &str,
+    chosen: bool,
+    mark: impl FnOnce(&mut Ui<'_>),
+) -> cpui::Response {
+    menu_row(ui, look, false).children(|ui| {
+        mark_slot(ui, mark);
+        menu_text(ui, look, name, INK, Face::Regular);
+        menu_check(ui, look, chosen);
+        action(ui, name, chosen, MENU_H)
+    })
+}
+
+pub(super) fn segment(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    text: &str,
+    label: &str,
+    chosen: bool,
+) -> cpui::Response {
+    menu_item(ui, look, chosen, 0.)
+        .w_fill()
+        .h(26)
+        .justify_center()
+        .children(|ui| {
+            let (weight, tone) = if chosen {
+                (Face::Semibold, INK)
+            } else {
+                (Face::Regular, SOFT)
+            };
+            caption(ui, look, text, 12., weight, tone);
+            action(ui, label, chosen, 26.)
+        })
+}
 
 pub fn mode_label(mode: Mode) -> &'static str {
     match mode {
@@ -49,7 +94,7 @@ fn mode_note(mode: Mode, agent: Agent) -> &'static str {
         (Mode::Bypass, _) => "Approves each request that offers Allow once.",
     }
 }
-fn mode_symbol(mode: Mode) -> (&'static str, Tone) {
+pub fn mode_symbol(mode: Mode) -> (&'static str, Tone) {
     match mode {
         Mode::ReadOnly => ("eye", SOFT),
         Mode::Ask => ("pencil", SOFT),
@@ -78,20 +123,22 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if !s.permissions.open {
         return;
     }
-    menu_at(ui, s, look, r.rect(), 370., |ui| {
+    let width = if look.font(12., Face::Regular, false).size > 12. {
+        520.
+    } else {
+        WIDE_W
+    };
+    menu_at(ui, s, look, r.rect(), width, |ui| {
         for choice in offered_modes(s, false) {
             let (name, note) = (mode_name(choice, agent), mode_note(choice, agent));
             let (icon, tone) = mode_symbol(choice);
             let chosen = choice == mode;
-            let row = menu_item(ui, look, false, 8.).w_fill().h(46).gap(8);
-            let r = row.children(|ui| {
+            let r = menu_row(ui, look, false).children(|ui| {
                 menu_mark(ui, look, icon, tone);
-                ui.column().w(Sizing::FILL).gap(2).children(|ui| {
-                    caption(ui, look, name, 13., Face::Regular, INK).w_fill();
-                    caption(ui, look, note, 12., Face::Regular, SOFT).w_fill();
-                });
+                caption(ui, look, name, 13., Face::Medium, INK).w(76);
+                caption(ui, look, note, 12., Face::Regular, SOFT).w_fill();
                 menu_check(ui, look, chosen);
-                action(ui, &format!("{name}, {note}"), chosen, 46.)
+                action(ui, &format!("{name}, {note}"), chosen, MENU_H)
             });
             claim(ui, s, &r, Focus::Mode(choice));
             on(s, r, || Msg::Mode(ModeMsg::Choose(choice)))
@@ -101,7 +148,7 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
 /// The agents in use, above the button in the composer. A click on one chooses its first account.
 pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
-    menu_at(ui, s, look, at, 222., |ui| {
+    menu_at(ui, s, look, at, CHOICE_W, |ui| {
         for &m in s.stage.available.iter().filter(|m| m.account == 0) {
             let several = s.settings.several(m.agent);
             let r = ui.key(member_key(m), |ui| choice(ui, s, look, m, several));
@@ -119,7 +166,13 @@ pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
 fn accounts(ui: &mut Ui<'_>, s: &State, look: &Look, agent: Agent, at: Rect) {
     let up = at.y > ui.window_size().1 / 2.;
     let edge = if up { at.bottom() + 4. } else { at.y - 4. };
-    popup(ui, look, at.right() + 8., edge, 200., up, |ui| {
+    let right = at.right() + 8.;
+    let left = if right + CHOICE_W <= ui.window_size().0 - 12. {
+        right
+    } else {
+        at.x - CHOICE_W - 8.
+    };
+    popup(ui, look, left, edge, CHOICE_W, up, |ui| {
         for m in s.settings.members(agent) {
             ui.key(member_key(m), |ui| choice(ui, s, look, m, false));
         }
@@ -136,15 +189,17 @@ fn choice(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member, several: bool) -> 
     let name = s.settings.label(m);
     let left = remaining(s, if several && chosen { lead } else { m });
     let r = menu_row(ui, look, open).children(|ui| {
-        face(ui, s, look, m.agent, 18.);
+        mark_slot(ui, |ui| {
+            face(ui, s, look, m.agent, 18.);
+        });
         menu_text(ui, look, name, INK, Face::Regular);
         if !left.is_empty() {
             caption(ui, look, &left, 12., Face::Regular, FAINT);
         }
-        menu_check(ui, look, chosen);
         if several {
-            symbol(ui, look, "chevron.right", 10., FAINT)
+            symbol(ui, look, "chevron.right", 10., SOFT)
         }
+        menu_check(ui, look, chosen);
         let label = if left.is_empty() {
             name.to_owned()
         } else {
@@ -183,12 +238,12 @@ fn remaining(s: &State, m: Member) -> String {
         past(l.reset) && own.tightest(&model).is_some()
     });
     match a.data.tightest(&model) {
-        Some(used) if !stale => format!("{}%", 100 - used),
+        Some(used) if !stale => format!("{}%", 100u64.saturating_sub(used)),
         _ => String::new(),
     }
 }
 
-fn model_label(agent: Agent, name: &str) -> &str {
+pub fn model_label(agent: Agent, name: &str) -> &str {
     match name {
         "fable" if agent == Agent::Claude => "Fable",
         "opus" if agent == Agent::Claude => "Opus",
@@ -196,7 +251,11 @@ fn model_label(agent: Agent, name: &str) -> &str {
         _ => name,
     }
 }
-fn effort_label(name: &str) -> &str {
+/// The name of a model, or its id when the lists do not have it.
+pub fn shown_model<'a>(s: &'a State, agent: Agent, model: &'a str) -> &'a str {
+    known_model(s, agent, model).map_or(model, |m| model_label(agent, &m.name))
+}
+pub fn effort_label(name: &str) -> &str {
     match name {
         "off" => "Off",
         "minimal" => "Minimal",
@@ -235,9 +294,9 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, list: &nimbeam_core::Mode
     let levels = list.levels(&s.setup.model);
     let codex = list.agent == Agent::Codex;
     let width = if codex || levels.len() > 5 {
-        420.
+        WIDE_W
     } else {
-        342.
+        DETAIL_W
     };
     let waiting = (s.models.searching || s.models.wanted.is_some()) && list.names.is_empty();
     let room = ((at.y - MENU_TOP - 3. * MENU_H - RULE_H) / MENU_H).clamp(1., 8.) as usize;
@@ -279,17 +338,8 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, list: &nimbeam_core::Mode
                     .map(|l| (l.id.as_str(), effort_label(&l.name)));
                 for (id, name) in std::iter::once(default).chain(levels) {
                     let chosen = s.setup.effort == id;
-                    let (face, tone) = if chosen {
-                        (Face::Semibold, INK)
-                    } else {
-                        (Face::Regular, SOFT)
-                    };
                     let r = ui.key(id, |ui| {
-                        let cell = menu_item(ui, look, chosen, 0.).w(Sizing::FILL).h(26);
-                        cell.justify_center().children(|ui| {
-                            caption(ui, look, name, 12., face, tone);
-                            action(ui, &format!("{name} effort"), chosen, 26.)
-                        })
+                        segment(ui, look, name, &format!("{name} effort"), chosen)
                     });
                     on(s, r, || Msg::Model(ModelMsg::Effort(id.to_owned())))
                 }
@@ -302,21 +352,23 @@ fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
         menu_row(ui, look, false).children(|ui| {
             let r = action(ui, name, chosen, MENU_H);
             on(s, r, || Msg::Model(ModelMsg::Select(id.to_owned())));
+            mark_slot(ui, |ui| {
+                if !id.is_empty() {
+                    let pinned = starred(s, id);
+                    let (mark, verb) = if pinned {
+                        ("star.fill", "Unstar")
+                    } else {
+                        ("star", "Star")
+                    };
+                    let r = reveal_actions(ui, pinned || r.hovered() || r.focused())
+                        .absolute()
+                        .top(-3)
+                        .left(-4)
+                        .children(|ui| icon_button(ui, look, mark, &format!("{verb} {name}")));
+                    on(s, r, || Msg::Guard(GuardMsg::Star(id.to_owned())))
+                }
+            });
             menu_text(ui, look, name, INK, Face::Regular);
-            if !id.is_empty() {
-                let pinned = starred(s, id);
-                let (mark, verb) = if pinned {
-                    ("star.fill", "Unstar")
-                } else {
-                    ("star", "Star")
-                };
-                let shown = if pinned || r.hovered() { 1. } else { 0. };
-                let row = ui.row().opacity(shown).hover(|s| s.opacity(1.));
-                let r = row
-                    .focus_within(|s| s.opacity(1.))
-                    .children(|ui| icon_button(ui, look, mark, &format!("{verb} {name}")));
-                on(s, r, || Msg::Guard(GuardMsg::Star(id.to_owned())))
-            }
             menu_check(ui, look, chosen)
         })
     })
@@ -327,9 +379,10 @@ fn custom_model(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .w_fill()
         .h(MENU_H)
         .pl(8)
-        .gap(4)
+        .gap(8)
         .items_center()
         .children(|ui| {
+            menu_mark(ui, look, "pencil", SOFT);
             let r = field(ui, look, "Other model", &s.models.custom, |text| {
                 s.send(Msg::Model(ModelMsg::Edit(text)))
             });

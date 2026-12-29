@@ -7,24 +7,21 @@ pub fn news_for(s: &State, id: u64) -> Option<News> {
         .get(&id)
         .map(|&n| if n == News::Asks { News::Unread } else { n })
 }
-pub fn thread_order(s: &State) -> (Vec<usize>, usize, usize, bool) {
+/// The order before grouping forks, also held while the pointer is over the list.
+fn flat_order(s: &State, waiting: &HashSet<u64>) -> (Vec<usize>, usize) {
     let threads = &s.stage.threads;
-    let mut rows = vec![];
     let active = threads
         .iter()
         .enumerate()
         .filter(|(_, t)| t.inbox.place == Place::Active);
     if let Some(held) = &s.held {
+        let mut rows = vec![];
         let mut positions: HashMap<_, _> = active.map(|(i, t)| (t.id, i)).collect();
-        let (mut waiting, mut pins) = (0, 0);
+        let mut pins = 0;
         for (k, id) in held.ids.iter().enumerate() {
             if let Some(i) = positions.remove(id) {
                 rows.push(i);
-                if k < held.waiting {
-                    waiting += 1
-                } else if k < held.waiting + held.pins {
-                    pins += 1
-                }
+                pins += usize::from(k < held.pins)
             }
         }
         for (i, t) in threads.iter().enumerate().rev() {
@@ -35,66 +32,228 @@ pub fn thread_order(s: &State) -> (Vec<usize>, usize, usize, bool) {
                 rows.push(i)
             }
         }
-        return (rows, waiting, pins, held.grouped);
+        return (rows, pins);
     }
-    let (mut unread, mut pinned, mut folders) = (vec![], vec![], vec![]);
+    let mut rows = Vec::with_capacity(threads.len());
     let mut groups = HashMap::new();
-    let mut first = None;
-    let mut grouped = false;
+    let mut pins = 0;
     for (i, t) in active {
-        let home = t.home();
-        grouped |= *first.get_or_insert(home) != home;
-        match news_for(s, t.id) {
-            Some(News::Asks) => rows.push(i),
-            Some(_) => unread.push(i),
-            None if t.pinned => pinned.push(i),
-            None => {
-                let group = *groups.entry(home).or_insert_with(|| {
-                    folders.push(Vec::<usize>::new());
-                    folders.len() - 1
-                });
-                folders[group].push(i)
-            }
+        rows.push(i);
+        if t.pinned {
+            pins += 1;
+        } else {
+            let next = groups.len();
+            groups.entry(t.home()).or_insert(next);
         }
     }
-    rows.extend(unread);
-    let waiting = rows.len();
-    let pins = pinned.len();
-    rows.extend(pinned);
-    rows.extend(folders.into_iter().flatten());
-    (rows, waiting, pins, grouped)
+    let places: HashMap<_, _> = s
+        .settings
+        .prefs
+        .pins
+        .iter()
+        .enumerate()
+        .map(|(k, &id)| (id, k))
+        .collect();
+    rows.sort_by_cached_key(|&i| {
+        let t = &threads[i];
+        if t.pinned {
+            return (0, places.get(&t.id).copied());
+        }
+        let rank = if waiting.contains(&t.id) {
+            0
+        } else if s.unread.contains_key(&t.id) {
+            1
+        } else {
+            2
+        };
+        (1 + groups[t.home()], Some(rank))
+    });
+    (rows, pins)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct ThreadRow {
+    pub i: usize,
+    pub parent: Option<usize>,
+    pub depth: usize,
+    pub children: usize,
+    pub folded: bool,
+    pub shown: bool,
+}
+
+impl ThreadRow {
+    pub fn plain(i: usize) -> Self {
+        Self {
+            i,
+            shown: true,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Links {
+    first: Option<usize>,
+    next: Option<usize>,
+    root: usize,
+    visited: bool,
+    emitted: bool,
+}
+
+fn families(s: &State, rows: &mut [ThreadRow], order: &[usize], out: &mut Vec<ThreadRow>) {
+    let threads = &s.stage.threads;
+    let ids: HashMap<_, _> = threads.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut links = vec![Links::default(); threads.len()];
+    // Visit roots first, then any cycles in the order of the list.
+    let mut stack: Vec<_> = order.iter().rev().map(|&i| (i, false)).collect();
+    for (i, t) in threads.iter().enumerate() {
+        if let Some(&p) = t.origin.and_then(|id| ids.get(&id)) {
+            links[i].next = links[p].first.replace(i);
+        } else {
+            stack.push((i, false))
+        }
+    }
+
+    // The path holds the nearest listed ancestor in each folder.
+    let mut path = HashMap::new();
+    let mut open = s.current;
+    while let Some((i, leaving)) = stack.pop() {
+        let t = &threads[i];
+        if leaving {
+            if open == Some(t.id) {
+                rows[i].shown = true;
+                open = rows[i].parent.map(|p| threads[p].id);
+            }
+            if let Some(p) = rows[i].parent {
+                path.insert(t.home(), p);
+                rows[p].children += 1 + rows[i].children;
+            } else {
+                path.remove(t.home());
+            }
+            continue;
+        }
+        if std::mem::replace(&mut links[i].visited, true) {
+            continue;
+        }
+        links[i].root = i;
+        if rows[i].shown && !t.pinned {
+            stack.push((i, true));
+            if let Some(p) = path.insert(t.home(), i) {
+                rows[i].parent = Some(p);
+                rows[i].depth = rows[p].depth + 1;
+                rows[i].shown = rows[p].shown && !rows[p].folded;
+                links[i].root = links[p].root;
+            }
+        }
+        let mut child = links[i].first.take();
+        while let Some(c) = child {
+            stack.push((c, false));
+            child = links[c].next;
+        }
+    }
+
+    // Relink the listed siblings and place each family at its first member.
+    for &i in order.iter().rev() {
+        links[i].next = rows[i].parent.and_then(|p| links[p].first.replace(i));
+    }
+    let mut pending = Vec::new();
+    for &i in order {
+        let root = links[i].root;
+        if std::mem::replace(&mut links[root].emitted, true) {
+            continue;
+        }
+        pending.push(root);
+        while let Some(i) = pending.pop() {
+            out.push(rows[i]);
+            pending.extend(links[i].next);
+            pending.extend(links[i].first);
+        }
+    }
+}
+
+pub fn thread_order(s: &State) -> (Vec<ThreadRow>, usize) {
+    let threads = &s.stage.threads;
+    let waiting: HashSet<_> = s.stage.questions.iter().map(|q| q.seat.thread).collect();
+    let (order, pins) = flat_order(s, &waiting);
+    let folded: HashSet<_> = s.settings.prefs.folded.iter().map(String::as_str).collect();
+    let mut rows = vec![ThreadRow::default(); threads.len()];
+    let mut out = Vec::with_capacity(order.len());
+    let open_family = s
+        .current
+        .filter(|&id| threads.iter().any(|t| t.origin == Some(id)));
+    for &i in &order[..pins] {
+        out.push(ThreadRow::plain(i));
+    }
+    let rest = &order[pins..];
+    let mut forks = false;
+    for &i in rest {
+        let t = &threads[i];
+        forks |= t.origin.is_some();
+        rows[i] = ThreadRow {
+            shown: !folded.contains(t.home())
+                || waiting.contains(&t.id)
+                || s.unread.contains_key(&t.id)
+                || s.held.as_ref().is_some_and(|h| h.news.contains(&t.id))
+                || open_family == Some(t.id)
+                || (t.origin.is_some() && s.current == Some(t.id)),
+            folded: s.settings.prefs.folded_threads.contains(&t.id),
+            ..ThreadRow::plain(i)
+        };
+    }
+    if forks {
+        families(s, &mut rows, rest, &mut out);
+    } else {
+        out.extend(rest.iter().map(|&i| rows[i]));
+    }
+    (out, pins)
+}
+fn pin_place(s: &State, id: u64) -> Option<usize> {
+    s.settings.prefs.pins.iter().position(|&p| p == id)
+}
+/// Moves a pinned thread before or after another one.
+fn arrange_pin(s: &mut State, id: u64, beside: u64, after: bool) {
+    if id == beside {
+        return;
+    }
+    let threads = s.stage.threads.iter().filter(|t| t.pinned);
+    let mut pins: Vec<_> = threads.map(|t| t.id).collect();
+    pins.sort_by_key(|&id| pin_place(s, id));
+    let shown = s.held.iter_mut().map(|held| &mut held.ids);
+    for list in shown.chain([&mut pins]) {
+        let Some(from) = list.iter().position(|&p| p == id) else {
+            continue;
+        };
+        list.remove(from);
+        let to = list.iter().position(|&p| p == beside);
+        list.insert(to.map_or(from, |k| k + usize::from(after)), id)
+    }
+    s.settings.prefs.pins = pins;
+    s.save_settings = true
 }
 pub fn hold_timeline(s: &State) -> HeldTimeline {
-    let (rows, waiting, pins, grouped) = thread_order(s);
+    let waiting: HashSet<_> = s.stage.questions.iter().map(|q| q.seat.thread).collect();
+    let (rows, pins) = thread_order(s);
+    let ids: Vec<_> = rows.into_iter().map(|r| s.stage.threads[r.i].id).collect();
+    let news = ids
+        .iter()
+        .copied()
+        .filter(|id| waiting.contains(id) || s.unread.contains_key(id));
     HeldTimeline {
-        ids: rows.into_iter().map(|i| s.stage.threads[i].id).collect(),
-        waiting,
+        news: news.collect(),
+        ids,
         pins,
-        grouped,
     }
 }
-pub fn timeline(s: &State) -> (Vec<usize>, usize) {
-    let (mut rows, waiting, pins, grouped) = thread_order(s);
-    if grouped && !s.settings.prefs.folded.is_empty() {
-        let mut k = 0;
-        rows.retain(|&i| {
-            k += 1;
-            k <= waiting + pins
-                || !s
-                    .settings
-                    .prefs
-                    .folded
-                    .iter()
-                    .any(|p| p == s.stage.threads[i].home())
-        })
-    }
+pub fn timeline(s: &State) -> Vec<usize> {
+    let (active, _) = thread_order(s);
+    let mut rows: Vec<_> = active.iter().filter(|r| r.shown).map(|r| r.i).collect();
     if s.inbox.snoozed {
         rows.extend(away_rows(s, true))
     }
     if s.inbox.settled {
         rows.extend(away_rows(s, false))
     }
-    (rows, waiting)
+    rows
 }
 pub fn away_rows(s: &State, snoozed: bool) -> Vec<usize> {
     let mut rows: Vec<_> = s
@@ -118,6 +277,7 @@ pub fn away_rows(s: &State, snoozed: bool) -> Vec<usize> {
 }
 #[derive(Default)]
 pub struct Timeline {
+    pub width: Option<f32>,
     pub offset: f32,
     pub height: f32,
     pub reveal: Option<u64>,
@@ -140,9 +300,15 @@ pub enum TimelineMsg {
     Hide,
     Focus(u64),
     Fold(String),
+    FoldThread(u64),
     Start(String),
     More(u64),
     Pin,
+    /// Moves a pinned thread before another one, or after it.
+    Arrange(u64, u64, bool),
+    /// The width of the sidebar while its edge is dragged.
+    Width(f32),
+    KeepWidth,
     Rename,
     Edit(String),
     Save,
@@ -201,6 +367,14 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             }
             s.save_settings = true
         }
+        TimelineMsg::FoldThread(id) => {
+            t.close();
+            let folded = &mut s.settings.prefs.folded_threads;
+            if !folded.remove(&id) {
+                folded.insert(id);
+            }
+            s.save_settings = true
+        }
         TimelineMsg::Start(path) => {
             s.page.launch = Some(path);
             s.update(Msg::New)
@@ -209,6 +383,14 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             t.close();
             t.menu = Some(id);
             s.focus(Focus::Menu("pin"))
+        }
+        TimelineMsg::Arrange(id, beside, after) => arrange_pin(s, id, beside, after),
+        TimelineMsg::Width(width) => t.width = Some(width.round().clamp(200., 360.)),
+        TimelineMsg::KeepWidth => {
+            if let Some(width) = t.width.take() {
+                s.settings.appearance.sidebar_width = width as u64;
+                s.save_settings = true
+            }
         }
         TimelineMsg::Pin => {
             let Some(id) = t.menu else { return };
@@ -272,12 +454,12 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             }
         }
         TimelineMsg::Number(n) => {
-            if let Some(&i) = timeline(s).0.get(n) {
+            if let Some(&i) = timeline(s).get(n) {
                 s.send(Msg::Open(s.stage.threads[i].id))
             }
         }
         TimelineMsg::Next(forward) => {
-            let rows = timeline(s).0;
+            let rows = timeline(s);
             if rows.is_empty() {
                 return;
             }

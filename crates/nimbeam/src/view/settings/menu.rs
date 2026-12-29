@@ -1,8 +1,12 @@
 use super::shortcuts;
-use crate::view::{settings_sections::*, widgets::*};
+use crate::view::{
+    settings_sections::*,
+    theme::{Face, caption},
+    widgets::*,
+};
 use crate::*;
 use cpui::{Rect, Ui};
-use nimbeam_core::{Mode, Theme};
+use nimbeam_core::{Mode, PROXY_OFF, Theme, proxy_address};
 
 pub(super) fn setting_label(setting: Setting) -> &'static str {
     match setting {
@@ -10,6 +14,10 @@ pub(super) fn setting_label(setting: Setting) -> &'static str {
         Setting::Mode => "New threads",
         Setting::Send => "Send with",
         Setting::Editor => "Open files in",
+        Setting::Proxy => "Proxy",
+        Setting::Store => "Location",
+        Setting::ArchiveAfter => "Archive inactive threads",
+        Setting::DeleteAfter => "Delete archived threads",
         Setting::Theme => "Theme",
         Setting::LightTheme => "Light theme",
         Setting::DarkTheme => "Dark theme",
@@ -37,11 +45,20 @@ pub(super) fn mode_label(mode: Mode) -> &'static str {
     }
 }
 
+pub(super) fn days_label(days: u64) -> String {
+    if days == 0 {
+        "Never".into()
+    } else {
+        format!("After {days} days")
+    }
+}
+
 /// Anchored option menu for a settings value row.
 pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Setting, at: Rect) {
     let wide = matches!(
         setting,
-        Setting::Accent
+        Setting::Proxy
+            | Setting::Accent
             | Setting::InterfaceFont
             | Setting::TextFont
             | Setting::CodeFont
@@ -67,7 +84,13 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                 let current = current_mode(s, true);
                 for mode in offered_modes(s, true) {
                     let r = ui.key(mode_label(mode), |ui| {
-                        option_row(ui, look, mode_label(mode), mode == current)
+                        let (mark, tone) = crate::view::menus::mode_symbol(mode);
+                        menu_row(ui, look, false).children(|ui| {
+                            menu_mark(ui, look, mark, tone);
+                            menu_text(ui, look, mode_label(mode), INK, Face::Regular);
+                            menu_check(ui, look, mode == current);
+                            action(ui, mode_label(mode), mode == current, MENU_H)
+                        })
                     });
                     on(s, r, || Msg::Preference(Preference::Mode(mode)));
                 }
@@ -97,6 +120,65 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                 for name in &s.page.editors {
                     let r = ui.key(name, |ui| option_row(ui, look, name, name == &p.editor));
                     on(s, r, || Msg::Preference(Preference::Editor(name.clone())));
+                }
+            }
+            Setting::Proxy => {
+                let mut draft = s.design.field.clone();
+                let address = proxy_address(&draft);
+                let entered = field_row(
+                    ui,
+                    look,
+                    &mut draft,
+                    "http://127.0.0.1:7890",
+                    "Proxy address",
+                    address.is_some(),
+                    Some("Use this proxy"),
+                );
+                if !draft.is_empty() && address.is_none() {
+                    ui.row().w_fill().px(8).py(4).children(|ui| {
+                        caption(ui, look, "Invalid proxy address", 12., Face::Regular, FAULT);
+                    });
+                }
+                if draft != s.design.field {
+                    s.send(Msg::Preference(Preference::Filter(draft)));
+                } else if entered && let Some(address) = address {
+                    s.send(Msg::Preference(Preference::Proxy(address)));
+                }
+                let follow = option_row(ui, look, "System", p.proxy.is_empty());
+                on(s, follow, || {
+                    Msg::Preference(Preference::Proxy(String::new()))
+                });
+                let off = option_row(ui, look, "Off", p.proxy == PROXY_OFF);
+                on(s, off, || {
+                    Msg::Preference(Preference::Proxy(PROXY_OFF.into()))
+                });
+            }
+            Setting::Store => {
+                let own = s.page.store == s.page.data;
+                let default = option_row(ui, look, "Default", own);
+                on(s, default, || {
+                    Msg::Preference(Preference::Store(String::new()))
+                });
+                let choose = option_row(ui, look, "Choose folder…", false);
+                on(s, choose, || Msg::Preference(Preference::ChooseStore));
+            }
+            Setting::ArchiveAfter | Setting::DeleteAfter => {
+                let delete = setting == Setting::DeleteAfter;
+                let chosen = if delete {
+                    p.delete_after
+                } else {
+                    p.archive_after
+                };
+                for days in std::iter::once(0).chain(DAY_CHOICES) {
+                    let label = days_label(days);
+                    let r = ui.key(days, |ui| option_row(ui, look, &label, days == chosen));
+                    on(s, r, || {
+                        Msg::Preference(match (delete, days) {
+                            (false, _) => Preference::ArchiveAfter(days),
+                            (true, 0) => Preference::DeleteAfter(0),
+                            _ => Preference::Ask(Confirmation::DeleteAfter(days)),
+                        })
+                    });
                 }
             }
             Setting::Theme => {

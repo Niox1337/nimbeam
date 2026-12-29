@@ -42,6 +42,12 @@ pub fn sample() -> State {
     s.stage.restore(t);
     s
 }
+/// Saves what is pending and takes in how that ended.
+pub fn keep_now(s: &mut State, dir: &str) {
+    keep(s, dir);
+    finish_saves(dir, None);
+    keep(s, dir)
+}
 pub fn seat(thread: u64) -> Seat {
     Seat {
         thread,
@@ -52,6 +58,7 @@ pub fn prompt(text: &str) -> Prompt {
     Prompt {
         text: text.into(),
         files: vec![],
+        from: None,
     }
 }
 pub fn press(s: &mut State, chord: &str) {

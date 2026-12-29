@@ -25,7 +25,24 @@ pub fn actions(s: &State) -> Vec<Action> {
             Msg::Timeline(TimelineMsg::Question),
         )
     }
+    if !s.import_agents().is_empty() {
+        add(
+            "Import conversation",
+            "square.and.arrow.down",
+            Msg::Import(ImportMsg::Open),
+        )
+    }
+    if !s.in_settings && s.current.is_none() {
+        add("Open folder over SSH", "server", Msg::Host(HostMsg::Open))
+    }
     if !s.in_settings {
+        if !s.composer.field.trim().is_empty() {
+            add(
+                "Save as prompt",
+                "bookmark",
+                Msg::Library(LibraryMsg::Add(s.composer.field.clone())),
+            )
+        }
         add(
             "Settings",
             "gearshape",
@@ -33,6 +50,16 @@ pub fn actions(s: &State) -> Vec<Action> {
         );
         if let Some(i) = s.at() {
             thread_actions(s, i, &mut add)
+        }
+        let folder = s
+            .at()
+            .map_or(s.setup.folder.as_str(), |i| s.stage.threads[i].home());
+        if !folder.is_empty() {
+            add(
+                "Project settings",
+                "gearshape",
+                Msg::Project(ProjectMsg::Open(folder.into())),
+            )
         }
         if s.stage.available.contains(&s.setup.lead()) && has_models(s) && !s.models.open {
             add(
@@ -55,16 +82,31 @@ pub fn actions(s: &State) -> Vec<Action> {
         if s.in_settings && s.page.section == section {
             continue;
         }
+        let msg = Msg::Preference(Preference::Show(section));
+        let settings = if section.is_page() { "" } else { "Settings / " };
         add(
-            &format!("Settings / {}", section.label()),
-            "gearshape",
-            Msg::Preference(Preference::Show(section)),
+            &format!("{settings}{}", section.label()),
+            section.icon(),
+            msg,
         )
     }
     items
 }
 fn thread_actions(s: &State, i: usize, add: &mut impl FnMut(&str, &'static str, Msg)) {
     let t = &s.stage.threads[i];
+    let commands = s
+        .settings
+        .project(t.home())
+        .map_or(&[][..], |p| &p.commands);
+    for c in commands {
+        let name = command_name(c);
+        let mut title = format!("Run {name}");
+        if commands.iter().any(|o| command_name(o) == name && o != c) {
+            title += &format!(", {}", c.command)
+        }
+        let run = Msg::Project(ProjectMsg::Run(t.id, c.clone()));
+        add(&title, "play.fill", run)
+    }
     add("Changes", "plusminus", Msg::Changes);
     add(
         "Jump to prompt",
@@ -89,12 +131,18 @@ fn thread_actions(s: &State, i: usize, add: &mut impl FnMut(&str, &'static str, 
             crate::REVEAL,
             "folder",
             Msg::Read(Read::Open(Destination::Finder)),
+        );
+        add(
+            "Create pull request",
+            "arrow.triangle.merge",
+            Msg::Pull(PullMsg::New),
         )
     }
+    add("Fork", "arrow.triangle.branch", Msg::Fork(t.id, None));
     if !s.stage.busy(t.id) && s.git.thread != Some(t.id) {
         add("Archive thread", "archivebox", Msg::Archive(t.id))
     }
-    if !s.timeline.hidden && timeline(s).0.contains(&i) {
+    if !s.timeline.hidden && timeline(s).contains(&i) {
         add("Rename", "pencil", Msg::Timeline(TimelineMsg::Rename))
     }
     add(

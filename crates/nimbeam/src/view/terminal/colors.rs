@@ -4,12 +4,12 @@ use cpui::Color;
 use winc_pty::protocol::Theme as PtyTheme;
 
 use crate::view::palettes::{
-    ACCENT, BYPASS, CALL, DONE, FAINT, FAULT, HOVER, INK, KEYWORD, LINE, LITERAL, OFF, PAPER,
-    TYPE_NAME, WAIT,
+    ACCENT, BYPASS, CALL, DONE, FAINT, FAULT, HOVER, INK, KEYWORD, LITERAL, OFF, PAPER, TYPE_NAME,
+    WAIT,
 };
 use crate::view::theme::Look;
 
-pub const MINIMUM_CONTRAST: f32 = 3.0;
+pub const MINIMUM_CONTRAST: f32 = 4.5;
 
 // Resolved terminal UI colors derived from the active theme.
 #[derive(Debug, Clone, Copy)]
@@ -44,7 +44,6 @@ impl TerminalPalette {
         let bypass = look.color(BYPASS);
         let faint = look.color(FAINT);
         let hover = look.color(HOVER);
-        let line = look.color(LINE);
         let off = look.color(OFF);
 
         let ansi = if look.dark {
@@ -95,7 +94,7 @@ impl TerminalPalette {
             cursor: accent,
             cursor_text: paper,
             selection: accent.alpha(accent.a * 0.24),
-            selection_inactive: line.alpha(line.a * 0.7),
+            selection_inactive: accent.alpha(accent.a * 0.16),
             accent,
             preedit: ink,
             search_match: wait.alpha(0.28),

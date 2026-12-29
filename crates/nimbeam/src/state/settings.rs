@@ -1,6 +1,7 @@
 use crate::*;
 use nimbeam_core::{
-    Appearance, Mode, Shortcuts, Theme, Thread, archived, delete_archived, restore_archived,
+    Appearance, Mode, PROXY_OFF, Policy, Shortcuts, Sizes, Theme, Thread, archived, choose_store,
+    delete_archived, measure_store, restore_archived, store_in,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -9,28 +10,61 @@ pub enum Section {
     General,
     Appearance,
     Agents,
+    Usage,
+    Prompts,
+    Workflows,
+    Routines,
+    Servers,
+    Phones,
     Notifications,
     Shortcuts,
+    Storage,
     Archive,
     About,
 }
-pub const SECTIONS: [Section; 7] = [
+pub const SECTIONS: [Section; 14] = [
     Section::General,
     Section::Appearance,
     Section::Agents,
+    Section::Prompts,
+    Section::Workflows,
+    Section::Routines,
+    Section::Usage,
+    Section::Servers,
+    Section::Phones,
     Section::Notifications,
     Section::Shortcuts,
+    Section::Storage,
     Section::Archive,
     Section::About,
 ];
 impl Section {
+    /// Whether the section is a page beside the threads, opened from the top of the sidebar.
+    pub fn is_page(self) -> bool {
+        matches!(self, Self::Workflows | Self::Routines | Self::Usage)
+    }
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Workflows => "arrow.triangle.branch",
+            Self::Routines => "clock",
+            Self::Usage => "gauge",
+            _ => "gearshape",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Agents => "Agents",
+            Self::Usage => "Usage",
+            Self::Prompts => "Prompts",
+            Self::Workflows => "Workflows",
+            Self::Routines => "Routines",
+            Self::Servers => "MCP servers",
+            Self::Phones => "Devices",
             Self::Notifications => "Notifications",
             Self::Shortcuts => "Shortcuts",
+            Self::Storage => "Storage",
             Self::Archive => "Archive",
             Self::About => "About",
         }
@@ -49,6 +83,10 @@ pub enum Setting {
     Mode,
     Send,
     Editor,
+    Proxy,
+    Store,
+    ArchiveAfter,
+    DeleteAfter,
     Theme,
     LightTheme,
     DarkTheme,
@@ -63,9 +101,20 @@ pub enum Confirmation {
     /// Archives a conversation whose services still run.
     Archive(u64),
     Quit,
+    /// Quits although conversations could not be saved.
+    Unsaved,
+    /// Moves the conversations to `SettingsPage::target`.
+    Store,
+    /// Deletes archived threads after so many days.
+    DeleteAfter(u64),
     Bypass,
+    Computer,
     Shortcuts,
     ResetAppearance,
+    /// Removes the saved prompt named in the library.
+    Template,
+    /// Removes the open workflow.
+    Workflow,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsWork {
@@ -74,6 +123,9 @@ pub enum SettingsWork {
     Folder,
     Reveal,
     RevealConfig,
+    Store,
+    RevealStore,
+    Sizes,
     Restore(u64),
     Delete(u64),
 }
@@ -89,6 +141,12 @@ pub struct SettingsPage {
     pub archive: Vec<Thread>,
     pub editors: Vec<String>,
     pub data: String,
+    /// The folder with the conversations.
+    pub store: String,
+    /// The folder chosen for them. An empty one is the data folder.
+    pub target: String,
+    /// None while the store is measured.
+    pub sizes: Option<Sizes>,
     pub launch: Option<String>,
     pub last_folder: String,
     pub badged: bool,
@@ -107,6 +165,9 @@ impl Default for SettingsPage {
             archive: Vec::new(),
             editors: Vec::new(),
             data: String::new(),
+            store: String::new(),
+            target: String::new(),
+            sizes: None,
             launch: None,
             last_folder: String::new(),
             badged: true,
@@ -121,8 +182,11 @@ pub enum Preference {
     LastFolder,
     Mode(Mode),
     DisableBypass,
+    DisableComputer,
+    Computer(ComputerWork),
     Send(bool),
     Editor(String),
+    Proxy(String),
     Theme(Theme),
     Size(u64),
     Appearance(Setting, String),
@@ -133,10 +197,17 @@ pub enum Preference {
     Asks,
     Ends,
     Badge,
+    Orchestra(Policy),
+    OrchestraAuto,
     Reveal,
     OpenConfig,
     RevealConfig,
     RestoreConfig,
+    ChooseStore,
+    Store(String),
+    RevealStore,
+    ArchiveAfter(u64),
+    DeleteAfter(u64),
     Restore(u64),
     Ask(Confirmation),
     Confirm(Confirmation),
@@ -144,10 +215,18 @@ pub enum Preference {
 impl State {
     pub fn dismiss_settings(&mut self) {
         self.page.recorder = None;
+        self.servers.edit = None;
+        self.phones.adding = false;
+        self.remotes.adding = None;
+        self.custom.edit = None;
         self.pictures.edit = None;
         self.pictures.choose = false;
         self.page.menu = None;
-        self.page.confirm = None
+        self.page.confirm = None;
+        self.library.edit = None;
+        self.flow.dismiss();
+        self.import = ImportState::default();
+        self.host = HostState::default()
     }
     pub fn show_section(&mut self, section: Section) {
         let same = self.in_settings && self.page.section == section;
@@ -162,17 +241,23 @@ impl State {
             return;
         }
         self.held = None;
+        self.composer.voice = None;
         self.in_settings = true;
         self.page.section = section;
         self.find = section == Section::Agents;
+        self.meters.check_age = section == Section::Usage;
         self.page.archive = Vec::new();
+        self.page.sizes = None;
         self.page.work = match section {
+            Section::Storage => Some(SettingsWork::Sizes),
             Section::Archive => Some(SettingsWork::Load),
             Section::General => Some(SettingsWork::Editors),
             _ => None,
         }
     }
     pub fn defaults(&mut self) {
+        self.project.chosen = false;
+        self.project.mode_chosen = false;
         self.setup.mode = self.settings.prefs.mode.allowed(false);
         self.setup.folder = self.page.launch.take().unwrap_or_else(|| self.new_folder())
     }
@@ -194,6 +279,7 @@ impl State {
 }
 pub fn preference(s: &mut State, action: Preference) {
     let confirm = s.page.confirm;
+    let doomed = s.flow.doomed.take();
     match action {
         Preference::Filter(change) => {
             s.design.field = change;
@@ -211,12 +297,16 @@ pub fn preference(s: &mut State, action: Preference) {
             s.design.first = 0;
             if matches!(
                 setting,
-                Setting::Accent | Setting::InterfaceFont | Setting::TextFont | Setting::CodeFont
+                Setting::Proxy
+                    | Setting::Accent
+                    | Setting::InterfaceFont
+                    | Setting::TextFont
+                    | Setting::CodeFont
             ) {
-                s.design.field = if setting == Setting::Accent {
-                    accent_hex(s)
-                } else {
-                    String::new()
+                s.design.field = match setting {
+                    Setting::Accent => accent_hex(s),
+                    Setting::Proxy if prefs.proxy != PROXY_OFF => prefs.proxy.clone(),
+                    _ => String::new(),
                 };
                 s.focus = Some(Focus::Menu("input"))
             }
@@ -233,12 +323,20 @@ pub fn preference(s: &mut State, action: Preference) {
             }
             s.settings.prefs.mode = mode;
             if s.current.is_none() {
-                s.setup.mode = mode
+                s.setup.mode = mode;
+                s.project.mode_chosen = false;
+                s.switch_defaults(None)
             }
         }
         Preference::DisableBypass => allow_bypass(s, false),
+        Preference::DisableComputer => prefs.computer = false,
+        Preference::Computer(work) => {
+            s.computer.work = Some(work);
+            return;
+        }
         Preference::Send(cmd) => s.settings.send_preset(cmd),
         Preference::Editor(name) => prefs.editor = name,
+        Preference::Proxy(address) => prefs.proxy = address,
         Preference::Theme(theme) => prefs.theme = theme,
         Preference::Appearance(setting, value) => set_appearance(s, setting, value),
         Preference::FontSize(setting, size) => match setting {
@@ -252,11 +350,30 @@ pub fn preference(s: &mut State, action: Preference) {
         Preference::Asks => prefs.notify_asks = !prefs.notify_asks,
         Preference::Ends => prefs.notify_ends = !prefs.notify_ends,
         Preference::Badge => prefs.badge = !prefs.badge,
+        Preference::Orchestra(policy) => {
+            prefs.orchestra = policy;
+            s.stage.policy = policy
+        }
+        Preference::OrchestraAuto => {
+            prefs.orchestra_auto = !prefs.orchestra_auto;
+            s.stage.auto_play = prefs.orchestra_auto
+        }
         Preference::OpenConfig => {
             s.page.config.open = true;
             s.reading.pending = true;
             return;
         }
+        Preference::ChooseStore => {
+            s.page.work = Some(SettingsWork::Store);
+            return;
+        }
+        Preference::Store(folder) => return ask_to_move(s, folder),
+        Preference::RevealStore => {
+            s.page.work = Some(SettingsWork::RevealStore);
+            return;
+        }
+        Preference::ArchiveAfter(days) => prefs.archive_after = days,
+        Preference::DeleteAfter(days) => prefs.delete_after = days,
         Preference::RevealConfig => {
             s.page.work = Some(SettingsWork::RevealConfig);
             return;
@@ -283,6 +400,7 @@ pub fn preference(s: &mut State, action: Preference) {
                 s.naming = None;
                 s.choosing = false;
                 s.page.confirm = Some(what);
+                s.flow.doomed = s.workflow().cloned();
                 s.focus = Some(Focus::Menu("cancel"))
             }
             return;
@@ -293,6 +411,11 @@ pub fn preference(s: &mut State, action: Preference) {
             }
             match what {
                 Confirmation::Bypass => allow_bypass(s, true),
+                Confirmation::Computer => {
+                    prefs.computer = true;
+                    s.computer.work = Some(ComputerWork::Install);
+                    s.save_settings = true
+                }
                 Confirmation::ResetAppearance => {
                     s.settings.appearance = Appearance::default();
                     prefs.theme = Theme::System;
@@ -300,10 +423,39 @@ pub fn preference(s: &mut State, action: Preference) {
                     s.save_settings = true
                 }
                 Confirmation::Quit => s.quit = true,
+                Confirmation::Unsaved => {
+                    s.leave_unsaved = true;
+                    s.quit = true
+                }
+                Confirmation::Store => {
+                    if !saved_document(s) {
+                        return;
+                    }
+                    if !save_all(s, &nimbeam_core::timeline_dir()) {
+                        s.notice = "Some conversations could not be saved.".into();
+                        return;
+                    }
+                    if choose_store(&s.page.target).is_ok() {
+                        s.restart = true;
+                        s.quit = true
+                    } else {
+                        s.notice = "Could not save the new folder.".into()
+                    }
+                }
+                Confirmation::DeleteAfter(days) => {
+                    prefs.delete_after = days;
+                    s.save_settings = true
+                }
                 Confirmation::Archive(id) => archive_thread(s, id),
                 Confirmation::Shortcuts => {
                     s.settings.shortcuts = Shortcuts::default();
                     s.save_settings = true
+                }
+                Confirmation::Template => remove_template(s),
+                Confirmation::Workflow => {
+                    if let Some(w) = doomed {
+                        remove_workflow(s, &w)
+                    }
                 }
                 Confirmation::Delete(id) => s.page.work = Some(SettingsWork::Delete(id)),
             }
@@ -311,6 +463,17 @@ pub fn preference(s: &mut State, action: Preference) {
         }
     }
     s.save_settings = true
+}
+fn ask_to_move(s: &mut State, folder: String) {
+    if folder == s.page.store || folder.is_empty() && s.page.store == s.page.data {
+        return;
+    }
+    s.page.target = if folder == s.page.data {
+        String::new()
+    } else {
+        folder
+    };
+    preference(s, Preference::Ask(Confirmation::Store))
 }
 #[cfg(not(windows))]
 fn installed_editors() -> Vec<String> {
@@ -336,6 +499,7 @@ fn installed_editors() -> Vec<String> {
 pub enum SettingsResult {
     Editors(Vec<String>),
     Load(Vec<Thread>, bool),
+    Sizes(Sizes),
     Restore(Box<Thread>),
     Delete(u64, Option<String>),
     Notice(&'static str),
@@ -359,12 +523,36 @@ pub fn settings_work(
             _ => {}
         }
     }
+    if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("store_folder")
+        && let Some(path) = paths.first().and_then(|p| p.to_str())
+    {
+        match store_in(path) {
+            Ok(folder) => ask_to_move(s, folder),
+            Err(problem) => s.notice = problem.into(),
+        }
+    }
     if let Some(worker) = job {
         match worker.result() {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(_) => s.notice = "Could not finish the folder action.".into(),
             Ok(result) => match result {
                 SettingsResult::Editors(list) => s.page.editors = list,
+                SettingsResult::Sizes(mut sizes) => {
+                    if s.in_settings && s.page.section == Section::Storage {
+                        sizes.threads.retain_mut(|size| {
+                            if size.archived {
+                                return true;
+                            }
+                            let Some(i) = s.stage.find(size.id) else {
+                                return false;
+                            };
+                            size.title.clone_from(&s.stage.threads[i].title);
+                            size.folder = s.stage.threads[i].home().into();
+                            true
+                        });
+                        s.page.sizes = Some(sizes)
+                    }
+                }
                 SettingsResult::Load(list, skipped) => {
                     if s.in_settings && s.page.section == Section::Archive {
                         s.page.archive = list;
@@ -410,6 +598,11 @@ pub fn settings_work(
         ui.show_file_dialog("default_folder", dialog);
         return;
     }
+    if work == SettingsWork::Store {
+        let dialog = FileDialog::open_folder().title("Choose");
+        ui.show_file_dialog("store_folder", dialog);
+        return;
+    }
     let mut thread = None;
     if let SettingsWork::Restore(id) | SettingsWork::Delete(id) = work {
         let Some(t) = s.page.archive.iter().find(|t| t.id == id) else {
@@ -422,7 +615,11 @@ pub fn settings_work(
         thread = Some(t.clone())
     }
     let dir = dir.to_owned();
-    let data = s.page.data.clone();
+    let data = if work == SettingsWork::RevealStore {
+        s.page.store.clone()
+    } else {
+        s.page.data.clone()
+    };
     let result = Worker::start(notify, move || {
         use SettingsResult::*;
         match work {
@@ -436,7 +633,8 @@ pub fn settings_work(
             } else {
                 "Could not reveal config.json."
             }),
-            SettingsWork::Reveal => {
+            SettingsWork::Sizes => Sizes(measure_store(&dir)),
+            SettingsWork::Reveal | SettingsWork::RevealStore => {
                 Notice(if std::fs::create_dir_all(&data).is_ok() && reveal(&data) {
                     ""
                 } else {
@@ -459,7 +657,7 @@ pub fn settings_work(
                     Notice("Could not delete this thread.")
                 }
             }
-            SettingsWork::Folder => Notice(""),
+            SettingsWork::Folder | SettingsWork::Store => Notice(""),
         }
     });
     match result {

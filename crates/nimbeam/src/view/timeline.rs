@@ -1,20 +1,30 @@
 use super::{
     search::search_box,
     theme::{Face, caption},
-    thread_menu::{away_group, thread_buttons, thread_mark, thread_menu, thread_name, undo_pill},
+    thread_menu::{
+        away_group, mark_name, thread_buttons, thread_mark, thread_menu, thread_name, undo_pill,
+    },
     widgets::*,
 };
 use crate::*;
-use cpui::{Key, Rect, Response, Ui};
+use cpui::{Align, Key, Rect, Response, Side, Ui};
 
+const THREAD_LEFT: f32 = 32.;
+const INDENT: f32 = 14.;
+const MAX_INDENT: usize = 3;
+type Guides = [bool; MAX_INDENT + 1];
 const SIDEBAR_GAP: f32 = 2.;
 
 #[derive(Clone, Copy)]
 enum SidebarItem {
-    Thread(usize),
+    Thread(ThreadRow, Guides),
     Folder(usize),
     Away(bool, usize),
     Pins,
+    /// A computer that this one controls.
+    Computer(usize),
+    /// A thread of a computer.
+    Remote(usize, usize),
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -23,14 +33,19 @@ enum SidebarKey {
     Folder(u64),
     Thread(u64),
     Away(bool),
+    Computer(usize),
+    Remote(usize, u64),
 }
 
 #[derive(Clone, Copy)]
 struct SidebarRow {
     item: SidebarItem,
     key: SidebarKey,
-    separated: bool,
+    pinned: bool,
 }
+
+/// The pinned thread that is being dragged.
+struct DraggedPin(u64);
 
 impl SidebarRow {
     fn focusable(self) -> bool {
@@ -39,49 +54,39 @@ impl SidebarRow {
 }
 
 fn sidebar_items(s: &State) -> Vec<SidebarRow> {
-    let (rows, waiting, pins, grouped) = thread_order(s);
+    let (rows, pins) = thread_order(s);
     let mut list = Vec::with_capacity(s.stage.threads.len() + 8);
-    let mut folded = false;
-    for (k, &i) in rows.iter().enumerate() {
-        let mut separated = false;
-        if k == waiting {
-            separated = k > 0;
-            if pins > 0 {
-                let item = SidebarItem::Pins;
-                list.push(SidebarRow {
-                    item,
-                    key: SidebarKey::Pins,
-                    separated,
-                });
-                separated = false;
+    let mut push = |item, key, pinned| list.push(SidebarRow { item, key, pinned });
+    if pins > 0 {
+        push(SidebarItem::Pins, SidebarKey::Pins, false)
+    }
+    for (k, &row) in rows.iter().enumerate() {
+        let i = row.i;
+        let t = &s.stage.threads[i];
+        if k >= pins {
+            if k == pins || t.home() != s.stage.threads[rows[k - 1].i].home() {
+                push(SidebarItem::Folder(i), SidebarKey::Folder(t.id), false)
+            }
+            if !row.shown {
+                continue;
             }
         }
-        if k >= waiting + pins {
-            if grouped {
-                let path = s.stage.threads[i].home();
-                if k == waiting + pins || path != s.stage.threads[rows[k - 1]].home() {
-                    let key = SidebarKey::Folder(s.stage.threads[i].id);
-                    list.push(SidebarRow {
-                        item: SidebarItem::Folder(i),
-                        key,
-                        separated,
-                    });
-                    separated = false;
-                    folded = s.settings.prefs.folded.iter().any(|p| p == path);
-                }
-                if folded {
-                    continue;
-                }
-            } else if pins > 0 && k == waiting + pins {
-                separated = true;
+        push(
+            SidebarItem::Thread(row, Guides::default()),
+            SidebarKey::Thread(t.id),
+            k < pins,
+        )
+    }
+    // Trace each line back from the last child to its parent's chevron.
+    let mut lines = Guides::default();
+    for item in list.iter_mut().rev() {
+        if let SidebarItem::Thread(row, below) = &mut item.item {
+            *below = lines;
+            lines[row.depth.min(MAX_INDENT + 1)..].fill(false);
+            if row.depth > 0 {
+                lines[(row.depth - 1).min(MAX_INDENT)] = true;
             }
         }
-        let key = SidebarKey::Thread(s.stage.threads[i].id);
-        list.push(SidebarRow {
-            item: SidebarItem::Thread(i),
-            key,
-            separated,
-        });
     }
     for snoozed in [true, false] {
         let away = away_rows(s, snoozed);
@@ -92,18 +97,34 @@ fn sidebar_items(s: &State) -> Vec<SidebarRow> {
         list.push(SidebarRow {
             item,
             key: SidebarKey::Away(snoozed),
-            separated: false,
+            pinned: false,
         });
         if snoozed && s.inbox.snoozed || !snoozed && s.inbox.settled {
             for i in away {
                 let key = SidebarKey::Thread(s.stage.threads[i].id);
                 list.push(SidebarRow {
-                    item: SidebarItem::Thread(i),
+                    item: SidebarItem::Thread(ThreadRow::plain(i), Guides::default()),
                     key,
-                    separated: false,
+                    pinned: false,
                 });
             }
         }
+    }
+    for (c, computer) in s.remotes.list.iter().enumerate() {
+        list.push(SidebarRow {
+            item: SidebarItem::Computer(c),
+            key: SidebarKey::Computer(c),
+            pinned: false,
+        });
+        if s.remotes.folded.contains(&computer.computer) {
+            continue;
+        }
+        let rows = computer.session.rows.iter().enumerate();
+        list.extend(rows.map(|(k, row)| SidebarRow {
+            item: SidebarItem::Remote(c, k),
+            key: SidebarKey::Remote(c, row.id),
+            pinned: false,
+        }))
     }
     list
 }
@@ -125,12 +146,17 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.column()
         .w(s.sidebar_width())
         .h_fill()
-        .bg(sidebar_paper(s, look))
         .p(10)
-        .pt(13)
+        .pt(0)
         .gap(8)
         .children(|ui| {
             sidebar_header(ui, s, look);
+            sidebar_pages(ui, s, look);
+            if items.is_empty() {
+                ui.row().w_fill().px(8).py(look.spacing(8.)).children(|ui| {
+                    caption(ui, look, "No threads yet", 12., Face::Regular, SOFT);
+                });
+            }
             let list = ui
                 .list(items.len())
                 .fill()
@@ -143,15 +169,9 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         .h_fill()
                         .pb(SIDEBAR_GAP)
                         .children(|ui| {
-                            if row.separated {
-                                ui.row().w_fill().h(1).px(8).children(|ui| {
-                                    ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
-                                });
-                            }
-                            let inner_h = if row.separated { item_h - 1. } else { item_h };
                             let out = match row.item {
                                 SidebarItem::Pins => {
-                                    pins_heading(ui, look, inner_h);
+                                    pins_heading(ui, look, item_h);
                                     RowOutcome::default()
                                 }
                                 SidebarItem::Folder(i) => folder_row(
@@ -160,20 +180,25 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                                     look,
                                     s.stage.threads[i].home(),
                                     row.key,
-                                    inner_h,
+                                    item_h,
                                 ),
-                                SidebarItem::Thread(i) => {
-                                    let id = s.stage.threads[i].id;
+                                SidebarItem::Thread(thread, below) => {
+                                    let id = s.stage.threads[thread.i].id;
+                                    guides(ui, look, thread, below, item_h);
                                     revealed_in_view |= reveal_id == Some(id);
-                                    let out = thread_row(ui, s, look, i, row.key, inner_h);
+                                    let out = thread_row(ui, s, look, thread, row.key, item_h);
                                     if s.timeline.menu == Some(id) {
                                         menu_rect = Some(out.rect);
                                     }
                                     out
                                 }
+                                SidebarItem::Computer(c) => {
+                                    computer_row(ui, s, look, c, row.key, item_h)
+                                }
+                                SidebarItem::Remote(c, k) => remote_row(ui, s, look, c, k, item_h),
                                 SidebarItem::Away(snoozed, count) => {
                                     let (main, rect) =
-                                        away_group(ui, s, look, snoozed, count, inner_h);
+                                        away_group(ui, s, look, snoozed, count, item_h);
                                     RowOutcome {
                                         focused: main.is_some_and(|r| r.focused()),
                                         main,
@@ -181,6 +206,16 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                                     }
                                 }
                             };
+                            if row.pinned
+                                && let (Some(main), SidebarKey::Thread(id)) = (&out.main, row.key)
+                            {
+                                let held = ui.drag_source(main, || DraggedPin(id));
+                                if let Some((DraggedPin(from), after)) =
+                                    landing(ui, look, main, held, false)
+                                {
+                                    s.send(Msg::Timeline(TimelineMsg::Arrange(from, id, after)));
+                                }
+                            }
                             if let Some(main) = out.main
                                 && pending_focus == Some(row.key)
                             {
@@ -192,6 +227,23 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                             }
                         });
                 });
+
+            let dragged = ui.drag_payload().map(|pin: &DraggedPin| pin.0);
+            if let Some(i) = dragged.and_then(|id| s.stage.find(id)) {
+                ui.drag_preview(|ui| {
+                    let title = &s.stage.threads[i].title;
+                    ui.row()
+                        .max_w(s.sidebar_width())
+                        .px(4)
+                        .py(2)
+                        .gap(8)
+                        .items_center()
+                        .children(|ui| {
+                            face(ui, s, look, s.stage.threads[i].conductor, 16.);
+                            caption(ui, look, title, 13., Face::Regular, INK);
+                        });
+                });
+            }
 
             if list.hovered() && s.held.is_none() {
                 s.send(Msg::HoldTimeline(true));
@@ -210,13 +262,13 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
             if let Some(id) = reveal_id
                 && !revealed_in_view
-                && let Some(target) = thread_position(&items, s, id)
+                && let Some(target) = thread_position(&items, id)
             {
                 ui.scroll_to_row(&list, target);
             }
             if let Some(id) = s.timeline.menu {
                 if menu_rect.is_none()
-                    && let Some(target) = thread_position(&items, s, id)
+                    && let Some(target) = thread_position(&items, id)
                 {
                     ui.scroll_to_row(&list, target);
                 }
@@ -229,22 +281,77 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
 fn sidebar_header(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.row()
         .w_fill()
-        .items_center()
+        .h(45)
+        .items_end()
         .justify_end()
         .pr(2)
         .pb(6)
+        .drag_window()
         .children(|ui| {
             let r = icon_button(ui, look, "magnifyingglass", "Search threads");
             on(s, r, || Msg::Timeline(TimelineMsg::Search));
-            let r = icon_button(ui, look, "square.and.pencil", "New thread");
-            on(s, r, || Msg::New);
         });
+}
+
+/// A new thread and the pages beside the threads.
+fn sidebar_pages(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    ui.column().w_fill().gap(SIDEBAR_GAP).children(|ui| {
+        let keys = shortcut(s, "New thread");
+        let r = page_row(
+            ui,
+            look,
+            "square.and.pencil",
+            "New thread",
+            &keys,
+            s.current.is_none() && s.remote().is_none() && !s.in_settings,
+        );
+        on(s, r, || Msg::New);
+        for section in SECTIONS.into_iter().filter(|s| s.is_page()) {
+            let open = s.in_settings && s.page.section == section;
+            let r = page_row(ui, look, section.icon(), section.label(), "", open);
+            on(s, r, || {
+                if open {
+                    Msg::Settings(false)
+                } else {
+                    Msg::Preference(Preference::Show(section))
+                }
+            })
+        }
+    })
+}
+
+fn page_row(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    icon: &str,
+    label: &str,
+    keys: &str,
+    open: bool,
+) -> Response {
+    let height = look.spacing(30.).max(28.);
+    ui.key(label, |ui| {
+        let row = menu_item(ui, look, open, 8.).w_fill().h(height).gap(8);
+        row.children(|ui| {
+            let mark = ui.row().size(16, 16).center();
+            mark.children(|ui| symbol(ui, look, icon, 14., SOFT));
+            caption(ui, look, label, 13., Face::Regular, INK).w_fill();
+            if !keys.is_empty() {
+                caption(ui, look, keys, 12., Face::Regular, FAINT);
+            }
+            action(ui, label, open, height)
+        })
+    })
 }
 
 fn sidebar_footer(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.row().w_fill().h(26).items_center().children(|ui| {
-        let r = icon_button(ui, look, "gearshape", "Settings");
-        on(s, r, || Msg::Preference(Preference::Show(s.page.section)));
+        let r = ui
+            .row()
+            .pl(2)
+            .children(|ui| icon_button(ui, look, "gearshape", "Settings"));
+        on(s, r, || {
+            Msg::Preference(Preference::Show(s.settings_section()))
+        });
         ui.spacer();
         if let Some(item) = s.inbox.undo {
             undo_pill(ui, s, look, item);
@@ -257,9 +364,11 @@ fn pins_heading(ui: &mut Ui<'_>, look: &Look, height: f32) {
         .w_fill()
         .h(height)
         .px(8)
+        .gap(8)
         .items_center()
         .children(|ui| {
-            caption(ui, look, "Pinned", 12., Face::Medium, SOFT)
+            lead_mark(ui, |ui| symbol(ui, look, "pin", 13., SOFT));
+            caption(ui, look, "Pinned", 13., Face::Medium, SOFT)
                 .aria_role(cpui::accesskit::Role::Heading);
         });
 }
@@ -307,7 +416,7 @@ pub fn timeline_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         search_box(ui, s, look);
         return;
     }
-    if (s.timeline.hidden || s.in_settings)
+    if !s.lists_threads()
         && let Some(id) = s.timeline.menu
     {
         thread_menu(ui, s, look, id, None);
@@ -321,10 +430,8 @@ struct RowOutcome {
     rect: Rect,
 }
 
-fn thread_position(items: &[SidebarRow], s: &State, id: u64) -> Option<usize> {
-    items
-        .iter()
-        .position(|r| matches!(r.item, SidebarItem::Thread(i) if s.stage.threads[i].id == id))
+fn thread_position(items: &[SidebarRow], id: u64) -> Option<usize> {
+    items.iter().position(|r| r.key == SidebarKey::Thread(id))
 }
 
 fn adjacent_focusable(items: &[SidebarRow], from: usize, step: isize) -> Option<usize> {
@@ -348,7 +455,7 @@ fn folder_row(
 ) -> RowOutcome {
     let folded = s.settings.prefs.folded.iter().any(|p| p == path);
     let draft = s.has_draft(path);
-    let name = folder_name(path);
+    let name = project_name(&s.settings, path);
     let click_label = if folded {
         format!("Expand {path}")
     } else {
@@ -357,36 +464,44 @@ fn folder_row(
     let prev_show = ui.local(("folder_show", key), || false);
     let mut main_r = None;
     let mut btn_focused = false;
-    let (_, row_r) = menu_item(ui, look, false, 4.)
+    let (_, row_r) = menu_item(ui, look, false, 0.)
         .w_fill()
         .h(height)
-        .gap(5)
+        .pl(8)
+        .pr(4)
+        .gap(8)
         .children_with_response(|ui| {
             let r = action(ui, &click_label, false, height);
             on(s, r, || Msg::Timeline(TimelineMsg::Fold(path.to_owned())));
             let show = prev_show || r.focused();
             main_r = Some(r);
-            let arrow = if folded {
-                "chevron.right"
+            let icon = if nimbeam_core::is_remote(path) {
+                "server"
+            } else if folded {
+                "folder"
             } else {
-                "chevron.down"
+                "folder.open"
             };
-            ui.row()
-                .w(16)
-                .center()
-                .children(|ui| symbol(ui, look, arrow, 9., FAINT));
-            caption(ui, look, name, 12., Face::Medium, SOFT).w_fill();
-            ui.row().w(14).center().children(|ui| {
-                if draft {
-                    symbol(ui, look, "pencil", 11., FAINT);
-                }
-            });
+            let mark = ui.row().size(16, 16).center();
+            mark.children(|ui| symbol(ui, look, icon, 14., SOFT));
+            caption(ui, look, &name, 13., Face::Medium, SOFT).w_fill();
             if show {
-                let b = icon_button(ui, look, "plus", &format!("New thread in {name}"));
+                hint_at(
+                    ui,
+                    look,
+                    &r,
+                    &nimbeam_core::shown_folder(path),
+                    Side::Right,
+                    Align::Center,
+                );
+                let b = icon_button(ui, look, "gearshape", &format!("Settings of {name}"));
                 btn_focused = b.focused();
+                on(s, b, || Msg::Project(ProjectMsg::Open(path.to_owned())));
+                let b = icon_button(ui, look, "plus", &format!("New thread in {name}"));
+                btn_focused |= b.focused();
                 on(s, b, || Msg::Timeline(TimelineMsg::Start(path.to_owned())));
-            } else {
-                ui.row().size(28, 1).children(|_| {});
+            } else if draft {
+                lead_mark(ui, |ui| symbol(ui, look, "pencil", 11., FAINT));
             }
         });
     let focused = main_r.is_some_and(|r| r.focused()) || btn_focused;
@@ -402,29 +517,168 @@ fn folder_row(
     }
 }
 
+/// A computer that this one controls, over its threads.
+fn computer_row(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    c: usize,
+    key: SidebarKey,
+    height: f32,
+) -> RowOutcome {
+    let remote = &s.remotes.list[c];
+    let up = remote.session.up();
+    let verb = if s.remotes.folded.contains(&remote.computer) {
+        "Expand"
+    } else {
+        "Collapse"
+    };
+    let state = if up { "Connected" } else { "Not connected" };
+    let shown = ui.local(("computer_show", key), || false);
+    let (mut main, mut focused) = (None, false);
+    let row = menu_item(ui, look, false, 0.).w_fill().h(height);
+    let (_, area) = row.pl(8).pr(4).gap(8).children_with_response(|ui| {
+        let label = format!("{verb} {}, {state}", remote.name);
+        let r = action(ui, &label, false, height);
+        hint_at(ui, look, &r, state, Side::Right, Align::Center);
+        on(s, r, || {
+            Msg::Remotes(RemotesMsg::Fold(remote.computer.clone()))
+        });
+        focused = r.focused();
+        main = Some(r);
+        let tone = if up { SOFT } else { FAINT };
+        let mark = ui.row().size(16, 16).center();
+        mark.children(|ui| symbol(ui, look, "desktop", 14., tone));
+        caption(ui, look, &remote.name, 13., Face::Medium, tone).w_fill();
+        if up && (shown || focused) {
+            let r = icon_button(ui, look, "plus", &format!("New thread on {}", remote.name));
+            focused |= r.focused();
+            on(s, r, || {
+                Msg::Remotes(RemotesMsg::Open(remote.computer.clone(), None))
+            })
+        } else if !up {
+            ui.row()
+                .w(28)
+                .center()
+                .children(|ui| dot(ui, look, OFF, 6.))
+        }
+    });
+    let show = area.hovered() || focused;
+    if show != shown {
+        ui.local_mut(("computer_show", key), || false, |slot| *slot = show);
+        ui.request_repaint();
+    }
+    RowOutcome {
+        main,
+        focused,
+        rect: area.rect(),
+    }
+}
+
+fn remote_row(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    c: usize,
+    k: usize,
+    height: f32,
+) -> RowOutcome {
+    let remote = &s.remotes.list[c];
+    let row = &remote.session.rows[k];
+    let open = s.remote() == Some(c) && remote.session.thread() == Some(row.id);
+    let tone = if remote.session.up() { INK } else { SOFT };
+    let line = menu_item(ui, look, open, 0.).w_fill().h(height);
+    let line = line.pl(THREAD_LEFT).pr(8).gap(8);
+    let (main, area) = line.children_with_response(|ui| {
+        let mut label = row.title.clone();
+        let status = match row.status {
+            nimbeam_link::Status::Working => "Working",
+            nimbeam_link::Status::Asks => "Waiting for an answer",
+            nimbeam_link::Status::Unread if !open => "Unread",
+            nimbeam_link::Status::Failed => "Failed",
+            _ => "",
+        };
+        if !status.is_empty() {
+            label.push_str(", ");
+            label.push_str(status);
+        }
+        if !row.note.is_empty() && row.note != status {
+            label.push_str(", ");
+            label.push_str(&row.note);
+        }
+        let r = action(ui, &label, open, height);
+        hint_at(ui, look, &r, &label, Side::Right, Align::Center);
+        on(s, r, || {
+            Msg::Remotes(RemotesMsg::Open(remote.computer.clone(), Some(row.id)))
+        });
+        super::remote::logo(ui, look, &row.logo, &row.agent, 16.);
+        let weight = if open { Face::Medium } else { Face::Regular };
+        caption(ui, look, &row.title, 13., weight, tone).w_fill();
+        if row.status != nimbeam_link::Status::Idle
+            && !(open && row.status == nimbeam_link::Status::Unread)
+        {
+            lead_mark(ui, |ui| super::remote::state_mark(ui, look, row.status));
+        }
+        r
+    });
+    RowOutcome {
+        focused: main.focused(),
+        main: Some(main),
+        rect: area.rect(),
+    }
+}
+
+fn guides(ui: &mut Ui<'_>, look: &Look, row: ThreadRow, below: Guides, height: f32) {
+    let width = 1. / ui.scale_factor();
+    let mid = height / 2.;
+    for (level, continues) in below.into_iter().enumerate() {
+        let incoming =
+            row.depth > level && (continues || level + 1 == row.depth.min(MAX_INDENT + 1));
+        if !incoming && !continues {
+            continue;
+        }
+        let x = pixel(ui, THREAD_LEFT - 10. + INDENT * level as f32);
+        let arrow = row.children > 0 && level == row.depth.min(MAX_INDENT);
+        let mut line = |top, end| {
+            ui.row()
+                .absolute()
+                .left(x)
+                .top(top)
+                .w(width)
+                .h(end - top)
+                .bg(look.color(LINE))
+                .children(|_| {});
+        };
+        if incoming && continues && !arrow {
+            line(0., height + SIDEBAR_GAP);
+        } else {
+            if incoming {
+                line(0., if arrow { mid - 7. } else { mid });
+            }
+            if continues {
+                line(if arrow { mid + 7. } else { mid }, height + SIDEBAR_GAP);
+            }
+        }
+    }
+}
+
 fn thread_row(
     ui: &mut Ui<'_>,
     s: &State,
     look: &Look,
-    i: usize,
+    row: ThreadRow,
     key: SidebarKey,
     height: f32,
 ) -> RowOutcome {
+    let i = row.i;
     let t = &s.stage.threads[i];
     let id = t.id;
-    let on_row = s.current == Some(id);
-    let busy = s.stage.busy(id);
+    let on_row = s.current == Some(id) && !s.in_settings;
+    let left = THREAD_LEFT + INDENT * row.depth.min(MAX_INDENT) as f32;
+    let weight = if on_row { Face::Medium } else { Face::Regular };
+    let text = s.sidebar_width() - 20. - left - 24. - 4.;
+    let busy = s.stage.busy(id) || s.project.preparing(id);
     let when = s.inbox.labels.get(&id).map(String::as_str).unwrap_or("");
-    let room = s.sidebar_width() - 20. - 12. - 72. - 24.;
-    let two = ui
-        .font_system()
-        .measure(look.font(13., Face::Regular, false), &t.title)
-        <= room
-        && (when.is_empty()
-            || ui
-                .font_system()
-                .measure(look.font(11., Face::Regular, false), when)
-                <= room);
     let prev_show = ui.local(("thread_show", key), || false);
     let mut main_r = None;
     let mut btn_focused = false;
@@ -432,7 +686,7 @@ fn thread_row(
     let (_, row_r) = menu_item(ui, look, on_row, 0.)
         .w_fill()
         .h(height)
-        .pl(8)
+        .pl(left)
         .pr(4)
         .gap(8)
         .children_with_response(|ui| {
@@ -440,25 +694,85 @@ fn thread_row(
                 thread_name(ui, s, look, id);
                 return;
             }
-            let click_label = if when.is_empty() {
-                t.title.clone()
-            } else {
-                format!("{}, wakes {when}", t.title)
+            let cues = !t.cues.is_empty();
+            let status = mark_name(s, id, busy, cues);
+            let mut click_label = match row.parent {
+                Some(p) => std::borrow::Cow::Owned(format!(
+                    "{}, fork of {}",
+                    t.title, s.stage.threads[p].title
+                )),
+                None => std::borrow::Cow::Borrowed(t.title.as_str()),
             };
+            if !status.is_empty() {
+                click_label += ", ";
+                click_label += status;
+            }
+            if !when.is_empty() {
+                click_label += ", wakes ";
+                click_label += when;
+            }
             let r = action(ui, &click_label, on_row, height);
+            let show =
+                (prev_show || r.focused() || s.timeline.menu == Some(id)) && !ui.is_dragging();
+            let two = show
+                && !(row.folded && row.children > 0)
+                && ui
+                    .font_system()
+                    .measure(look.font(13., weight, false), &t.title)
+                    <= text - 72.
+                && (when.is_empty()
+                    || ui
+                        .font_system()
+                        .measure(look.font(11., Face::Regular, false), when)
+                        <= text - 72.);
+            let cut = show && !two;
+            let hint = match (cut, status.is_empty()) {
+                (true, true) => t.title.as_str(),
+                (true, false) => &format!("{}, {status}", t.title),
+                (false, _) => status,
+            };
+            if !hint.is_empty() {
+                hint_at(ui, look, &r, hint, Side::Right, Align::Center);
+            }
             on(s, r, || Msg::Open(id));
             claim(ui, s, &r, Focus::Thread(id, false));
-            if r.focused() && pressed(ui, s, "menu_expand") {
+            if row.children > 0 {
+                let verb = if row.folded { "Expand" } else { "Collapse" };
+                let label = format!("{verb} forks of {}", t.title);
+                let b = ui
+                    .row()
+                    .absolute()
+                    .left(left - 18.)
+                    .top((height - 24.) / 2.)
+                    .size(16, 24)
+                    .center()
+                    .children(|ui| {
+                        symbol(ui, look, super::steps::fold_mark(!row.folded), 9., FAINT);
+                        action(ui, &label, false, 24.)
+                    });
+                btn_focused = b.focused();
+                let arrow = if row.folded { Key::Right } else { Key::Left };
+                let pressed = (r.focused() || btn_focused) && ui.take_key(arrow);
+                if b.clicked() || pressed {
+                    s.send(Msg::Timeline(TimelineMsg::FoldThread(id)));
+                    if pressed {
+                        s.send(Msg::MoveFocus(Focus::Thread(id, false)));
+                    }
+                }
+            }
+            if r.focused() && !(row.children > 0 && row.folded) && pressed(ui, s, "menu_expand") {
                 s.send(Msg::Timeline(TimelineMsg::More(id)));
             }
-            let show = prev_show || r.focused() || s.timeline.menu == Some(id);
             main_r = Some(r);
 
+            let away = t.inbox.place != nimbeam_core::Place::Active;
+            let logo = ui.row().opacity(if away { 0.5 } else { 1. });
+            logo.children(|ui| face(ui, s, look, t.conductor, 16.));
             if when.is_empty() {
-                caption(ui, look, &t.title, 13., Face::Regular, INK).w_fill();
+                caption(ui, look, &t.title, 13., weight, INK).w_fill();
             } else {
                 ui.column().w_fill().children(|ui| {
-                    caption(ui, look, &t.title, 13., Face::Regular, INK)
+                    caption(ui, look, &t.title, 13., weight, INK)
                         .w_fill()
                         .line_height(16);
                     caption(ui, look, when, 11., Face::Regular, SOFT)
@@ -466,8 +780,19 @@ fn thread_row(
                         .line_height(14);
                 });
             }
-            thread_mark(ui, s, look, id, busy, !t.cues.is_empty());
-            btn_focused = thread_buttons(ui, s, look, i, show, two);
+            if row.children > 0 && row.folded {
+                let count = row.children.to_string();
+                ui.row().min_w(16).center().children(|ui| {
+                    digits(ui, look, &count, 12., Face::Regular, SOFT);
+                });
+            }
+            if show {
+                btn_focused |= thread_buttons(ui, s, look, i, two)
+            } else if !status.is_empty() {
+                ui.row()
+                    .pr(4)
+                    .children(|ui| lead_mark(ui, |ui| thread_mark(ui, s, look, id, busy, cues)))
+            }
         });
 
     if row_r.secondary_clicked() || main_r.is_some_and(|r| r.secondary_clicked()) {

@@ -15,20 +15,21 @@ use winc_pty::protocol::{Modes, Size};
 use self::colors::{MINIMUM_CONTRAST, TerminalPalette};
 use self::grid::{Colors, GridFont, draw_cursor, draw_line, draw_preedit, width_at};
 use self::input::{TERMINAL_KEYS, handle_grid_input};
-use super::palettes::{FAINT, INK, LINE, PAPER, SOFT};
-use super::theme::{Face, Look, caption};
-use super::widgets::{action as overlay_action, icon_button, menu_item};
+use super::palettes::{ACCENT, FAULT, INK, LINE, MIST, PAPER, SOFT};
+use super::theme::{Face, Look, caption, ink};
+use super::widgets::{
+    action as overlay_action, corner, hint_label, icon_button, landing, menu_item, pixel, slide,
+};
 use crate::terminal::Terminals;
 use crate::terminal::tab::{Point, TabEnd, TermTab};
 
 // CustomArea tag passed to App::paint for the terminal grid.
 pub const GRID_TAG: u32 = 0x5445_524D;
 
-const HEADER_H: f32 = 30.0;
-const PAD_X: f32 = 10.0;
+const HEADER_H: f32 = 34.0;
+const PAD_X: f32 = 12.0;
 const PAD_BOTTOM: f32 = 6.0;
 const MIN_PANEL_H: f32 = 96.0;
-const MIN_ABOVE_H: f32 = 140.0;
 
 // File target activated by a command-click on a path inside terminal output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +155,9 @@ fn grid_size(area: Rect, cell: f32, line_height: f32, scale: f32) -> (Size, f32)
     )
 }
 
+/// The id of the tab that is being dragged.
+struct DraggedTab(u16);
+
 #[derive(Clone, Copy, Default)]
 struct ResizeDrag {
     dragging: bool,
@@ -162,14 +166,18 @@ struct ResizeDrag {
 }
 
 // Declares the bottom terminal panel for the active conversation and returns user link actions.
+// The panel leaves the height `above` free.
 pub fn panel(
     ui: &mut Ui<'_>,
     look: &Look,
     terminals: &mut Terminals,
     conversation: u64,
+    above: f32,
 ) -> TerminalAction {
     let mut action = TerminalAction::default();
-    if !terminals.is_open(conversation) {
+    let open = terminals.is_open(conversation);
+    let shown = slide(ui, ("terminal_height", conversation), open);
+    if !open && shown == 0. {
         return action;
     }
 
@@ -188,8 +196,10 @@ pub fn panel(
     }
 
     let (_, win_h) = ui.window_size();
-    let max_h = (win_h - MIN_ABOVE_H).max(MIN_PANEL_H);
-    let panel_h = terminals.height().clamp(MIN_PANEL_H, max_h);
+    let max_h = (win_h - above - look.spacing(72.)).max(MIN_PANEL_H);
+    let panel_h = pixel(ui, terminals.height().clamp(MIN_PANEL_H, max_h));
+    // Only the visible height takes space above the bottom edge of the sheet.
+    let hidden = pixel(ui, panel_h * (1. - shown));
 
     let mut resize = ui.local(("term_resize", conversation), ResizeDrag::default);
     let font = code_font(look);
@@ -200,6 +210,8 @@ pub fn panel(
     ui.column()
         .w_fill()
         .h(panel_h)
+        .mb(-hidden)
+        .disabled(!open)
         .bg(palette.bg)
         .children(|ui| {
             // Draggable top resize handle over the 1px panel divider.
@@ -237,6 +249,8 @@ pub fn panel(
             }
 
             draw_header(ui, look, terminals, conversation);
+            ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
+            ui.row().w_fill().h(look.spacing(6.)).children(|_| {});
 
             let area = ui
                 .custom_area(GRID_TAG, Sizing::FILL, Sizing::FILL)
@@ -249,6 +263,21 @@ pub fn panel(
                 .aria_label("Terminal")
                 .response();
 
+            if terminals.active_tab(conversation).is_none() {
+                let line = ui.row().absolute().top(HEADER_H + 20.).left(PAD_X);
+                line.right(PAD_X).gap(6).children(|ui| {
+                    let message = if let Some(error) = &terminals.error {
+                        super::widgets::symbol(ui, look, "exclamationmark.circle.fill", 14., FAULT);
+                        error.as_str()
+                    } else {
+                        "Starting terminal…"
+                    };
+                    ink(ui, look, message, 13., Face::Regular, SOFT, false).w_fill();
+                });
+            }
+            if !open {
+                return;
+            }
             if std::mem::take(&mut terminals.take_focus) {
                 ui.focus(&area)
             }
@@ -264,6 +293,26 @@ pub fn panel(
                 handle_grid_input(ui, terminals, conversation, &area, &geom, &mut action);
             }
 
+            if let Some(tab) = terminals.active_tab(conversation)
+                && (tab.ended.is_some() || terminals.crashed)
+            {
+                let mut msg = match tab.ended {
+                    Some(TabEnd::Exited(code)) => format!("Process exited with code {code}."),
+                    _ => "Terminal disconnected.".into(),
+                };
+                if terminals.can_restart(tab) {
+                    msg.push_str(" Press Enter to restart.")
+                }
+                ui.row()
+                    .w_fill()
+                    .h(24)
+                    .px(PAD_X)
+                    .items_center()
+                    .bg(look.color(MIST))
+                    .children(|ui| {
+                        caption(ui, look, &msg, 12., Face::Regular, SOFT).w_fill();
+                    });
+            }
             if terminals
                 .find
                 .as_ref()
@@ -293,63 +342,99 @@ pub fn panel(
 }
 
 fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversation: u64) {
-    let tab_labels: Vec<(usize, String, bool)> = terminals
-        .group(conversation)
-        .map(|g| {
-            g.tabs
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (i, t.label().to_owned(), i == g.active))
-                .collect()
-        })
-        .unwrap_or_default();
-    let service = terminals
-        .active_tab(conversation)
-        .is_some_and(|tab| tab.service.is_some());
-    let folder = terminals
-        .group(conversation)
-        .map(|g| g.folder.clone())
-        .unwrap_or_default();
-
+    let Some(group) = terminals.group(conversation) else {
+        return;
+    };
+    let active = group.active_tab().map(|t| t.id);
+    let reveal = ui.local_mut(
+        ("visible_tab", conversation),
+        || None,
+        |last| std::mem::replace(last, active) != active,
+    );
+    let mut copy = false;
     let mut select_idx = None;
     let mut close_idx = None;
+    let mut moved = None;
     let mut create_tab = false;
     let mut hide_panel = false;
 
     ui.row()
         .w_fill()
         .h(HEADER_H)
+        .bg(look.color(MIST))
         .px(8)
         .gap(4)
         .items_center()
         .children(|ui| {
-            if tab_labels.len() >= 2 || service {
-                for (i, label, active) in &tab_labels {
-                    ui.key(("term_tab", *i), |ui| {
-                        let r = menu_item(ui, look, *active, 8.0)
-                            .h(24)
-                            .w(Sizing::Fit)
-                            .max_w(160)
-                            .children(|ui| {
-                                caption(
-                                    ui,
-                                    look,
-                                    label,
-                                    12.0,
-                                    if *active { Face::Medium } else { Face::Regular },
-                                    if *active { INK } else { SOFT },
-                                );
-                                overlay_action(ui, label, *active, 24.0)
-                            });
-                        if r.clicked() {
-                            select_idx = Some(*i);
-                        } else if r.middle_clicked() {
-                            close_idx = Some(*i);
-                        }
-                    });
-                }
+            let (_, strip) = ui
+                .scroll()
+                .flex_row()
+                .w_fill()
+                .min_w(0)
+                .h_fill()
+                .gap(4)
+                .items_center()
+                .children_with_response(|ui| {
+                    for (i, tab) in group.tabs.iter().enumerate() {
+                        let selected = i == group.active;
+                        let label = tab.label();
+                        ui.key(("term_tab", tab.id), |ui| {
+                            let r = menu_item(ui, look, selected, 8.)
+                                .h(26)
+                                .w(Sizing::Fit)
+                                .max_w(168)
+                                .focus_within(|st| st.ring(1, look.color(ACCENT)))
+                                .children(|ui| {
+                                    let face = if selected {
+                                        Face::Semibold
+                                    } else {
+                                        Face::Regular
+                                    };
+                                    let tone = if selected { INK } else { SOFT };
+                                    let font = look.font(12., face, false);
+                                    if label.len() > 12
+                                        && ui.font_system().measure(font, label) > 152.
+                                        && let Some((at, _)) = label.char_indices().rev().nth(9)
+                                    {
+                                        let (start, end) = label.split_at(at);
+                                        ui.row().w(152).children(|ui| {
+                                            caption(ui, look, start, 12., face, tone).w_fill();
+                                            caption(ui, look, end, 12., face, tone);
+                                        });
+                                    } else {
+                                        caption(ui, look, label, 12., face, tone);
+                                    }
+                                    overlay_action(ui, label, selected, 26.)
+                                });
+                            hint_label(ui, look, &r, label, "");
+                            if reveal && selected {
+                                ui.scroll_into_view(&r);
+                            }
+                            if r.clicked() {
+                                select_idx = Some(i);
+                            } else if r.middle_clicked() {
+                                close_idx = Some(i);
+                            }
+                            let held = ui.drag_source(&r, || DraggedTab(tab.id));
+                            if let Some((DraggedTab(tab), after)) =
+                                landing(ui, look, &r, held, true)
+                            {
+                                moved = Some((tab, i + usize::from(after)));
+                            }
+                        });
+                    }
+                });
+            if active.is_some() {
+                copy = ui.row().size(32, 34).children(|ui| {
+                    corner(
+                        ui,
+                        look,
+                        strip.hovered(),
+                        &[("doc.on.doc", "Copy terminal output")],
+                    )
+                    .is_some()
+                });
             }
-            ui.spacer();
             if icon_button(ui, look, "plus", "New terminal").clicked() {
                 create_tab = true;
             }
@@ -358,6 +443,19 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
             }
         });
 
+    if let Some(id) = ui.drag_payload().map(|tab: &DraggedTab| tab.0)
+        && let Some(tab) = group.tabs.iter().find(|tab| tab.id == id)
+    {
+        ui.drag_preview(|ui| {
+            caption(ui, look, tab.label(), 12., Face::Regular, INK);
+        });
+    }
+    if copy {
+        copy_output(ui, terminals, conversation);
+    }
+    if let Some((id, before)) = moved {
+        terminals.move_tab(conversation, id, before);
+    }
     if let Some(i) = select_idx {
         terminals.select_tab(conversation, i);
     }
@@ -365,11 +463,32 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
         terminals.close_tab(conversation, i);
     }
     if create_tab {
+        let folder = terminals
+            .group(conversation)
+            .map(|g| g.folder.clone())
+            .unwrap_or_default();
         terminals.new_tab(conversation, folder);
     }
     if hide_panel {
         terminals.hide();
     }
+}
+
+fn copy_output(ui: &mut Ui<'_>, terminals: &mut Terminals, conversation: u64) {
+    let Some(tab) = terminals.active_tab_mut(conversation) else {
+        return;
+    };
+    let selection = tab.selection;
+    tab.select_all();
+    if let Some(text) = terminals.request_copy(conversation) {
+        ui.copy_text(text);
+        if let Some(tab) = terminals.active_tab_mut(conversation) {
+            tab.selection = selection;
+        }
+    } else if let Some(tab) = terminals.active_tab_mut(conversation) {
+        tab.clear_after_copy = true;
+    }
+    terminals.bump();
 }
 
 fn draw_find_bar(
@@ -382,7 +501,7 @@ fn draw_find_bar(
     if area.w <= 0.0 {
         return;
     }
-    let width = 300.0_f32.min((area.w - 16.0).max(160.0));
+    let width = 340.0_f32.min((area.w - 16.0).max(160.0));
     let left = (area.right() - width - 8.0).max(area.x + 8.0);
     let top = area.y + 4.0;
     let mut changed = false;
@@ -392,19 +511,21 @@ fn draw_find_bar(
     ui.overlay(Place::At(left, top)).w(width).children(|ui| {
         ui.row()
             .w_fill()
-            .h(36)
-            .px(6)
+            .h(38)
+            .px(8)
             .gap(4)
             .items_center()
             .rounded(look.radius(8.0))
             .border(1, look.color(LINE))
             .bg(look.color(PAPER))
-            .shadow(12, 3, Color::hex(0).alpha(0.14))
+            .focus_within(|st| st.ring(1, look.color(ACCENT)))
+            .shadow(12, 3, look.color(INK).alpha(0.12))
             .children(|ui| {
                 if let Some(find) = &mut terminals.find {
                     let field = ui
                         .text_input(&mut find.query)
                         .small()
+                        .unframed()
                         .placeholder("Find")
                         .aria_label("Find in terminal")
                         .w_fill()
@@ -418,17 +539,24 @@ fn draw_find_bar(
                     if field.submitted() {
                         step = Some(!ui.input().shift);
                     }
-                    if ui.key_pressed_on(&field, Key::Escape) {
+                    if field.focused() && ui.take_key(Key::Escape) {
                         close = true;
                     }
-                    let count = if find.matches.is_empty() {
+                    let count = if find.query.is_empty() {
                         String::new()
+                    } else if find.matches.is_empty() {
+                        if find.needs_scan() || !find.loaded {
+                            "Searching…"
+                        } else {
+                            "No match"
+                        }
+                        .into()
                     } else {
                         let cur = find.current.map_or(0, |i| i + 1);
                         format!("{cur}/{}", find.matches.len())
                     };
                     if !count.is_empty() {
-                        caption(ui, look, &count, 11.5, Face::Regular, FAINT);
+                        crate::digits(ui, look, &count, 12., Face::Regular, SOFT);
                     }
                 }
                 if icon_button(ui, look, "chevron.up", "Previous match").clicked() {
@@ -444,6 +572,12 @@ fn draw_find_bar(
     });
 
     if changed {
+        if let Some(found) = terminals.find.as_ref().and_then(|f| f.current_match())
+            && let Some(tab) = terminals.active_tab_mut(conversation)
+            && tab.selection_range() == Some(found)
+        {
+            tab.selection = None;
+        }
         terminals.find_changed(conversation);
     }
     if let Some(older) = step {
@@ -635,20 +769,9 @@ pub fn paint(
         frame.rect_clipped(thumb, 1.5, palette.muted.alpha(0.45), rect);
     }
 
-    if tab.ended.is_some() || terminals.crashed {
-        let msg = match tab.ended {
-            Some(TabEnd::Exited(code)) => {
-                format!("Process exited with code {code}. Press Enter to restart.")
-            }
-            Some(TabEnd::Disconnected) => "Terminal disconnected. Press Enter to restart.".into(),
-            None => "Terminal helper exited. Press Enter to restart.".into(),
-        };
-        let y = cursor_y
-            .map(|cy| (cy + line_height).min(view.bottom() - line_height))
-            .unwrap_or(view.y);
-        let row = Rect::new(grid.x, y, grid.w, line_height);
-        frame.text(font, (row.x, gf.baseline(row)), &msg, palette.muted, view);
-    } else if let Some(y) = cursor_y
+    if tab.ended.is_none()
+        && !terminals.crashed
+        && let Some(y) = cursor_y
         && let Some(line) = tab.rows.get(usize::from(tab.cursor.row))
     {
         let x = grid.x + f32::from(tab.cursor.col) * cell;

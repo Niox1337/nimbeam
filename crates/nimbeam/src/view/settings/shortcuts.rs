@@ -1,4 +1,5 @@
 use crate::view::{
+    common::digits,
     theme::{Face, caption, ink},
     widgets::*,
 };
@@ -12,12 +13,11 @@ fn key_names(keys: &[Chord]) -> String {
 
 /// Display label for the Send shortcut preset.
 pub(super) fn send_label(cmd: bool) -> &'static str {
-    if !cmd {
-        "Return"
-    } else if cfg!(target_os = "macos") {
-        "Command Return"
-    } else {
-        "Control Return"
+    match (cmd, cfg!(target_os = "macos")) {
+        (false, true) => "Return",
+        (true, true) => "Command Return",
+        (false, false) => "Enter",
+        (true, false) => "Ctrl+Enter",
     }
 }
 
@@ -47,6 +47,7 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .h(28)
                 .rounded(look.radius(6.))
                 .bg(look.color(MIST))
+                .focus_within(|st| st.ring(1, look.color(ACCENT)))
                 .px(8)
                 .items_center()
                 .children(|ui| {
@@ -92,6 +93,9 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             }
         }
         if group != row.group {
+            if !group.is_empty() {
+                menu_rule(ui, look);
+            }
             group = &row.group;
             ui.row().w_fill().h(34).items_center().px(8).children(|ui| {
                 caption(ui, look, group, 12., Face::Semibold, FAINT).aria_role(Role::Heading);
@@ -126,20 +130,24 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     } else {
                         26.
                     };
+                    if row.invalid {
+                        symbol(ui, look, "exclamationmark.circle.fill", 14., FAULT);
+                    }
                     let record = menu_item(ui, look, false, 8.)
                         .flex_col()
                         .w(Sizing::Fit)
+                        .max_w(212)
                         .min_h(26)
                         .justify_center()
                         .items_end()
                         .children(|ui| {
                             if multi {
                                 for chord in keys {
-                                    caption(ui, look, &key_label(chord), 13., Face::Medium, tone)
+                                    digits(ui, look, &key_label(chord), 13., Face::Medium, tone)
                                         .line_height(20);
                                 }
                             } else {
-                                caption(ui, look, text, 13., Face::Medium, tone).line_height(18);
+                                digits(ui, look, text, 13., Face::Medium, tone).line_height(18);
                             }
                             action(ui, &format!("Record {}, {text}", row.label), false, key_h)
                         });
@@ -176,7 +184,7 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
     };
     let title = &row.label;
     let count = row.keys.len();
-    beside(ui, s);
+    behind(ui, s, look);
     if r.conflict.is_empty() && !ui.input().text.is_empty() && ui.input().shortcuts.is_empty() {
         s.send(Msg::Preference(Preference::Shortcut(BindingEdit::Capture(
             None,
@@ -215,7 +223,11 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
                 &status,
                 13.,
                 Face::Regular,
-                if r.error { FAULT } else { SOFT },
+                if r.error || !r.conflict.is_empty() {
+                    FAULT
+                } else {
+                    SOFT
+                },
                 false,
             )
             .w_fill();
@@ -225,7 +237,8 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
             .justify_end()
             .items_center()
             .gap(8)
-            .p(6)
+            .px(12)
+            .py(8)
             .children(|ui| {
                 if r.conflict.is_empty() && count > 0 {
                     if count < 16 {
@@ -253,7 +266,7 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
                 let cancel = chip(ui, look, "Cancel", |_| {});
                 on(s, cancel, || Msg::Dismiss);
                 if !r.conflict.is_empty() {
-                    let replace = chip(ui, look, "Replace", |_| {});
+                    let replace = main_button(ui, look, "Replace", INK);
                     claim(ui, s, &replace, Focus::Menu("replace"));
                     on(s, replace, || {
                         Msg::Preference(Preference::Shortcut(BindingEdit::Replace))

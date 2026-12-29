@@ -1,26 +1,52 @@
-pub use super::icons::{baton, common_symbol, symbol, symbol_box};
+pub use super::icons::{baton, common_symbol, symbol, symbol_box, symbol_in};
 pub use super::logos::{LOGO, agent_mark};
 use super::palettes::*;
-use super::theme::{Face, Look, caption};
+use super::theme::{CLOSE, Face, Look, PANEL, QUICK, caption, ease_out};
 use cpui::{Align, Color, Container, Edges, Key, Place, Rect, Response, Side, Sizing, Ui};
 use std::time::Duration;
 
 pub const MENU_H: f32 = 30.;
-pub const MENU_TOP: f32 = 44.;
+pub const MENU_TOP: f32 = if cfg!(target_os = "macos") { 44. } else { 56. };
 pub const MENU_PAD: f32 = 4.;
 pub const RULE_H: f32 = 2. * MENU_PAD + 1.;
 pub const HINT_NS: u64 = 450000000;
 
-pub fn column_pad(ui: &Ui<'_>, look: &Look, top: f32, bottom: f32, width: f32) -> Edges {
-    let margin = ((ui.window_size().0 - look.side - if width > 0. { width } else { look.column })
-        / 2.)
-        .max(24.);
+pub fn column_pad(look: &Look, top: f32, bottom: f32, width: f32) -> Edges {
+    let width = if width > 0. { width } else { look.column };
+    let margin = ((look.page - width) / 2.).max(24.);
     Edges {
         left: margin.ceil(),
         right: margin.floor(),
         top,
         bottom,
     }
+}
+/// Marks the edge of the widget of `at` where a dragged value would land, in a row or a column of
+/// widgets. Returns the value once it is dropped, and whether it goes after the widget.
+pub fn landing<T: 'static>(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    at: &Response,
+    held: bool,
+    row: bool,
+) -> Option<(T, bool)> {
+    let mut target = ui.drop_target::<T>(at);
+    let (x, y) = target.pointer_relative()?;
+    let after = if row { x >= 0.5 } else { y >= 0.5 };
+    if let Some(value) = target.drop() {
+        return Some((value, after));
+    }
+    if !held {
+        let line = ui.row().absolute().bg(look.color(ACCENT));
+        let line = match (row, after) {
+            (true, false) => line.left(0).top(0).bottom(0).w(1),
+            (true, true) => line.right(0).top(0).bottom(0).w(1),
+            (false, false) => line.top(0).left(0).right(0).h(1),
+            (false, true) => line.bottom(0).left(0).right(0).h(1),
+        };
+        line.children(|_| {})
+    }
+    None
 }
 fn disc(ui: &mut Ui<'_>, color: Color, size: f32) {
     ui.canvas(size, size)
@@ -30,26 +56,106 @@ fn disc(ui: &mut Ui<'_>, color: Color, size: f32) {
 pub fn dot(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
     disc(ui, look.color(c), size)
 }
-pub fn pulse(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
-    let mut color = look.color(c);
-    if !look.reduced && ui.theme().motion > 0. {
-        let phase = (ui.elapsed().as_secs_f64() % 1.6) as f32 * std::f32::consts::TAU / 1.6;
-        color.a *= 0.625 + 0.375 * phase.cos();
-        ui.request_repaint_after(Duration::from_millis(33));
-    }
-    disc(ui, color, size);
+/// A dot with a pale ring that comes and goes.
+pub fn halo(ui: &mut Ui<'_>, look: &Look, c: Tone) {
+    let mut ring = look.color(c);
+    ring.a *= 0.25 * swell(ui, look);
+    ui.stack().size(14, 14).children(|ui| {
+        disc(ui, ring, 14.);
+        ui.row()
+            .absolute()
+            .inset(0)
+            .center()
+            .children(|ui| dot(ui, look, c, 6.));
+    });
 }
-pub fn arriving(ui: &mut Ui<'_>) -> f32 {
-    if ui.theme().motion == 0. {
+/// The strength of a mark that comes and goes.
+fn swell(ui: &mut Ui<'_>, look: &Look) -> f32 {
+    if look.reduced || ui.theme().motion == 0. {
         return 1.;
     }
+    let phase = (beat(ui) % 12) as f32 / 12. * std::f32::consts::TAU;
+    0.625 + 0.375 * phase.cos()
+}
+/// Counts eighths of a second and asks for a frame at the next one.
+/// Everything that moves while agents work shares it, so that one frame serves all.
+pub fn beat(ui: &mut Ui<'_>) -> u64 {
+    const BEAT: u128 = 125_000_000;
+    let passed = ui.elapsed().as_nanos();
+    ui.request_repaint_after(Duration::from_nanos((BEAT - passed % BEAT) as u64));
+    (passed / BEAT) as u64
+}
+pub fn pulse(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
+    let mut color = look.color(c);
+    color.a *= swell(ui, look);
+    disc(ui, color, size);
+}
+pub(super) fn pixel(ui: &Ui<'_>, points: f32) -> f32 {
+    let scale = ui.scale_factor();
+    (points * scale).round() / scale
+}
+
+struct Slide {
+    start: Duration,
+    from: f32,
+    shown: f32,
+    open: bool,
+}
+
+// Start each reversal at the last displayed position.
+pub fn slide(ui: &mut Ui<'_>, key: impl std::hash::Hash, open: bool) -> f32 {
     let now = ui.elapsed();
-    let start = ui.local("arriving", || now);
-    let opacity = (now.saturating_sub(start).as_secs_f32() / 0.15).min(1.);
-    if opacity < 1. {
+    let target = f32::from(open);
+    let still = ui.theme().motion == 0.;
+    let shown = ui.local_mut(
+        key,
+        || Slide {
+            start: now,
+            from: target,
+            shown: target,
+            open,
+        },
+        |slide| {
+            if slide.open != open {
+                slide.open = open;
+                slide.start = now;
+                slide.from = slide.shown;
+            }
+            if slide.shown != target {
+                let seconds = if open { PANEL } else { CLOSE };
+                let t = now.saturating_sub(slide.start).as_secs_f32() / seconds;
+                slide.shown = if still || t >= 1. {
+                    target
+                } else {
+                    slide.from + (target - slide.from) * ease_out(t)
+                };
+            }
+            slide.shown
+        },
+    );
+    if shown != target {
         ui.request_repaint()
     }
-    opacity
+    shown
+}
+
+fn entrance(ui: &mut Ui<'_>, seconds: f32) -> f32 {
+    let now = ui.elapsed();
+    let start = ui.local("arriving", || now);
+    progress(ui, start, seconds)
+}
+
+pub(super) fn progress(ui: &mut Ui<'_>, start: Duration, seconds: f32) -> f32 {
+    let t = ui.elapsed().saturating_sub(start).as_secs_f32() / seconds;
+    if ui.theme().motion == 0. || t >= 1. {
+        return 1.;
+    }
+    ui.request_repaint();
+    ease_out(t)
+}
+
+pub fn arriving(ui: &mut Ui<'_>) -> f32 {
+    0.65 + 0.35 * entrance(ui, QUICK)
 }
 
 pub fn menu_mark(ui: &mut Ui<'_>, look: &Look, name: &str, c: Tone) {
@@ -82,13 +188,24 @@ pub fn hint_label(ui: &mut Ui<'_>, look: &Look, r: &Response, label: &str, keys:
         keys
     };
     let gap = if keys.is_empty() { "" } else { "  " };
-    ui.tooltip_with(r, label)
+    hint_at(ui, look, r, &format!("{label}{gap}{keys}"), side, align)
+}
+
+pub fn hint_at(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    r: &Response,
+    text: &str,
+    side: Side,
+    align: Align,
+) -> bool {
+    ui.tooltip_with(r, text)
         .side(side)
         .align(align)
         .delay(Duration::from_nanos(HINT_NS))
         .children(|ui| {
             let f = look.font(11.5, Face::Medium, false);
-            ui.text(format_args!("{label}{gap}{keys}"))
+            ui.text(text)
                 .font(f.kind)
                 .text_size(f.size)
                 .font_weight(f.weight)
@@ -167,6 +284,54 @@ pub fn text_button(ui: &mut Ui<'_>, look: &Look, name: &str, label: &str) -> Res
     })
 }
 
+/// The buttons at the corner of a block, which show while the pointer is over it. Tells which
+/// one was clicked.
+pub fn corner(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    shown: bool,
+    buttons: &[(&str, &str)],
+) -> Option<usize> {
+    ui.row()
+        .absolute()
+        .right(4)
+        .top(4)
+        .opacity(if shown { 1. } else { 0. })
+        .hover(|s| s.opacity(1.))
+        .focus_within(|s| s.opacity(1.))
+        .children(|ui| {
+            let mut clicked = None;
+            for (i, (icon, name)) in buttons.iter().enumerate() {
+                if text_button(ui, look, icon, name).clicked() {
+                    clicked = Some(i)
+                }
+            }
+            clicked
+        })
+}
+
+// Keep hidden actions in the keyboard order until focus reveals them.
+pub fn reveal_actions<'u, 'a>(ui: &'u mut Ui<'a>, shown: bool) -> Container<'u, 'a> {
+    ui.row()
+        .opacity(if shown { 1. } else { 0.001 })
+        .hover(|s| s.opacity(1.))
+        .focus_within(|s| s.opacity(1.))
+}
+
+pub fn block_corner(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    shown: bool,
+    buttons: &[(&str, &str)],
+) -> Option<usize> {
+    reveal_actions(ui, shown)
+        .absolute()
+        .top(0)
+        .right(0)
+        .size(4. + buttons.len() as f32 * 28., 30)
+        .children(|ui| corner(ui, look, true, buttons))
+}
+
 pub fn on_off(ui: &mut Ui<'_>, look: &Look, label: &str, mut on: bool) -> Response {
     let r = menu_item(ui, look, false, 0.)
         .size(38, 26)
@@ -190,7 +355,8 @@ pub fn on_off(ui: &mut Ui<'_>, look: &Look, label: &str, mut on: bool) -> Respon
             ui.row()
                 .absolute()
                 .inset(0)
-                .opacity(0.)
+                // A control without any opacity is left out of the tab order.
+                .opacity(0.01)
                 .overflow_hidden()
                 .children(|ui| {
                     ui.switch(&mut on, "")
@@ -198,6 +364,40 @@ pub fn on_off(ui: &mut Ui<'_>, look: &Look, label: &str, mut on: bool) -> Respon
                         .min_w(38)
                         .aria_label(label)
                         .response()
+                })
+        });
+    hint_label(ui, look, &r, label, "");
+    r
+}
+
+/// A check box drawn with symbols.
+pub fn check_box(ui: &mut Ui<'_>, look: &Look, label: &str, mut on: bool) -> Response {
+    let (mark, tone) = if on {
+        ("checkmark.square.fill", ACCENT)
+    } else {
+        ("square", FAINT)
+    };
+    // The box of the control is two pixels larger than its text.
+    let theme = cpui::Theme {
+        font_size: 24.,
+        ..ui.theme()
+    };
+    let r = menu_item(ui, look, false, 0.)
+        .size(28, 26)
+        .center()
+        .focus_within(|s| s.ring(1, look.color(ACCENT)))
+        .children(|ui| {
+            symbol(ui, look, mark, 15., tone);
+            ui.row()
+                .absolute()
+                .inset(0)
+                // A control without any opacity is left out of the tab order.
+                .opacity(0.01)
+                .overflow_hidden()
+                .children(|ui| {
+                    ui.with_theme(theme, |ui| {
+                        ui.checkbox(&mut on, "").aria_label(label).response()
+                    })
                 })
         });
     hint_label(ui, look, &r, label, "");
@@ -216,20 +416,68 @@ pub fn chip(ui: &mut Ui<'_>, look: &Look, label: &str, lead: impl FnOnce(&mut Ui
         })
 }
 
-pub fn outside(ui: &mut Ui<'_>) -> bool {
-    let r = ui.overlay(Place::Fill).children(|ui| {
+/// The main button of a dialog. `tone` is the colour of its ground.
+pub fn main_button(ui: &mut Ui<'_>, look: &Look, label: &str, tone: Tone) -> Response {
+    let ground = look.color(tone);
+    ui.row()
+        .h(26)
+        .px(11)
+        .items_center()
+        .rounded(look.radius(7.))
+        .bg(ground)
+        .hover(|s| s.bg(ground.alpha(0.88)))
+        .active(|s| s.bg(ground.alpha(0.76)))
+        .children(|ui| {
+            caption(ui, look, label, 12., Face::Medium, PAPER);
+            action(ui, label, false, 26.)
+        })
+}
+
+fn cover(ui: &mut Ui<'_>, corner: f32, color: Color, label: &str) -> Response {
+    let cover = ui.overlay(Place::Fill).rounded(corner).bg(color);
+    cover.children(|ui| {
         ui.canvas(Sizing::FILL, Sizing::FILL)
             .aria_role(cpui::accesskit::Role::Button)
-            .aria_label("Close menu")
+            .aria_label(label)
             .paint(|_| {})
-    });
-    r.clicked() || ui.take_key(Key::Escape)
+    })
 }
-pub fn panel<'u, 'a>(ui: &'u mut Ui<'a>, look: &Look) -> Container<'u, 'a> {
-    ui.column()
-        .rounded(look.radius(11.))
+/// Dims the window behind a dialog. A click on it closes the dialog.
+pub fn veil(ui: &mut Ui<'_>, look: &Look, label: &str) -> Response {
+    cover(ui, look.corner, veil_color(look), label)
+}
+pub(super) fn veil_color(look: &Look) -> Color {
+    if look.dark {
+        Color::hex(0).alpha(0.36)
+    } else {
+        look.color(INK).alpha(0.1)
+    }
+}
+/// Takes the clicks beside a menu.
+pub fn outside(ui: &mut Ui<'_>) -> bool {
+    cover(ui, 0., Color::hex(0).alpha(0.), "Close menu").clicked() || ui.take_key(Key::Escape)
+}
+/// Like `outside`, for a dialog.
+pub fn outside_dialog(ui: &mut Ui<'_>, look: &Look) -> bool {
+    veil(ui, look, "Close dialog").clicked() || ui.take_key(Key::Escape)
+}
+/// Gives a box a ground with a border that fades in as one.
+/// A border below a full ground would shine through it until the fade ends.
+pub fn surface<'u, 'a>(
+    area: Container<'u, 'a>,
+    look: &Look,
+    radius: f32,
+    opacity: f32,
+) -> Container<'u, 'a> {
+    let ground = look.color(PAPER);
+    let most = if opacity < 1. { 0.999 } else { 1. };
+    area.rounded(look.radius(radius))
         .border(1, look.color(LINE))
-        .bg(look.color(PAPER))
+        .bg(ground.alpha(ground.a.min(most)))
+        .opacity(opacity)
+}
+pub fn panel<'u, 'a>(ui: &'u mut Ui<'a>, look: &Look, opacity: f32) -> Container<'u, 'a> {
+    surface(ui.column(), look, 11., opacity)
         .p(MENU_PAD)
         .shadow(16, 4, Color::hex(0).alpha(0.16))
 }
@@ -243,6 +491,7 @@ pub fn popup<R>(
     body: impl FnOnce(&mut Ui<'_>) -> R,
 ) -> (R, Response) {
     let (w, h) = ui.window_size();
+    let centred = !up && left == (w - width) / 2.;
     let width = width.min((w - 24.).max(0.));
     let left = left.round().max(12.).min((w - width - 12.).max(12.));
     let top = if up {
@@ -261,14 +510,30 @@ pub fn popup<R>(
         Place::At(left, top)
     };
     ui.overlay(place).w(width).children(|ui| {
-        let alpha = arriving(ui);
-        panel(ui, look).w_fill().opacity(alpha).children(|ui| {
-            ui.scroll()
-                .w_fill()
-                .h(Sizing::Fit)
-                .max_h((h - top - bottom - 2. * MENU_PAD).max(0.))
-                .children_with_response(body)
-        })
+        let shown = entrance(ui, if centred { PANEL } else { QUICK });
+        let rise = if centred {
+            pixel(ui, look.spacing(5.) * (1. - shown))
+        } else {
+            0.
+        };
+        let pad = if centred {
+            MENU_PAD
+        } else {
+            pixel(ui, MENU_PAD * shown)
+        };
+        // Fade the contents over solid paper so the conversation cannot show through.
+        panel(ui, look, 1.)
+            .w_fill()
+            .py(pad)
+            .offset(0, rise)
+            .children(|ui| {
+                ui.scroll()
+                    .w_fill()
+                    .h(Sizing::Fit)
+                    .opacity(0.7 + 0.3 * shown)
+                    .max_h((h - top - bottom - 2. * MENU_PAD).max(0.))
+                    .children_with_response(body)
+            })
     })
 }
 pub fn menu_rule(ui: &mut Ui<'_>, look: &Look) {

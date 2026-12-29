@@ -1,13 +1,15 @@
 use crate::*;
 use nimbeam_core::{
-    Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Purpose, Wake, ask_signed,
-    conduct, installed, list_models, open_sign_in, poll_login, quit, sign_out, timeline_dir,
+    Aspect, Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Purpose, SetupRun,
+    Wake, ask_signed, conduct, configure_proxy, finish_saves, hang_up_all, installed, list_models,
+    on_saved, open_sign_in, poll_login, quit, remove_unused, sign_out, timeline_dir, use_key_agent,
     with_path,
 };
 use std::{
     mem::take,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
@@ -57,31 +59,51 @@ pub struct Work {
     wake: Wake,
     alarm: Alarm,
     pub path: Option<String>,
+    /// The proxy setting in use, once one is.
+    proxy: Option<String>,
     git: Option<GitThread>,
     config: Option<ConfigJob>,
     design: Option<Worker<Catalogue>>,
     #[cfg(unix)]
     look: Option<AppearanceWatch>,
     players: Vec<Player>,
+    titles: Vec<nimbeam_core::Titling>,
     images: (Sender<Encoded>, Receiver<Encoded>),
     probes: Vec<Probe>,
     errands: Vec<Errand>,
+    setups: Vec<(u64, SetupRun)>,
+    /// The setups of the copies in which steps of a workflow run.
+    step_setups: Vec<((u64, usize), SetupRun)>,
     login: Option<Login>,
     models: Option<(ModelSearch, Models)>,
+    /// The new rankings and how many of their boards have ended.
+    ranks: Option<(Worker<nimbeam_core::Rankings>, Arc<AtomicUsize>)>,
     listing: (Sender<Listing>, Receiver<Listing>),
     tasks: Vec<Task>,
     scans: Option<Worker<ReviewResult>>,
+    pulls: Option<Worker<PullReply>>,
     keys: Option<Worker<KeyWork>>,
     settings: Option<Worker<SettingsResult>>,
+    cleanup: Option<Worker<Cleaned>>,
+    import: Option<Worker<ImportResult>>,
+    computer: SetupJob,
+    host: HostWork,
+    phones: PhoneWork,
+    remotes: RemoteWork,
     pub file: FileWork,
     pictures: PictureJob,
+    media: Option<Worker<Decoded>>,
     export: Option<(String, u64)>,
+    /// The content of the file whose place the user chooses.
+    saving: Vec<u8>,
     pub links: Vec<String>,
     pub badge: Option<usize>,
     background: bool,
+    listening: bool,
 }
 
 /// A message for the notification centre.
+#[derive(Clone)]
 pub struct Note {
     pub thread: u64,
     pub title: String,
@@ -91,6 +113,9 @@ pub struct Note {
 impl Work {
     pub fn new(dir: String, file: nimbeam_core::Config, notify: Notify) -> std::io::Result<Self> {
         watch_notices(notify.clone());
+        on_saved(notify.clone());
+        let clean = || remove_unused(&nimbeam_core::store_dir(), &nimbeam_core::data_dir());
+        std::thread::Builder::new().spawn(clean)?;
         Ok(Self {
             wake: Wake::new(notify.clone(), 2_000_000_000),
             alarm: Alarm::new(notify.clone()),
@@ -101,24 +126,39 @@ impl Work {
             dir,
             notify,
             path: None,
+            proxy: None,
             design: None,
             players: vec![],
+            titles: vec![],
             images: mpsc::channel(),
             probes: vec![],
             errands: vec![],
+            setups: vec![],
+            step_setups: vec![],
             login: None,
             models: None,
+            ranks: None,
             listing: mpsc::channel(),
             tasks: vec![],
             scans: None,
+            pulls: None,
             keys: None,
             settings: None,
+            cleanup: None,
+            import: None,
+            computer: Default::default(),
+            host: Default::default(),
+            phones: PhoneWork::default(),
+            remotes: RemoteWork::default(),
             file: FileWork::default(),
             pictures: PictureJob::default(),
+            media: None,
             export: None,
+            saving: vec![],
             links: vec![],
             badge: None,
             background: false,
+            listening: false,
         })
     }
 
@@ -128,6 +168,9 @@ impl Work {
             if prepare_message(s, &self.dir, &msg) {
                 s.update(msg)
             }
+        }
+        if s.save_settings {
+            s.brief()
         }
     }
 
@@ -153,12 +196,26 @@ impl Work {
             }
         }
         shortcut_notice(s);
+        set_up_computer(s, &mut self.computer, &self.notify);
         self.agents(s, now);
         self.search_models(s, now);
+        self.rankings(s);
         self.files(s);
-        let mut due = self.play(s, now);
+        let told = self.phones.tick(s, &self.dir, now, &self.notify);
+        let told = earlier(told, self.remotes.tick(s, now, &self.notify));
+        let mut due = earlier(self.play(s, now), told);
+        s.meters.shown = window_visible();
         let path = self.path.clone();
         let path = path.as_deref();
+        if !s.finding {
+            let (titles, wake) = (&mut self.titles, &self.wake);
+            due = earlier(
+                due,
+                with_path(path, || {
+                    nimbeam_core::write_titles(&mut s.stage, titles, &s.models.cached, now, wake)
+                }),
+            )
+        }
         let open = &mut self.links;
         let probed = with_path(path, || {
             poll_meters(
@@ -166,7 +223,7 @@ impl Work {
                 &mut self.probes,
                 &self.dir,
                 now,
-                window_visible() && s.front,
+                s.meters.shown && s.front,
                 &self.wake,
                 |url| {
                     open.push(url.into());
@@ -177,6 +234,7 @@ impl Work {
         due = earlier(due, probed);
         s.stage.usage.deepseek.finish();
         with_path(path, || look(s, &mut self.scans, &self.notify));
+        due = earlier(due, pull_work(s, &mut self.pulls, &self.notify, path, now));
         if !s.finding {
             s.stage.stops.clear()
         }
@@ -198,17 +256,29 @@ impl Work {
                 s.update(msg)
             }
         }
+        for news in heard() {
+            hear(s, news)
+        }
         self.announce(s, now);
         if self.background != working_in_background(s) {
             self.background = !self.background;
             keep_in_background(self.background)
         }
         s.guard.expiry_ns = menu_expiry(s, now);
+        import_work(s, &self.dir, &mut self.import, &self.notify);
+        if let Some(msg) = host_work(s, &mut self.host, &self.notify)
+            && prepare_message(s, &self.dir, &msg)
+        {
+            s.update(msg)
+        }
+        keep_instructions(s, now, false);
         if let Some(config) = &mut self.config {
             poll_config(s, config, false)
         }
         self.messages(s);
         keep(s, &self.dir);
+        keep_running(s, &self.dir, now);
+        clean_up(s, &self.dir, &mut self.cleanup, &self.notify, now);
         if s.inbox.undo.is_some() && s.inbox.undo_ns == 0 {
             s.inbox.undo_ns = now + 5_000_000_000
         }
@@ -233,7 +303,7 @@ impl Work {
         file_work(s, &mut self.file, ui, &self.notify);
         if take(&mut s.choose_folder) {
             let mut dialog = FileDialog::open_folder().title("Choose");
-            if !s.setup.folder.is_empty() {
+            if !s.setup.folder.is_empty() && !nimbeam_core::is_remote(&s.setup.folder) {
                 dialog = dialog.directory(&s.setup.folder)
             }
             ui.show_file_dialog("folder", dialog)
@@ -253,6 +323,7 @@ impl Work {
             }
         }
         self.attach(s, ui);
+        self.listen(s);
         if let Some((name, id)) = self.export.take_if(|e| !e.0.is_empty()) {
             ui.show_file_dialog("export", FileDialog::save_file().file_name(name));
             self.export = Some((String::new(), id))
@@ -272,6 +343,26 @@ impl Work {
                 _ => {}
             }
         }
+        if let Some(file) = s.export.take() {
+            ui.show_file_dialog("save", FileDialog::save_file().file_name(file.name));
+            self.saving = file.bytes
+        }
+        if let Some(outcome) = ui.file_dialog_outcome("save") {
+            let bytes = take(&mut self.saving);
+            match outcome {
+                FileDialogOutcome::Chosen(paths) => {
+                    if let Some(path) = paths.first().and_then(|p| p.to_str())
+                        && atomic_file(path, &bytes, true).is_err()
+                    {
+                        s.notice = format!("The file could not be saved to {path}.")
+                    }
+                }
+                FileDialogOutcome::Unavailable => {
+                    s.notice = "The save dialogue could not be opened.".into()
+                }
+                _ => {}
+            }
+        }
         if let Some(text) = s.copy.take() {
             ui.copy_text(&text);
             file_cut(&mut s.file, &text, true)
@@ -279,6 +370,29 @@ impl Work {
         for url in take(&mut self.links) {
             s.reading.open = Some(Destination::Link(url));
             folder_tasks(s, &mut self.tasks, &self.notify)
+        }
+    }
+
+    pub fn media(&mut self, shelf: &mut Shelf, ui: &mut cpui::Ui<'_>) {
+        media_work(shelf, &mut self.media, ui, &self.notify)
+    }
+
+    /// Turns the microphone on and off, once the prompt has the focus.
+    fn listen(&mut self, s: &mut State) {
+        let wanted = s.composer.voice.is_some();
+        if wanted == self.listening || wanted && s.focus.is_some() {
+            return;
+        }
+        if wanted {
+            listen(self.notify.clone())
+        } else {
+            hush()
+        }
+        self.listening = wanted;
+        if cfg!(windows) {
+            // The panel of Windows has its own stop button.
+            s.composer.voice = None;
+            self.listening = false
         }
     }
 
@@ -295,10 +409,19 @@ impl Work {
         }
         if take(&mut s.composer.attach) {
             let mut dialog = FileDialog::open_files().title("Attach");
-            if !s.setup.folder.is_empty() {
+            if !s.setup.folder.is_empty() && !nimbeam_core::is_remote(&s.setup.folder) {
                 dialog = dialog.directory(&s.setup.folder)
             }
             ui.show_file_dialog("attach", dialog)
+        }
+        if !ui.dropped_files().is_empty()
+            && !s.in_settings
+            && !s.file.open()
+            && s.remotes.open.is_none()
+        {
+            let paths = ui.dropped_files().iter();
+            let paths = paths.filter_map(|p| p.to_str().map(String::from));
+            attach_files(s, &self.dir, Attachment::Files(paths.collect()))
         }
         if let Some(outcome) = ui.file_dialog_outcome("attach") {
             let input = match outcome {
@@ -322,12 +445,19 @@ impl Work {
                 now,
                 &mut self.path,
                 &mut s.stage.usage,
+                &mut s.stage.environment,
                 &self.wake,
             );
             s.finding = self.login.is_some();
             if !s.finding {
-                s.find = true
+                s.find = true;
+                self.proxy = None;
+                use_key_agent(&s.stage.environment)
             }
+        }
+        if self.proxy.as_ref() != Some(&s.settings.prefs.proxy) {
+            self.proxy = Some(s.settings.prefs.proxy.clone());
+            configure_proxy(&s.settings.prefs.proxy, &s.stage.environment)
         }
         prepare_account(s);
         let path = self.path.clone();
@@ -404,6 +534,9 @@ impl Work {
                 None => done = Some(list),
             }
         }
+        if s.setup.orchestra && !s.finding && !std::mem::replace(&mut s.ranks.led, true) {
+            open_ranks(s)
+        }
         if let Some(agent) = find_models(s, done) {
             let list = Models {
                 agent,
@@ -416,6 +549,38 @@ impl Work {
                     find_models(s, Some(list));
                 }
             }
+        }
+    }
+
+    fn rankings(&mut self, s: &mut State) {
+        if let Some((worker, ended)) = &self.ranks {
+            match worker.result() {
+                Ok(data) => {
+                    s.ranks.data = data;
+                    rank_models(s)
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    let ended = ended.load(Ordering::Relaxed) as f32;
+                    s.ranks.loading = Some(ended / Aspect::ALL.len() as f32);
+                    return;
+                }
+                Err(_) => {}
+            }
+            self.ranks = None;
+            s.ranks.loading = None
+        }
+        if take(&mut s.ranks.wanted) {
+            let (dir, kept, now) = (s.page.data.clone(), s.ranks.data.clone(), s.now_ms);
+            let ended = Arc::new(AtomicUsize::new(0));
+            let (count, notify) = (ended.clone(), self.notify.clone());
+            let step = move || {
+                count.fetch_add(1, Ordering::Relaxed);
+                notify()
+            };
+            let run = move || nimbeam_core::fetch_rankings(&dir, kept, now, &step);
+            let worker = Worker::start(&self.notify, run).ok();
+            s.ranks.loading = worker.is_some().then_some(0.);
+            self.ranks = worker.map(|worker| (worker, ended))
         }
     }
 
@@ -434,12 +599,16 @@ impl Work {
                 break;
             }
         }
+        rewind_work(s, &self.dir);
         cue_work(s, &self.dir);
+        setup_work(s, &mut self.setups, &self.wake);
+        step_setups(s, &mut self.step_setups, &self.wake)
     }
 
     /// Runs the agents once the login shell's PATH is known.
     fn play(&mut self, s: &mut State, now: u64) -> Option<u64> {
-        if s.finding || s.stage.live.is_empty() && s.stage.jobs.is_empty() {
+        let idle = s.stage.live.is_empty() && s.stage.jobs.is_empty();
+        if s.finding || idle && s.stage.preparations.is_empty() {
             return None;
         }
         let running = s.stage.live.len();
@@ -480,7 +649,7 @@ impl Work {
             }
             let prefs = &s.settings.prefs;
             let wanted = match news {
-                News::Asks | News::Failed => prefs.notify_asks,
+                News::Asks => prefs.notify_asks,
                 _ => prefs.notify_ends,
             };
             if !wanted {
@@ -524,6 +693,7 @@ impl Work {
     pub fn close(&mut self, s: &mut State) {
         clock(s);
         self.messages(s);
+        keep_instructions(s, 0, true);
         if let Some(config) = &mut self.config {
             poll_config(s, config, true)
         }
@@ -532,19 +702,30 @@ impl Work {
         s.stage.usage.deepseek.environment.fill(0);
         self.models = None;
         keep_drafts(s, &self.dir, now_ns(), true);
+        self.remotes.save(s);
         self.login = None;
         self.probes.clear();
         for p in self.players.drain(..) {
             quit(p)
         }
+        self.titles.clear();
+        s.stage.resting.clear();
         self.errands.clear();
+        self.setups.clear();
+        self.step_setups.clear();
         self.tasks.clear();
         s.stage.cut();
         if let Some(git) = self.git.take() {
             finish_history(s, &git.requests, &git.replies, self.path.as_deref());
             git.finish()
         }
+        if s.cue.created.is_some() {
+            cue_work(s, &self.dir);
+        }
+        hang_up_all();
+        s.stage.saves.extend(&s.unsaved);
         keep(s, &self.dir);
+        finish_saves(&self.dir, None);
         if let Some(mut work) = self.keys.take().and_then(Worker::finish) {
             work.bytes.fill(0)
         }
@@ -568,7 +749,8 @@ fn clock(s: &mut State) {
 }
 pub fn find_agents(s: &mut State) {
     s.find = false;
-    s.installed = installed();
+    nimbeam_core::know_custom_agents(&s.settings.custom_agents);
+    s.installed = installed(s.settings.ensemble());
     s.offer()
 }
 fn sign_out_failed(s: &mut State, m: Member) {
@@ -586,6 +768,7 @@ fn sign_in_by_hand(s: &mut State, m: Member) {
 pub fn start(
     folder: Option<String>,
     environment: Vec<u8>,
+    moved: String,
 ) -> (State, String, nimbeam_core::Config) {
     let dir = timeline_dir();
     let private = nimbeam_core::protect_threads(&dir).is_ok();
@@ -603,11 +786,13 @@ pub fn start(
     s.stage.usage.deepseek.environment = environment;
     s.stage.commands = nimbeam_core::load_commands(&dir);
     s.models.cached = nimbeam_core::load_models(&dir);
+    s.ranks.data = nimbeam_core::load_rankings(&data);
     for list in &s.models.cached {
         s.stage.note_modes(list)
     }
     find_agents(&mut s);
     s.page.data = data;
+    s.page.store = nimbeam_core::store_dir();
     if file.blocked {
         s.page.config.problem.clone_from(&file.notice)
     }
@@ -624,6 +809,7 @@ pub fn start(
     clock(&mut s);
     s.update(Msg::New);
     let notice = startup_notice(&s.skipped, !private, &file.notice);
+    let notice = format!("{moved}\n{notice}").trim().to_owned();
     if !notice.is_empty() {
         s.notice = notice
     }

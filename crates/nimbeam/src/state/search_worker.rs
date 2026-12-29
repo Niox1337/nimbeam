@@ -21,6 +21,9 @@ pub fn scan_files(
             Err(_) => {
                 q.pending = false;
                 q.worker = None;
+                if q.waiting {
+                    q.publish()
+                }
                 return Err(io::Error::other("Search stopped"));
             }
         };
@@ -45,7 +48,8 @@ pub fn scan_files(
                 break;
             }
             q.remaining.pop_front();
-            histories.push(t.clone());
+            let folder = project_name(&s.settings, t.home()).into_owned();
+            histories.push((t.clone(), folder));
             if t.away.is_none() || histories.len() == 256 {
                 break;
             }
@@ -73,7 +77,7 @@ pub fn scan_files(
     let spawned = std::thread::Builder::new().spawn(move || {
         let cancelled = || weak.strong_count() == 0;
         let mut hits = vec![];
-        for mut t in histories {
+        for (mut t, folder) in histories {
             if cancelled() {
                 return;
             }
@@ -84,7 +88,7 @@ pub fn scan_files(
                 hits = scan_prompts(&t, &query, cancelled);
                 break;
             }
-            if let Some(h) = scan_entries(&t, &query, cancelled) {
+            if let Some(h) = scan_entries(&t, &folder, &query, cancelled) {
                 hits.push(h);
                 if hits.len() == room {
                     break;
@@ -109,7 +113,12 @@ pub fn scan_files(
     hit_status(s);
     Ok(())
 }
-fn scan_entries(t: &Thread, query: &str, cancelled: impl Fn() -> bool) -> Option<Hit> {
+pub fn scan_entries(
+    t: &Thread,
+    folder: &str,
+    query: &str,
+    cancelled: impl Fn() -> bool,
+) -> Option<Hit> {
     for (entry, e) in t.entries.iter().enumerate() {
         if cancelled() {
             return None;
@@ -140,7 +149,7 @@ fn scan_entries(t: &Thread, query: &str, cancelled: impl Fn() -> bool) -> Option
                 return Some(Hit {
                     entry,
                     excerpt,
-                    ..thread_hit(t, found)
+                    ..thread_hit(t, folder, found)
                 });
             }
             if end == text.len() {

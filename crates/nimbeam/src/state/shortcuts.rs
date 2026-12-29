@@ -4,7 +4,7 @@ use nimbeam_core::{Chord, ShortcutScope, Theme};
 const NAMED: [(&str, Key, &str); 15] = [
     ("tab", Key::Tab, "⇥"),
     ("enter", Key::Enter, "↩"),
-    ("escape", Key::Escape, "⎋"),
+    ("escape", Key::Escape, "Esc"),
     ("backspace", Key::Backspace, "⌫"),
     ("space", Key::Space, "Space"),
     ("insert", Key::Insert, "Ins"),
@@ -105,10 +105,18 @@ pub fn shortcut(s: &State, title: &str) -> String {
         .unwrap_or_default()
 }
 pub fn escape_action(s: &State) -> Msg {
+    if s.composer.voice.is_some() {
+        return Msg::Compose(Writing::Speak);
+    }
     if s.sending.drag.is_some() {
         return Msg::Prompt(PromptMsg::CancelDrag);
     }
-    if s.timeline.renaming.is_some() || !s.in_settings && s.mentioning() || s.review.menu {
+    if s.timeline.renaming.is_some()
+        || !s.in_settings && s.mentioning()
+        || s.review.menu
+        || s.pull.checks
+        || s.pull.dialog().is_some()
+    {
         return Msg::Dismiss;
     }
     if s.in_settings {
@@ -130,7 +138,7 @@ pub fn escape_action(s: &State) -> Msg {
     if s.sending.revision.is_some() {
         return Msg::Prompt(PromptMsg::Cancel);
     }
-    Msg::Stop
+    Msg::Halt
 }
 pub fn command(s: &State, id: &str) -> Option<Msg> {
     if s.file.open() {
@@ -155,10 +163,14 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         "new_thread" => Msg::New,
         "search" => Msg::Timeline(TimelineMsg::Search),
         "next_question" => Msg::Timeline(TimelineMsg::Question),
-        "settings" => show(s.page.section),
+        "settings" => show(s.settings_section()),
         "settings_general" => show(Section::General),
         "settings_appearance" => show(Section::Appearance),
         "settings_agents" => show(Section::Agents),
+        "settings_usage" => show(Section::Usage),
+        "settings_prompts" => show(Section::Prompts),
+        "settings_workflows" => show(Section::Workflows),
+        "settings_servers" => show(Section::Servers),
         "settings_notifications" => show(Section::Notifications),
         "settings_shortcuts" => show(Section::Shortcuts),
         "settings_archive" => show(Section::Archive),
@@ -189,6 +201,9 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         }
         _ if s.current.is_none() => return None,
         "stop" => Msg::Stop,
+        "allow" | "deny" if !s.timeline.search.open && s.stage.question(s.current?).is_some() => {
+            Msg::Activity(ActivityMsg::Key(id == "allow"))
+        }
         "settle" => Msg::Inbox(InboxMsg::Settle(s.current?)),
         "snooze" => Msg::Inbox(InboxMsg::Times),
         "changes" => Msg::Changes,
@@ -222,17 +237,34 @@ fn matches_chord(c: &Chord, key: Shortcut) -> bool {
 }
 pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
     if key == Shortcut::new(Key::Escape) {
+        if !s.git.untrusted.is_empty() {
+            return Some(Msg::Dismiss);
+        }
         if s.file.open() {
             return Some(Msg::File(FileMsg::Escape));
         }
+    }
+    if s.project.draft.is_some() {
+        return (key == Shortcut::new(Key::Escape)).then_some(Msg::Project(ProjectMsg::Cancel));
+    }
+    if key == Shortcut::new(Key::Escape) {
         if s.page.recorder.is_some()
             || s.page.confirm.is_some()
             || s.page.menu.is_some()
             || s.popup.is_some()
             || s.pictures.edit.is_some()
+            || s.servers.edit.is_some()
+            || s.custom.edit.is_some()
             || s.review.menu
+            || s.history.menu.is_some()
             || s.history.asking
             || s.git.confirm
+            || s.library.edit.is_some()
+            || s.import.open
+            || s.host.open
+            || s.remotes.adding.is_some()
+            || s.remote()
+                .is_some_and(|i| s.remotes.list[i].session.panel.is_some())
         {
             return Some(Msg::Dismiss);
         }
@@ -240,7 +272,7 @@ pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
             return Some(Msg::Review(ReviewMsg::Cancel));
         }
         let escape = escape_action(s);
-        if !matches!(escape, Msg::Stop) {
+        if !matches!(escape, Msg::Halt) {
             return Some(escape);
         }
     }
@@ -251,7 +283,14 @@ pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
             ))))
         });
     }
-    bind_commands(s, key)
+    bind_commands(s, key).filter(|msg| s.remote().is_none() || reaches_remote(msg))
+}
+/// Whether a menu, a dialog or a find bar is open that Escape would close first.
+pub fn is_covered(s: &State) -> bool {
+    let escape = window_keys(s, Shortcut::new(Key::Escape));
+    s.timeline.search.open
+        || !s.git.untrusted.is_empty()
+        || !matches!(escape, None | Some(Msg::Halt | Msg::Stop))
 }
 pub fn bind_commands(s: &State, key: Shortcut) -> Option<Msg> {
     for row in &s.settings.bindings().rows {
@@ -263,7 +302,7 @@ pub fn bind_commands(s: &State, key: Shortcut) -> Option<Msg> {
         }
         if row.keys.iter().any(|c| matches_chord(c, key))
             && let Some(msg) = command(s, &row.id)
-            && (key != Shortcut::new(Key::Escape) || matches!(msg, Msg::Stop))
+            && (key != Shortcut::new(Key::Escape) || matches!(msg, Msg::Halt | Msg::Stop))
         {
             return Some(msg);
         }

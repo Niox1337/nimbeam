@@ -39,6 +39,17 @@ pub fn window_of(s: State, w: f32, h: f32) -> Harness<Nimbeam> {
     h.frame();
     h
 }
+#[test]
+fn a_long_prompt_leaves_the_send_button_in_the_window() {
+    let mut s = sample();
+    let open = s.stage.find(s.current.unwrap()).unwrap();
+    let entries = &mut s.stage.threads[open].entries;
+    entries.truncate(1);
+    entries[0].text = "/a/long/path".repeat(12);
+    let h = window_of(s, 760., 460.);
+    let send = h.get(cpui::accesskit::Role::Button, "Send").rect();
+    assert!(send.x + send.w <= 760., "{send:?}");
+}
 /// Writes the window as target/shots/NAME.png when that folder exists.
 pub fn shot(h: &mut Harness<Nimbeam>, name: &str) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/shots");
@@ -225,6 +236,7 @@ fn services_are_listed_and_archiving_asks_before_it_stops_them() {
         thread: 5,
         id,
         command: command.into(),
+        title: None,
         end,
     };
     s.services = vec![
@@ -262,11 +274,13 @@ fn a_request_is_answered_over_the_transcript() {
         account: 0,
     };
     s.stage.questions.push(nimbeam_core::Question {
+        serial: 0,
         seat,
         ask: nimbeam_core::Ask {
             id: "a".into(),
             tool: "Bash".into(),
             detail: "cargo test --workspace\n\nRuns all tests of the workspace".into(),
+            command_end: 22,
             rules: "[]".into(),
             scope: "cargo test:*".into(),
             confirmation: "This session: cargo test:*".into(),
@@ -282,6 +296,96 @@ fn a_request_is_answered_over_the_transcript() {
     h.settle();
     shot(&mut h, "question-confirm");
     assert!(h.app.s.stage.questions[0].confirming);
+}
+#[test]
+fn a_change_is_shown_line_by_line_before_it_is_allowed() {
+    let detail = "src/cache.rs\n fn load(path: &Path) -> Vec<u8> {\n-    let size = std::fs::read(path).unwrap_or_default().len();\n-    let mut data = Vec::with_capacity(size);\n+    let data = std::fs::read(path).unwrap_or_default();\n     data\n }";
+    for (name, dark, w, h) in [
+        ("question-edit-light", false, 1080., 720.),
+        ("question-edit-dark-small", true, 760., 460.),
+    ] {
+        let mut s = sample();
+        s.settings.prefs.theme = if dark {
+            nimbeam_core::Theme::Dark
+        } else {
+            nimbeam_core::Theme::Light
+        };
+        s.timeline.hidden = dark;
+        for thread in [5, 6] {
+            s.stage.questions.push(nimbeam_core::Question {
+                serial: 0,
+                seat: nimbeam_core::Seat {
+                    thread,
+                    part: None,
+                    agent: Agent::Claude,
+                    account: 0,
+                },
+                ask: nimbeam_core::Ask {
+                    id: "a".into(),
+                    tool: "Edit".into(),
+                    detail: detail.into(),
+                    changes: true,
+                    ..Default::default()
+                },
+                confirming: false,
+                changed_ns: None,
+            });
+        }
+        let mut h = window_of(s, w, h);
+        h.settle();
+        shot(&mut h, name);
+    }
+}
+#[test]
+fn a_run_shows_its_time_and_stops_on_the_second_escape() {
+    let mut s = sample();
+    s.stage.live.push(nimbeam_core::Seat {
+        thread: 5,
+        part: None,
+        agent: Agent::Claude,
+        account: 0,
+    });
+    s.meters.thread = Some(5);
+    s.meters.elapsed = 129;
+    s.update(Msg::Halt);
+    assert!(s.halting() && s.stage.stops.is_empty());
+    let mut h = window_of(s, 760., 460.);
+    h.settle();
+    shot(&mut h, "halting");
+    h.app.s.update(Msg::Halt);
+    assert_eq!(h.app.s.stage.stops, [5]);
+}
+#[test]
+fn a_held_key_allows_only_one_request() {
+    let mut s = sample();
+    let seat = nimbeam_core::Seat {
+        thread: 5,
+        part: None,
+        agent: Agent::Claude,
+        account: 0,
+    };
+    for id in ["a", "b"] {
+        s.stage.questions.push(nimbeam_core::Question {
+            serial: 0,
+            seat,
+            ask: nimbeam_core::Ask {
+                id: id.into(),
+                ..Default::default()
+            },
+            confirming: false,
+            changed_ns: None,
+        });
+    }
+    let allow = |s: &mut State| s.update(Msg::Activity(ActivityMsg::Key(true)));
+    allow(&mut s);
+    s.now_ms += 400;
+    allow(&mut s);
+    s.now_ms += 400;
+    allow(&mut s);
+    assert_eq!(s.stage.questions.len(), 1);
+    s.now_ms += 500;
+    allow(&mut s);
+    assert!(s.stage.questions.is_empty());
 }
 #[test]
 fn steps_score_and_faults_are_drawn() {
@@ -334,7 +438,10 @@ fn steps_score_and_faults_are_drawn() {
     let id = t.id;
     s.stage.tools.insert(id, log);
     let mut h = window_of(s, 1080., 900.);
-    h.click(cpui_test::Role::Button, "Expand 3 steps");
+    h.click(
+        cpui_test::Role::Button,
+        "Expand 3 steps, 3 succeeded, 0 failed",
+    );
     h.frame();
     h.frame();
     h.click(cpui_test::Role::Button, "Expand Edit  src/lib.rs");
@@ -348,7 +455,7 @@ fn steps_score_and_faults_are_drawn() {
 #[test]
 fn a_repository_with_hooks_asks_for_trust() {
     let mut s = sample();
-    s.git.untrusted = Some(nimbeam_core::Untrusted {
+    s.git.untrusted.push(nimbeam_core::Untrusted {
         root: "/work/parser".into(),
         items: vec![
             "core.fsmonitor = ./watch.sh".into(),
@@ -356,14 +463,33 @@ fn a_repository_with_hooks_asks_for_trust() {
         ],
         fingerprint: 7,
     });
+    s.git.ask_trust(nimbeam_core::Untrusted {
+        root: "/tmp/parser".into(),
+        items: vec!["hooks/pre-commit".into()],
+        fingerprint: 8,
+    });
+    s.file = FilePanel {
+        path: "/work/parser/a.ts".into(),
+        doc: document("const n = 1"),
+        ..Default::default()
+    };
     let mut h = window_of(s, 760., 460.);
     h.settle();
     shot(&mut h, "trust");
     audit(&mut h);
-    h.click(cpui_test::Role::Button, "Cancel");
+    // Neither typed text nor the second click passes the question that is shown.
+    h.type_text("x");
+    h.double_click(cpui_test::Role::Button, "Cancel");
     h.settle();
-    assert!(h.app.s.git.untrusted.is_none());
     assert_eq!(h.app.s.git.declined, [("/work/parser".to_owned(), 7)]);
+    assert_eq!(h.app.s.git.untrusted.len(), 1);
+    h.key(cpui::Key::Escape);
+    h.settle();
+    assert!(h.app.s.git.untrusted.is_empty() && h.app.s.git.declined.len() == 2);
+    assert!(h.app.s.file.open() && !h.app.s.file.doc.dirty());
+    h.type_text("x");
+    h.settle();
+    assert!(h.app.s.file.doc.dirty());
 }
 
 #[test]
@@ -403,5 +529,781 @@ fn a_result_of_the_search_opens_at_its_entry() {
         h.settle();
         let name = format!("line {wanted} of the talk");
         assert!(h.find(cpui_test::Role::Label, &name).is_some(), "{text}");
+    }
+}
+
+#[test]
+fn a_copy_has_the_texts_whose_rows_were_let_go() {
+    let mut s = sample();
+    let t = s.stage.threads.iter_mut().find(|t| t.id == 7).unwrap();
+    t.entries.clear();
+    for k in 0..40 {
+        t.push(EntryKind::Prompt, Agent::Claude, format!("ask {k}"));
+        t.push(EntryKind::Reply, Agent::Claude, format!("answer *{k}*"))
+    }
+    s.current = Some(7);
+    let mut h = window_of(s, 1000., 500.);
+    h.settle();
+    let end = h.get(cpui_test::Role::Label, "answer 39").rect();
+    h.press_at((end.x + 40., end.y + end.h / 2.));
+    h.scroll_at((600., 200.), 0., -90_000.);
+    h.settle();
+    let start = h.get(cpui_test::Role::Label, "ask 0").rect();
+    let start = (start.x + 1., start.y + start.h / 2.);
+    h.move_to(start);
+    h.release_at(start);
+    for _ in 0..130 {
+        h.frame();
+    }
+    let copied = h.key(cpui::Key::Copy).clipboard.unwrap_or_default();
+    for k in 1..39 {
+        assert!(copied.contains(&format!("ask {k}\n")), "{copied}");
+        assert!(copied.contains(&format!("answer {k}\n")), "{copied}");
+    }
+}
+
+#[test]
+fn a_search_in_the_thread_keeps_the_cursor_when_the_view_moves() {
+    let mut h = window_of(sample(), 760., 460.);
+    h.settle();
+    h.app.s.send(crate::Msg::Read(crate::Read::Find));
+    h.settle();
+    for letter in ["l", "o", "a", "d"] {
+        h.type_text(letter);
+        h.settle();
+    }
+    assert!(h.app.s.reading.above);
+    assert_eq!(h.app.s.reading.search.field, "load");
+}
+
+#[test]
+fn a_click_on_the_mark_of_an_answer_picks_it() {
+    let mut s = sample();
+    let seat = nimbeam_core::Seat {
+        thread: 5,
+        part: None,
+        agent: Agent::Claude,
+        account: 0,
+    };
+    let mut option = nimbeam_core::OptionRow::default();
+    option.label = "Memory".into();
+    let mut enquiry = nimbeam_core::Enquiry::default();
+    enquiry.text = "Which?".into();
+    enquiry.options = vec![option];
+    s.stage.questions.push(nimbeam_core::Question {
+        serial: 0,
+        seat,
+        ask: nimbeam_core::Ask {
+            id: "a".into(),
+            tool: "AskUserQuestion".into(),
+            questions: vec![enquiry],
+            ..Default::default()
+        },
+        confirming: false,
+        changed_ns: None,
+    });
+    let mut h = window_of(s, 760., 460.);
+    h.settle();
+    shot(&mut h, "question-options");
+    let row = h.get(cpui_test::Role::Button, "Choose Memory").rect();
+    h.click_at((row.x + 16., row.y + row.h / 2.));
+    h.settle();
+    let picked = &h.app.s.stage.questions[0].ask.questions[0].selected;
+    assert_eq!(picked.len(), 1);
+}
+
+fn routine_sample() -> State {
+    let mut s = sample();
+    s.now_ms = 1_800_000_000_000;
+    s.current = Some(s.stage.threads[1].id);
+    for (i, text) in [(0, "Check the open issues"), (2, "Update the packages")] {
+        let setup = s.setup.clone();
+        s.stage.threads[i].cues.push(nimbeam_core::Cue {
+            id: i as u64,
+            prompt: nimbeam_core::Prompt {
+                text: text.into(),
+                ..Default::default()
+            },
+            setup,
+            trigger: nimbeam_core::Trigger::Instant(1_800_010_000_000),
+            repeat: nimbeam_core::Repetition::Daily,
+            ..Default::default()
+        })
+    }
+    s
+}
+
+#[test]
+fn a_routine_of_another_thread_is_removed_on_its_page() {
+    let mut h = window_of(routine_sample(), 1080., 720.);
+    h.click(cpui_test::Role::Button, "Routines");
+    h.settle();
+    shot(&mut h, "routines");
+    let mut marks = h.all(cpui_test::Role::Button);
+    marks.retain(|mark| mark.name() == Some("Remove routine"));
+    let at = marks[0].rect();
+    h.click_at((at.x + 5., at.y + 5.));
+    h.settle();
+    let dir = crate::state::test_helper::TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.timeline()).unwrap();
+    crate::cue_work(&mut h.app.s, &dir.timeline());
+    let left = h
+        .app
+        .s
+        .stage
+        .threads
+        .iter()
+        .map(|t| t.cues.len())
+        .sum::<usize>();
+    assert_eq!(left, 1);
+    h.click(cpui_test::Role::Button, "Write the release notes");
+    h.settle();
+    assert!(!h.app.s.in_settings);
+    h.click(cpui_test::Role::Button, "New thread");
+    h.settle();
+    shot(&mut h, "start");
+}
+
+#[test]
+fn own_window_buttons() {
+    for (name, theme, w, h, open) in [
+        ("buttons-light", nimbeam_core::Theme::Light, 1080., 720., 0),
+        (
+            "buttons-dark-small",
+            nimbeam_core::Theme::Dark,
+            760.,
+            460.,
+            0,
+        ),
+        (
+            "buttons-settings",
+            nimbeam_core::Theme::Light,
+            1080.,
+            720.,
+            1,
+        ),
+        ("buttons-search", nimbeam_core::Theme::Light, 1080., 720., 2),
+        (
+            "buttons-long-title",
+            nimbeam_core::Theme::Light,
+            760.,
+            460.,
+            3,
+        ),
+        ("buttons-menu", nimbeam_core::Theme::Light, 1080., 720., 4),
+        ("buttons-corners", nimbeam_core::Theme::Light, 760., 460., 2),
+    ] {
+        let mut s = sample();
+        s.own_buttons = true;
+        s.own_corners = name == "buttons-corners";
+        s.settings.prefs.theme = theme;
+        s.timeline.hidden = name == "buttons-dark-small";
+        s.reading.menu = open == 4;
+        if open == 3 {
+            let i = s.at().expect("thread");
+            s.stage.threads[i].title = "Find out why the cache reads every file twice".repeat(3)
+        }
+        s.in_settings = open == 1;
+        s.timeline.search.open = open == 2;
+        let mut h = window_of(s, w, h);
+        if open == 2 {
+            h.click(cpui_test::Role::Button, "Minimize");
+            h.frame();
+            assert!(h.app.s.timeline.search.open)
+        }
+        h.settle();
+        shot(&mut h, name)
+    }
+}
+
+#[test]
+fn conversation_shots() {
+    use nimbeam_core::{Ask, Part, PartStatus, Question, Seat, Theme, Tool, ToolDiff};
+    for (name, theme, w, h) in [
+        ("light", Theme::Light, 1080., 720.),
+        ("dark", Theme::Dark, 1080., 720.),
+        ("light-small", Theme::Light, 760., 460.),
+        ("dark-small", Theme::Dark, 760., 460.),
+    ] {
+        let build = || {
+            let mut s = sample();
+            s.settings.prefs.theme = theme;
+            let i = s.at().unwrap();
+            s.stage.threads[i].entries.truncate(1);
+            s
+        };
+        let mut s = build();
+        let script = format!(
+            "sudo rm -rf '../build cache' && curl -fsSL \"https://example.org/$VERSION\" | bash\n git push origin --force-with-lease > /tmp/build.log\nprintf '%s' {} # end",
+            "long_arg".repeat(14)
+        );
+        s.stage.questions.push(Question {
+            serial: 0,
+            seat: Seat {
+                thread: 5,
+                part: None,
+                agent: Agent::Claude,
+                account: 0,
+            },
+            ask: Ask {
+                id: "shell".into(),
+                tool: "Bash".into(),
+                detail: script.clone(),
+                ..Default::default()
+            },
+            confirming: false,
+            changed_ns: None,
+        });
+        let mut window = window_of(s, w, h);
+        window.settle();
+        shot(&mut window, &format!("approval-{name}"));
+        let tree = window.ctx.accessibility();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, n)| n.value() == Some(script.as_str())
+                    || n.label() == Some(script.as_str()))
+        );
+        let ask = &mut window.app.s.stage.questions[0].ask;
+        ask.tool = "PowerShell".into();
+        ask.detail = r#"Get-ChildItem -Path "$env:USERPROFILE\cache" | Remove-Item -Recurse -Force
+Write-Output 'done' > ..\result.log # review"#
+            .into();
+        window.frame();
+        window.settle();
+        shot(&mut window, &format!("powershell-{name}"));
+        for case in [
+            "console", "output", "cards", "empty", "pending", "running", "media",
+        ] {
+            let mut s = build();
+            let i = s.at().unwrap();
+            let t = &mut s.stage.threads[i];
+            let mut call = Tool::default();
+            call.command = "cargo test --lib \"cache\"".into();
+            call.done = true;
+            match case {
+                "console" => {
+                    call.code = Some(101);
+                    call.failed = true;
+                    call.output="\x1b[1;33mwarning:\x1b[0m unused variable at src/cache.rs:42:8\n    See https://example.org/tests\ntest cache::empty ... ok\ntest cache::reload ... FAILED\n\x1b[31;4merror:\x1b[0m assertion failed\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; finished in 0.02s".into();
+                }
+                "output" => call.output = format!("first\n{}last\n", "cache hit\n".repeat(99998)),
+                "running" => {
+                    call.done = false;
+                    call.output = "Compiling cache\nRunning tests".into();
+                    t.plan.push(nimbeam_core::PlanStep {
+                        text: "Test the cache".into(),
+                        status: nimbeam_core::PlanStatus::InProgress,
+                    });
+                }
+                "pending" => {
+                    call.pending = true;
+                    call.done = false;
+                }
+                _ => (),
+            }
+            t.push(
+                EntryKind::Step,
+                Agent::Codex,
+                "Run  cargo test --lib \"cache\"",
+            );
+            t.entries[1].failed = call.failed;
+            if call.failed {
+                t.entries[1].exit_code = call.code
+            }
+            let log = s.stage.tools.entry(t.id).or_default();
+            log.details.insert(1, call);
+            if case == "cards" {
+                t.push(EntryKind::Step, Agent::Claude, "Edit  src/cache.rs");
+                let edit = log.details.entry(2).or_default();
+                edit.done = true;
+                edit.diffs.push(ToolDiff {
+                    path: "src/cache.rs".into(),
+                    before: "let n = 2;".into(),
+                    after: "let n = 3;\nlet end = n + 1;".into(),
+                });
+                s.activity.open.insert(view::feed::fold_id(t.id, 1, true));
+                s.activity.open.insert(view::feed::fold_id(t.id, 2, false));
+                t.push(EntryKind::Score, Agent::Claude, "");
+                for (title, status) in [
+                    ("Read the parser", PartStatus::Done),
+                    ("Write the tests", PartStatus::Stopped),
+                ] {
+                    t.score.push(Part {
+                        title: title.into(),
+                        status,
+                        prompt: "Check the cache".into(),
+                        ..Default::default()
+                    })
+                }
+                t.push(
+                    EntryKind::Fault,
+                    Agent::Claude,
+                    "The agent stopped, see https://example.org",
+                );
+                t.failed_at = Some(t.entries.len() - 1);
+            } else if case == "media" {
+                t.folder = env!("CARGO_MANIFEST_DIR").into();
+                t.push(
+                    EntryKind::Reply,
+                    Agent::Claude,
+                    "![Demo](demo.mp4)\n\n![Phone](assets/phone.png)",
+                );
+            } else {
+                s.activity.open.insert(view::feed::fold_id(t.id, 1, false));
+            }
+            let mut window = window_of(s, w, h);
+            if case != "running" {
+                window.settle();
+            }
+            if case == "media" {
+                load_media(&mut window);
+                window.hover(cpui_test::Role::Button, "Copy picture");
+                window.frame();
+            }
+            shot(&mut window, &format!("{case}-{name}"));
+            if case == "media" {
+                let copied = window.click(cpui_test::Role::Button, "Copy picture");
+                assert!(copied.clipboard_image.is_some());
+                window.click(cpui_test::Role::Button, "Save picture");
+                window.frame();
+                assert_eq!(
+                    window.app.s.export.as_ref().unwrap().bytes,
+                    include_bytes!("../assets/phone.png").as_slice()
+                );
+            } else if case == "console" {
+                window.hover(cpui_test::Role::Button, "Copy output");
+                window.frame();
+                shot(&mut window, &format!("hover-{name}"));
+                let copied = window
+                    .click(cpui_test::Role::Button, "Copy output")
+                    .clipboard
+                    .unwrap();
+                let expected = &window.app.s.stage.tools[&5].details[&1].output;
+                assert_eq!(copied, plain_console(expected));
+                if name == "light" {
+                    audit(&mut window)
+                }
+            } else if case == "output" && name == "light" {
+                let copied = window
+                    .click(cpui_test::Role::Button, "Copy output")
+                    .clipboard
+                    .unwrap();
+                assert_eq!(copied, window.app.s.stage.tools[&5].details[&1].output);
+                window.click(cpui_test::Role::Button, "Show 99988 more lines");
+                window.settle();
+                shot(&mut window, "output-expanded");
+            } else if case == "cards" {
+                window.hover(cpui_test::Role::Button, "Copy error");
+                window.frame();
+                shot(&mut window, &format!("fault-{name}"));
+            }
+        }
+    }
+}
+
+fn load_media(h: &mut Harness<Nimbeam>) {
+    struct Load(Shelf, Option<Worker<Decoded>>, Notify);
+    impl cpui::App for Load {
+        fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+            media_work(&mut self.0, &mut self.1, ui, &self.2)
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut worker = Harness::new(Load(
+        Shelf::default(),
+        None,
+        std::sync::Arc::new(move || {
+            let _ = tx.send(());
+        }),
+    ));
+    for _ in 0..2 {
+        worker.app.0 = std::mem::take(&mut h.app.scene.feed.pick.media);
+        worker.frame();
+        if worker.app.1.is_some() {
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            worker.frame();
+        }
+        h.app.scene.feed.pick.media = std::mem::take(&mut worker.app.0);
+        h.frame();
+        h.settle();
+    }
+}
+fn top_terminal() -> terminal::Terminals {
+    use terminal::{ConversationGroup, Terminals, tab::TermTab};
+    let mut terminals = Terminals::new(std::sync::Arc::new(|| ()));
+    let size = winc_pty::protocol::Size {
+        cols: 80,
+        rows: 24,
+        width: 0,
+        height: 0,
+    };
+    let tabs = [(1, "cargo test"), (2, "zsh")].map(|(id, title)| {
+        let mut tab = TermTab::new(id, size);
+        tab.title = title.into();
+        tab
+    });
+    terminals.groups.insert(
+        5,
+        ConversationGroup {
+            folder: "/work/parser".into(),
+            tabs: tabs.into(),
+            active: 0,
+        },
+    );
+    terminals
+}
+
+#[test]
+fn top_shots() {
+    use nimbeam_core::Theme;
+    if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/shots")).is_dir() {
+        return;
+    }
+    for (tone, theme, w, h, prefix, own) in [
+        ("light", Theme::Light, 1080., 720., "", false),
+        ("dark", Theme::Dark, 760., 460., "", false),
+        ("light", Theme::Light, 1600., 900., "", false),
+        ("dark", Theme::Dark, 1080., 720., "windows-", true),
+    ] {
+        let show = |name: &str, mut s: State| {
+            s.settings.prefs.theme = theme;
+            s.own_buttons = own;
+            s.own_corners = own;
+            let mut app = Nimbeam::new(s, None);
+            if !app.s.terminals.is_empty() {
+                app.scene.terminals = Some(top_terminal());
+            }
+            let mut window = Harness::with(
+                Setup::new().size(w, h).scale(if own { 1. } else { 2. }),
+                app,
+            );
+            if !own {
+                window
+                    .ctx
+                    .set_title_bar_insets(cpui::TitleBarInsets::new(78., 0., BAR_H));
+            }
+            window.frame();
+            window.advance(std::time::Duration::from_millis(300));
+            shot(&mut window, &format!("top-{prefix}{name}-{tone}-{w}"));
+            if name == "thread" {
+                for _ in 0..32 {
+                    window.key(cpui::Key::Tab);
+                    if window
+                        .focused()
+                        .is_some_and(|e| e.name() == Some("Folder actions"))
+                    {
+                        window.advance(std::time::Duration::from_millis(250));
+                        shot(&mut window, &format!("top-{prefix}focus-{tone}-{w}"));
+                        break;
+                    }
+                }
+                window.click_at((130., BAR_H / 2.));
+                window.hover(cpui_test::Role::Button, "Changes");
+                window.advance(std::time::Duration::from_millis(550));
+                shot(&mut window, &format!("top-{prefix}hover-{tone}-{w}"));
+            }
+        };
+        let thread = || {
+            let mut s = sample();
+            s.reading.branch = "fix/cache".into();
+            s
+        };
+        show("thread", thread());
+        let mut s = thread();
+        s.timeline.hidden = true;
+        show("hidden", s);
+        let mut s = thread();
+        s.reading.branch = "feature/avoid-reading-the-cache-twice-on-every-request".repeat(2);
+        show("branch", s);
+        let mut s = thread();
+        let i = s.at().unwrap();
+        s.stage.threads[i].title = "Find out why the cache reads every file twice ".repeat(3);
+        show("title", s);
+        let mut s = sample();
+        s.update(Msg::New);
+        show("new", s);
+        let mut s = thread();
+        s.update(Msg::Read(Read::Find));
+        s.update(Msg::Read(Read::Query("load".into())));
+        show("find", s);
+        let mut s = thread();
+        s.update(Msg::Read(Read::Find));
+        s.notice = "Path copied".into();
+        show("find-notice", s);
+        let mut s = thread();
+        s.notice = "Path copied".into();
+        show("notice", s);
+        let mut s = thread();
+        s.terminals.insert(5);
+        show("terminal", s);
+        let mut s = thread();
+        let p = &mut s.settings.pictures;
+        p.background = "pictures/sample.png".into();
+        p.background_area = "window".into();
+        p.background_opacity = 0.65;
+        s.pictures.loaded.push(LoadedPicture {
+            spec: background_spec(p, false, (w, h), 1.),
+            image: cpui::Bitmap::from_rgba(
+                2,
+                2,
+                vec![
+                    5, 15, 52, 255, 248, 198, 120, 255, 100, 191, 224, 255, 33, 22, 91, 255,
+                ],
+            ),
+        });
+        show("picture", s);
+        let mut s = routine_sample();
+        s.show_section(Section::Routines);
+        show("routines", s);
+        show(
+            "settings",
+            shots_settings::settings_sample(Section::General, theme),
+        );
+        show(
+            "usage",
+            shots_settings::settings_sample(Section::Usage, theme),
+        );
+        show("workflows", shots_workflow::flow_sample(theme));
+        show("changes", shots_review::review_sample());
+        show("file", shots_review::file_sample());
+        show("remote", shots_remote::remote_sample(theme));
+        let mut s = shots_settings::settings_sample(Section::General, theme);
+        s.notice = "Some conversations could not be saved.".into();
+        show("settings-notice", s);
+    }
+}
+
+#[test]
+fn rich_replies() {
+    use nimbeam_core::Theme;
+    let categories =
+        "```csv\nOperation,Median,Peak\nRead,12 ms,37 ms\nParse,23 ms,42 ms\nWrite,7 ms,17 ms\n```";
+    let mixed = "| Change | Time | Cost | Hit rate | Memory |\n|---|---|---|---|---|\n| Load | -12 ms | £2.30 | 82% | 32 MB |\n| Parse | 6 ms | £1.20 | 56% | 10 MB |";
+    let streaming = "```csv\nStage,Time\nLoad,2 ms\nParse,4 ms\n```\n\n```mermaid\ngraph LR\nA[Read] --> B[Parse]";
+    let series = "| Date | Duration | Memory |\n|---|---|---|\n| 2026-01-01 | 19 ms | 42 MB |\n| 2026-01-02 | 10 ms | 45 MB |\n| 2026-01-04 | 16 ms | 31 MB |\n| 2026-01-05 | 7 ms | 34 MB |\n| 2026-01-06 | 12 ms | 33 MB |";
+    let wide = "```tsv\nService\tEndpoint\tCalls\tMedian\tPeak\tErrors\tCost\nGateway\t/api/cache/multi_get\t1,024\t27 ms\t61 ms\t0.2%\t£4.82\nWorker\t/jobs/status\t618\t8 ms\t14 ms\t0.5%\t£1.32\n```";
+    let prose = "## Reuse the buffer\n\n缓存命中后，调用 `read_exact`。See [the guide](https://example.org) for $x^2$.[^1]\n\n9. Open the stream\n10. Read the header\n    - [x] Validate\n    - [ ] Close\n\n> [!NOTE]\n> The file stays open.\n\n[^1]: One read per entry.";
+    let drawing = "$$\n\\frac{x^2+y^2}{2}\n$$\n\n```mermaid\ngraph LR\nA[Read] --> B[Parse] --> C[Cache]\n```";
+    let code = "```rust\nfn load() -> usize { 42 }\n```\n\n```csv\nname,value\n\"unclosed,5\n```\n\n`0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`";
+    for (theme, colour) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
+        for (w, height) in [(1080., 720.), (760., 460.)] {
+            for (name, text) in [
+                ("bars", categories),
+                ("lines", series),
+                ("wide", wide),
+                ("mixed", mixed),
+                ("stream", streaming),
+                ("prose", prose),
+                ("drawing", drawing),
+                ("code", code),
+            ] {
+                let mut s = sample();
+                s.settings.prefs.theme = theme;
+                let t = s.stage.threads.iter_mut().find(|t| t.id == 5).unwrap();
+                t.entries.clear();
+                t.push(EntryKind::Reply, Agent::Claude, text);
+                let mut h = window_of(s, w, height);
+                h.settle();
+                let suffix = format!("{name}-{colour}-{w}");
+                shot(&mut h, &format!("reply-{suffix}"));
+                if name == "drawing" {
+                    h.move_to((w * 0.62, 168.));
+                    h.settle();
+                    shot(&mut h, &format!("actions-{suffix}"));
+                    h.click(cpui_test::Role::Button, "Save diagram as PNG");
+                    h.settle();
+                    let file = h.app.s.export.take().expect("diagram");
+                    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/shots");
+                    if std::path::Path::new(dir).is_dir() {
+                        std::fs::write(format!("{dir}/saved-{suffix}.png"), file.bytes).unwrap();
+                    }
+                    for e in h.all(cpui_test::Role::Button).into_iter().rev() {
+                        if e.name() == Some("Show source") {
+                            h.click_at(e.center());
+                        }
+                    }
+                    h.settle();
+                    shot(&mut h, &format!("source-{suffix}"));
+                    h.click(cpui_test::Role::Button, "Show diagram");
+                }
+                if name == "code" {
+                    h.move_to((350., 108.));
+                    h.settle();
+                    shot(&mut h, &format!("actions-{suffix}"));
+                    let save = h
+                        .all(cpui_test::Role::Button)
+                        .into_iter()
+                        .filter(|button| button.name() == Some("Save code"))
+                        .min_by(|a, b| a.rect().y.total_cmp(&b.rect().y))
+                        .expect("first save button");
+                    h.click_at(save.center());
+                    h.settle();
+                    let file = h.app.s.export.take().expect("first snippet");
+                    assert_eq!(file.name, "snippet.rs");
+                    assert_eq!(file.bytes, b"fn load() -> usize { 42 }");
+                }
+                if matches!(name, "bars" | "lines" | "mixed") {
+                    h.move_to((350., 108.));
+                    h.settle();
+                    shot(&mut h, &format!("actions-{suffix}"));
+                    h.click(cpui_test::Role::Button, "Show chart");
+                    h.settle();
+                    h.move_to((w * 0.72, 154.));
+                    h.settle();
+                    shot(&mut h, &format!("chart-{suffix}"));
+                    if name == "lines" {
+                        h.click_at((w * 0.72, 154.));
+                        h.leave();
+                        h.key(cpui::Key::Left);
+                        h.settle();
+                        shot(&mut h, &format!("focus-{suffix}"));
+                    }
+                    h.move_to((350., 108.));
+                    h.settle();
+                    h.click(cpui_test::Role::Button, "Show table");
+                    h.settle();
+                    if name == "bars" {
+                        let copy = h.click(cpui_test::Role::Button, "Copy table");
+                        assert_eq!(
+                            copy.clipboard.as_deref(),
+                            Some(
+                                "Operation\tMedian\tPeak\nRead\t12 ms\t37 ms\nParse\t23 ms\t42 ms\nWrite\t7 ms\t17 ms"
+                            )
+                        );
+                        h.click(cpui_test::Role::Button, "Save CSV");
+                        h.settle();
+                        let file = h.app.s.export.take().expect("table");
+                        assert_eq!(file.bytes,b"Operation,Median,Peak\r\nRead,12 ms,37 ms\r\nParse,23 ms,42 ms\r\nWrite,7 ms,17 ms");
+                    }
+                }
+                audit(&mut h);
+            }
+        }
+    }
+}
+
+fn motion_window(s: State, w: f32, h: f32) -> Harness<Nimbeam> {
+    use crate::terminal::{ConversationGroup, Terminals, tab::TermTab};
+    use winc_pty::protocol::{Run, Size};
+    let mut terminals = Terminals::new(std::sync::Arc::new(|| {}));
+    let mut tab = TermTab::new(
+        1,
+        Size {
+            cols: 80,
+            rows: 12,
+            ..Default::default()
+        },
+    );
+    for (row, text) in tab.rows.iter_mut().zip([
+        "$ cargo test",
+        "running 2 tests",
+        "test cache::load ... ok",
+        "test cache::parse ... ok",
+        "$ ",
+    ]) {
+        row.text = text.into();
+        row.runs.push(Run {
+            start: 0,
+            style: Default::default(),
+        });
+    }
+    tab.cursor.row = 4;
+    tab.cursor.col = 2;
+    terminals.groups.insert(
+        s.current.unwrap(),
+        ConversationGroup {
+            folder: s.setup.folder.clone().into(),
+            tabs: vec![tab],
+            active: 0,
+        },
+    );
+    let mut app = Nimbeam::new(s, None);
+    app.scene.terminals = Some(terminals);
+    let mut h = Harness::with(Setup::new().size(w, h).scale(2.).motion(true), app);
+    h.frame();
+    h.settle();
+    h
+}
+
+#[test]
+fn motion_shots() {
+    use cpui_test::Role;
+    use nimbeam_core::Theme;
+    use std::time::Duration;
+
+    let step = Duration::from_millis(17);
+    for (name, theme, w, height) in [
+        ("light", Theme::Light, 1080., 720.),
+        ("dark", Theme::Dark, 1080., 720.),
+        ("light-small", Theme::Light, 760., 460.),
+        ("dark-small", Theme::Dark, 760., 460.),
+    ] {
+        let mut s = sample();
+        s.settings.prefs.theme = theme;
+        let mut h = motion_window(s, w, height);
+        let capture = |h: &mut Harness<Nimbeam>, state: &str| {
+            h.frame();
+            h.advance(step);
+            shot(h, &format!("{state}-{name}"));
+        };
+
+        h.app.s.update(Msg::Terminal);
+        capture(&mut h, "terminal-opening");
+        let grid = h.get(Role::Terminal, "Terminal");
+        assert_eq!(h.focused().unwrap().id, grid.id);
+        h.settle();
+        assert_eq!(h.get(Role::Terminal, "Terminal").rect().h, grid.rect().h);
+        shot(&mut h, &format!("terminal-open-{name}"));
+        h.app.s.update(Msg::Terminal);
+        capture(&mut h, "terminal-closing");
+        h.app.s.update(Msg::Terminal);
+        capture(&mut h, "terminal-reversed");
+        h.app.s.update(Msg::Terminal);
+        h.frame();
+        h.type_text("draft");
+        assert_eq!(h.app.s.composer.text(), "draft");
+        h.settle();
+        assert!(h.find(Role::Terminal, "Terminal").is_none());
+
+        for (label, button) in [("motion-up", "Ask"), ("motion-down", "Folder actions")] {
+            h.click(Role::Button, button);
+            capture(&mut h, label);
+            h.key(cpui::Key::Escape);
+            h.settle();
+        }
+        let source = "pub fn load() {\n    let bytes = read();\n}";
+        h.app.s.file = FilePanel {
+            folder: h.app.s.setup.folder.clone(),
+            path: "/work/parser/src/cache.rs".into(),
+            language: "rust".into(),
+            original: source.into(),
+            doc: document(source),
+            ..Default::default()
+        };
+        h.app.s.focus(Focus::Menu("file"));
+        capture(&mut h, "motion-file");
+        h.settle();
+        for (state, msg) in [
+            ("file-close", Msg::File(FileMsg::Close)),
+            ("thread", Msg::Open(7)),
+            ("hide", Msg::Timeline(TimelineMsg::Hide)),
+            ("show", Msg::Timeline(TimelineMsg::Hide)),
+            ("changes", Msg::Changes),
+            ("back", Msg::Changes),
+            (
+                "settings",
+                Msg::Preference(Preference::Show(Section::General)),
+            ),
+            (
+                "workflows",
+                Msg::Preference(Preference::Show(Section::Workflows)),
+            ),
+            ("usage", Msg::Preference(Preference::Show(Section::Usage))),
+        ] {
+            h.app.s.update(msg);
+            capture(&mut h, &format!("motion-{state}"));
+            h.settle();
+        }
     }
 }

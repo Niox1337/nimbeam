@@ -310,7 +310,7 @@ impl Bindings {
     }
 }
 
-fn chord_value(keys: &[Chord]) -> Value {
+pub(crate) fn chord_value(keys: &[Chord]) -> Value {
     match keys {
         [] => Value::String(String::new()),
         [c] => Value::String(c.text()),

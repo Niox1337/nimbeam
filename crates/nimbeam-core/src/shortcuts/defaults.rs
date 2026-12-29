@@ -59,6 +59,8 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
         "Next question",
         "mod+shift+j",
     );
+    add("Threads", Window, "allow", "Allow request", "mod+shift+y");
+    add("Threads", Window, "deny", "Deny request", "mod+shift+n");
     for n in 1..=9 {
         add(
             "Threads",
@@ -206,6 +208,28 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
         Window,
         "settings_agents",
         "Settings / Agents",
+        "",
+    );
+    add("Settings", Window, "settings_usage", "Settings / Usage", "");
+    add(
+        "Settings",
+        Window,
+        "settings_prompts",
+        "Settings / Prompts",
+        "",
+    );
+    add(
+        "Settings",
+        Window,
+        "settings_workflows",
+        "Settings / Workflows",
+        "",
+    );
+    add(
+        "Settings",
+        Window,
+        "settings_servers",
+        "Settings / MCP servers",
         "",
     );
     add(

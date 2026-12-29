@@ -36,17 +36,24 @@ fn main() {
                 .files([
                     "native/appearance_mac.m",
                     "native/closing_mac.m",
+                    "native/computer_mac.m",
+                    "native/frames_mac.m",
                     "native/keychain.m",
                     "native/notify_mac.m",
                     "native/pictures_mac.m",
+                    "native/speech_mac.m",
                 ])
                 .compile("desktop_mac");
             for framework in [
                 "AppKit",
+                "AVFoundation",
+                "Carbon",
+                "Speech",
                 "Foundation",
                 "CoreText",
                 "ImageIO",
                 "CoreGraphics",
+                "CoreMedia",
                 "Security",
                 "UserNotifications",
             ] {
@@ -68,12 +75,20 @@ fn main() {
                 "native/pictures_win.c",
                 "native/open_win.c",
                 "native/config_win.c",
+                "native/frames_win.c",
             ]);
             let resource = std::env::var("OUT_DIR").unwrap() + "/icon.res";
             let icon = std::fs::read("assets/Nimbeam.ico").unwrap();
             std::fs::write(&resource, icon_resource(&icon)).unwrap();
             println!("cargo:rustc-link-arg-bins={resource}");
-            for lib in ["advapi32", "ole32", "shell32", "windowscodecs", "user32"] {
+            for lib in [
+                "advapi32",
+                "ole32",
+                "shell32",
+                "windowscodecs",
+                "user32",
+                "gdi32",
+            ] {
                 println!("cargo:rustc-link-lib={lib}")
             }
         }

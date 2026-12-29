@@ -218,19 +218,22 @@ pub fn begin_search(s: &mut State) {
     let included = |t: &&Thread| q.filters.is_empty() || accepted.contains(&t.id);
     for t in threads.iter().take(limit).filter(included) {
         if let Some(found) = title_match(&t.title, &q.query) {
-            top(&mut q.next, thread_hit(t, found));
+            top(
+                &mut q.next,
+                thread_hit(t, &project_name(&s.settings, t.home()), found),
+            );
             if q.next.len() == 50 && q.next[49].found.rank == 0 {
                 break;
             }
-        } else if let Some(label) = place_match(t, &q.query) {
-            let mut h = thread_hit(
+        } else if let Some(label) = place_match(&s.settings, t, &q.query) {
+            let h = thread_hit(
                 t,
+                &label,
                 Match {
                     rank: 3,
                     ..Default::default()
                 },
             );
-            h.folder = label;
             top(&mut q.next, h)
         }
     }
@@ -297,11 +300,11 @@ pub fn hit_status(s: &mut State) -> bool {
     }
     changed
 }
-pub fn thread_hit(t: &Thread, found: Match) -> Hit {
+pub fn thread_hit(t: &Thread, folder: &str, found: Match) -> Hit {
     Hit {
         id: t.id,
         title: t.title.clone(),
-        folder: folder_name(t.home()).into(),
+        folder: folder.into(),
         agent: Some(t.conductor),
         found,
         ..Default::default()
@@ -335,10 +338,14 @@ pub fn folder_name(path: &str) -> &str {
         .and_then(|n| n.to_str())
         .unwrap_or(path)
 }
-fn place_match(t: &Thread, query: &str) -> Option<String> {
-    let folder = folder_name(t.home());
-    if match_at(folder, query).is_some() {
-        return Some(folder.into());
+fn place_match(settings: &Settings, t: &Thread, query: &str) -> Option<String> {
+    for name in [
+        project_name(settings, t.home()),
+        folder_name(t.home()).into(),
+    ] {
+        if match_at(&name, query).is_some() {
+            return Some(name.into());
+        }
     }
     let branch = &t.worktree.as_ref()?.branch;
     match_at(branch, query).map(|_| branch.clone())

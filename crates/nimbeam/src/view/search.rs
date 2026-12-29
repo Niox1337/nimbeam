@@ -1,13 +1,14 @@
+use super::import::{ROW, query_field, sheet};
 use super::{
     theme::{Face, caption},
     widgets::*,
 };
 use crate::*;
-use cpui::{Color, Key, Place, Sizing, Ui};
+use cpui::{Key, Ui};
 use nimbeam_core::News;
 use std::time::Duration;
 
-const SEARCH_HEADING: f32 = 22.;
+const SEARCH_HEADING: f32 = 26.;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum SearchRow {
@@ -15,7 +16,7 @@ enum SearchRow {
     Hit(&'static str, u64, usize),
 }
 
-fn store<T: Default + 'static>(ui: &mut Ui<'_>, key: &str, value: T) {
+pub(super) fn store<T: Default + 'static>(ui: &mut Ui<'_>, key: &str, value: T) {
     ui.local_mut(key, T::default, |slot| *slot = value);
 }
 
@@ -32,7 +33,11 @@ fn hit_group(hit: &Hit) -> &'static str {
 }
 
 fn hit_height(hit: &Hit) -> f32 {
-    if hit.excerpt.is_empty() { 34. } else { 54. }
+    if hit.excerpt.is_empty() {
+        ROW
+    } else {
+        ROW + 20.
+    }
 }
 
 fn has_heading(q: &Search, i: usize) -> bool {
@@ -47,65 +52,29 @@ fn has_heading(q: &Search, i: usize) -> bool {
 /// Draws the search and prompt-jump palette over the window.
 pub fn search_box(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let q = &s.timeline.search;
-    let (win_w, win_h) = ui.window_size();
-    let width = 600.0_f32.min(win_w - 48.).max(200.);
-    let top = (win_h / 5.).round();
-    let room = (420.0_f32.min(win_h - top - 24.) - 61.).max(46.);
-    let left = ((win_w - width) / 2.).round().max(12.);
-    let veil = if look.dark {
-        look.color(PAPER).alpha(0.24)
-    } else {
-        look.color(INK).alpha(0.045)
-    };
-    let scrim = ui.overlay(Place::Fill).bg(veil).children(|ui| {
-        ui.canvas(Sizing::FILL, Sizing::FILL)
-            .aria_role(cpui::accesskit::Role::Button)
-            .aria_label("Close search")
-            .paint(|_| {})
+    sheet(ui, s, look, "Close search", |ui, width, room| {
+        search_field(ui, s, look, room);
+        if q.hits.is_empty() && q.pending {
+            return;
+        }
+        ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
+        if q.hits.is_empty() {
+            let msg = search_label(q, 0);
+            ui.row()
+                .w_fill()
+                .h(46)
+                .px(16)
+                .items_center()
+                .children(|ui| {
+                    caption(ui, look, &msg, 13., Face::Regular, SOFT).w_fill();
+                });
+            return;
+        }
+        search_results(ui, s, look, width, room);
     });
-    if scrim.clicked() {
-        s.send(Msg::Dismiss);
-    }
-
-    let alpha = arriving(ui);
-    ui.overlay(Place::At(left, top)).w(width).children(|ui| {
-        ui.column()
-            .w_fill()
-            .rounded(look.radius(14.))
-            .border(1, look.color(LINE))
-            .bg(look.color(PAPER))
-            .shadow(32, 8, Color::hex(0).alpha(0.16))
-            .opacity(alpha)
-            .children(|ui| {
-                search_field(ui, s, look, room);
-                if q.hits.is_empty() && q.pending {
-                    return;
-                }
-                ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
-                if q.hits.is_empty() {
-                    let msg = search_label(q, 0);
-                    ui.row()
-                        .w_fill()
-                        .h(46)
-                        .px(16)
-                        .items_center()
-                        .children(|ui| {
-                            caption(ui, look, &msg, 13., Face::Regular, SOFT).w_fill();
-                        });
-                    return;
-                }
-                search_results(ui, s, look, width, room);
-            });
-    });
-    if ui.take_key(Key::Escape) {
-        s.send(Msg::Dismiss);
-    }
 }
 
 fn search_keys(ui: &mut Ui<'_>, s: &State, q: &Search, room: f32) -> bool {
-    if ui.take_key(Key::Escape) {
-        s.send(Msg::Dismiss);
-    }
     let n = q.hits.len();
     if n == 0 {
         return false;
@@ -150,8 +119,8 @@ fn search_field(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
     ui.row()
         .w_fill()
         .h(48)
-        .px(16)
-        .gap(10)
+        .px(14)
+        .gap(8)
         .items_center()
         .children(|ui| {
             ui.row()
@@ -159,20 +128,7 @@ fn search_field(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
                 .center()
                 .children(|ui| symbol(ui, look, "magnifyingglass", 15., SOFT));
             let mut own = q.field.clone();
-            let f = look.font(16., Face::Regular, false);
-            let theme = cpui::Theme {
-                font_size: f.size,
-                control_height: 32.,
-                ..ui.theme()
-            };
-            let r = ui.with_theme(theme, |ui| {
-                ui.text_input(&mut own)
-                    .unframed()
-                    .placeholder(hint)
-                    .aria_label(hint)
-                    .w_fill()
-                    .response()
-            });
+            let r = query_field(ui, look, hint, &mut own);
             claim(ui, s, &r, Focus::Menu("query"));
             if own != q.field {
                 s.send(Msg::Search(SearchMsg::Query(own)));
@@ -219,7 +175,7 @@ fn search_field(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
         });
 }
 
-fn pending_spinner(ui: &mut Ui<'_>, pending: bool) -> bool {
+pub(super) fn pending_spinner(ui: &mut Ui<'_>, pending: bool) -> bool {
     if !pending {
         store(ui, "search_pending_at", None::<Duration>);
         return false;
@@ -253,7 +209,7 @@ fn search_results(ui: &mut Ui<'_>, s: &State, look: &Look, width: f32, room: f32
         .map(|(_, h)| *h)
         .sum::<f32>()
         .min(room)
-        .max(34.);
+        .max(ROW);
     let uniform = entries
         .first()
         .map(|(_, h)| *h)
@@ -275,10 +231,10 @@ fn search_results(ui: &mut Ui<'_>, s: &State, look: &Look, width: f32, room: f32
                     ui.row()
                         .w_fill()
                         .h(SEARCH_HEADING)
-                        .px(10)
+                        .px(8)
                         .items_center()
                         .children(|ui| {
-                            caption(ui, look, name, 11., Face::Medium, SOFT)
+                            caption(ui, look, name, 12., Face::Semibold, SOFT)
                                 .w_fill()
                                 .aria_role(cpui::accesskit::Role::Heading);
                         });
@@ -290,8 +246,7 @@ fn search_results(ui: &mut Ui<'_>, s: &State, look: &Look, width: f32, room: f32
                 .iter()
                 .position(|(e, _)| matches!(*e, SearchRow::Hit(_, _, i) if i == q.selected))
             {
-                let heading = pos > 0 && matches!(entries[pos - 1].0, SearchRow::Heading(..));
-                ui.scroll_to_row(&list, if heading { pos - 1 } else { pos });
+                ui.scroll_to_row(&list, if q.selected == 0 { 0 } else { pos });
             }
             store(ui, "search_selected", Some(q.selected));
         }
@@ -325,31 +280,29 @@ fn search_row(
         }
     };
     let folder_w = 160.0_f32.min(measure(&hit.folder));
-    let time_w = measure(&ago);
-    let used = if folder_w > 0. { folder_w + 10. } else { 0. }
-        + if time_w > 0. { time_w + 10. } else { 0. }
-        + if hit.news.is_some() { 17. } else { 0. };
-    let room = (width - 62. - used).max(24.);
-    let hover = look.color(HOVER);
+    let time_w = if ago.is_empty() { 0. } else { 34. };
+    let used = if folder_w > 0. { folder_w + 8. } else { 0. }
+        + if time_w > 0. { time_w + 8. } else { 0. }
+        + if hit.news.is_some() { 24. } else { 0. };
+    let room = (width - 56. - used).max(24.);
+    let hover = look.color(LINE);
     let bg = hover.alpha(if selected { hover.a } else { 0. });
 
     let (_, row_r) = ui
         .column()
         .w_fill()
         .h(h)
-        .px(10)
+        .px(8)
         .justify_center()
         .gap(2)
         .rounded(look.radius(8.))
         .bg(bg)
         .children_with_response(|ui| {
-            let r = action(ui, &label, selected, h);
-            on(s, r, || visit(hit));
             ui.row()
                 .w_fill()
                 .h(20)
                 .items_center()
-                .gap(10)
+                .gap(8)
                 .children(|ui| {
                     if let Some(a) = hit.agent {
                         ui.row().w(20).center().children(|ui| {
@@ -363,27 +316,22 @@ fn search_row(
                     } else {
                         Match::default()
                     };
-                    search_text(ui, look, &hit.title, found, room, 14., INK);
+                    search_text(ui, look, &hit.title, found, room, 13., INK);
                     if let Some(news) = hit.news {
-                        let (tone, _) = search_news(Some(news));
-                        if news == News::Asks {
-                            pulse(ui, look, tone, 7.)
-                        } else {
-                            dot(ui, look, tone, 7.)
-                        }
+                        lead_mark(ui, |ui| super::thread_menu::news_mark(ui, look, news));
                     }
                     if folder_w > 0. {
                         caption(ui, look, &hit.folder, 12., Face::Regular, SOFT).w(folder_w);
                     }
                     if time_w > 0. {
-                        caption(ui, look, &ago, 12., Face::Regular, SOFT).w(time_w);
+                        digits(ui, look, &ago, 12., Face::Regular, SOFT).w(time_w);
                     }
                 });
             if !hit.excerpt.is_empty() {
                 ui.row()
                     .w_fill()
                     .h(18)
-                    .pl(30)
+                    .pl(28)
                     .items_center()
                     .children(|ui| {
                         search_text(
@@ -391,11 +339,16 @@ fn search_row(
                             look,
                             &hit.excerpt,
                             hit.found,
-                            (width - 62.).max(40.),
+                            (width - 56.).max(40.),
                             12.,
                             SOFT,
                         );
                     });
+            }
+            // Rows of the words before stay in view and take no clicks.
+            if !q.waiting {
+                let r = action(ui, &label, selected, h);
+                on(s, r, || visit(hit))
             }
         });
     if pointer_moved && row_r.hovered() && !selected {
@@ -466,7 +419,7 @@ fn search_page(q: &Search, room: f32, down: bool) -> usize {
     i
 }
 
-fn thread_age(now: u64, id: u64) -> String {
+pub(super) fn thread_age(now: u64, id: u64) -> String {
     match now.saturating_sub(id) / 60_000 {
         0 => "now".into(),
         m if m < 60 => format!("{m}m"),
@@ -475,7 +428,7 @@ fn thread_age(now: u64, id: u64) -> String {
     }
 }
 
-fn search_news(news: Option<News>) -> (Tone, &'static str) {
+pub(super) fn search_news(news: Option<News>) -> (Tone, &'static str) {
     match news {
         Some(News::Asks) => (WAIT, "Waiting for an answer"),
         Some(News::Failed) => (FAULT, "Failed"),
