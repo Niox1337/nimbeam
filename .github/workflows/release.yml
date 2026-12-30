@@ -2,14 +2,43 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [release]
+
+permissions:
+  contents: read
+
+concurrency: release
 
 env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: "1.100.1"
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+      new: ${{ steps.read.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          if grep -Fxq -- "$tag" <<<"$tags"; then new=false; else new=true; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "$tag, new: $new" >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/ci.yml
+
   macos:
+    needs: ci
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -102,7 +131,7 @@ jobs:
           sudo apt-get install -qy build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev libxcursor-dev libxrandr-dev libfontconfig-dev libdbus-1-dev
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-          cargo build --release --locked -p nimbeam
+          cargo build --release --locked -p nimbeam -p nimbeam-relay
       - uses: actions/download-artifact@v8
         with:
           name: servers
@@ -113,23 +142,26 @@ jobs:
           install -m 755 target/release/nimbeam nimbeam/nimbeam
           cp crates/nimbeam/assets/icon.svg nimbeam/nimbeam.svg
           tar -czf out/nimbeam-linux-${{ matrix.arch }}.tar.gz nimbeam
+          tar -czf out/nimbeam-relay-linux-${{ matrix.arch }}.tar.gz -C target/release nimbeam-relay
       - uses: actions/upload-artifact@v7
         with:
           name: package-linux-${{ matrix.arch }}
           path: out
 
   release:
-    needs: [macos, windows, linux]
+    needs: [version, macos, windows, linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: package-*
           path: out
           merge-multiple: true
-      - name: Create the draft
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "Nimbeam ${GITHUB_REF_NAME#v}" --notes ""
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release create "$TAG" out/* --target "$GITHUB_SHA" --prerelease --title "Nimbeam ${TAG#v}" --notes-file .github/release.md --generate-notes
