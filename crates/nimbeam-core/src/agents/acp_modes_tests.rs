@@ -53,3 +53,15 @@ fn plan_needs_an_acknowledgement_and_later_updates_belong_to_its_session() {
     );
     assert_eq!(j.mode, Mode::ReadOnly);
 }
+
+#[test]
+fn a_rested_agent_opens_the_session_of_the_next_turn() {
+    let hello = serde_json::json!({"agentCapabilities": {"promptCapabilities": {"image": true}}});
+    let mut job = Job::default();
+    job.seat.agent = Agent::Antigravity;
+    let line = acp_again(&hello, &mut job).unwrap();
+    assert!(line.contains("session/new") && job.image);
+    job.session = "s1".into();
+    let line = acp_again(&hello, &mut job).unwrap();
+    assert!(line.contains("session/resume") && line.contains(r#""sessionId":"s1""#));
+}

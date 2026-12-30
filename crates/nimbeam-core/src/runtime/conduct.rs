@@ -5,6 +5,7 @@ use crate::*;
 pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wake) -> Option<u64> {
     g.now_ns = now_ns;
     let stops = std::mem::take(&mut g.stops);
+    g.halt_preparations(&stops);
     let deliveries = std::mem::take(&mut g.deliveries);
     let queued = g.jobs.len();
     let wanted = g.usage.deepseek.wanted;
@@ -21,12 +22,14 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             g.hear(seat, Event::Fault(score_fault(seat.member())));
             g.ended(seat, Outcome::Failed);
         } else if p.next_due().is_some_and(|until| now_ns >= until) || listen(p, g, now_ns, wake) {
-            finish(players.remove(i), g);
+            finish(players.remove(i), g, wake);
         } else {
             i += 1;
         }
     }
 
+    let dir = timeline_dir();
+    g.hear_saves(&dir);
     let mut due = players.iter().filter_map(Player::next_due).min();
     for (index, mut job) in std::mem::take(&mut g.jobs).into_iter().enumerate() {
         job.mode = job.mode.allowed(g.allow_bypass);
@@ -48,23 +51,36 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             g.jobs.push(job);
             continue;
         }
+        if let Some(i) = g.find(seat.thread)
+            && g.threads[i].entry_count() > 0
+        {
+            g.threads[i].run = Some(run_mark(&job, g.threads[i].phase));
+            if job.mark == Mark::None || job.mark == Mark::Waiting && !saving(&dir, seat.thread) {
+                save_later(&dir, &g.threads[i], false);
+                job.mark = Mark::Waiting
+            }
+            if job.mark == Mark::Waiting {
+                g.jobs.push(job);
+                continue;
+            }
+        }
         g.live.push(seat);
         g.heard_ns.insert(seat.thread, now_ns);
+        g.began_ns.entry(seat.thread).or_insert(now_ns);
         let Some(i) = g.find(seat.thread) else {
             g.ended(seat, Outcome::Stopped);
             continue;
         };
         let phase = g.threads[i].phase;
         if (seat.part.is_some() || phase == Phase::Finale)
-            && (!g.can_run(seat.member()) || locate(seat.agent.program()).is_none())
+            && (!g.can_run(seat.member()) || !remote::finds(&job.folder, seat.agent))
         {
             g.hear(seat, Event::Fault(score_fault(seat.member())));
             g.ended(seat, Outcome::Failed);
             continue;
         }
         g.threads[i].run = Some(run_mark(&job, phase));
-        // The first request of a plan is not part of the thread until the agent accepts it.
-        if g.threads[i].entry_count() > 0 && save(&timeline_dir(), &g.threads[i]).is_err() {
+        if job.mark == Mark::Failed {
             let error = if job.from_cue {
                 "The queued cue could not be saved. Nothing was sent."
             } else {
@@ -74,11 +90,12 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             g.ended(seat, Outcome::Failed);
             continue;
         }
-        if job.mode != Mode::ReadOnly && !job.compact {
+        g.equip(i, &mut job);
+        if !job.compact && !remote::is_remote(&job.folder) {
             let services = g.services.as_mut();
-            job.services = services.and_then(|s| s.admit(seat, job.mode));
+            job.services = services.and_then(|s| s.admit(seat, job.mode, &job.folder));
         }
-        match start(job, &g.usage.deepseek, wake) {
+        match start(job, &g.usage.deepseek, &mut g.resting, wake) {
             Ok(player) => players.push(player),
             Err(err) => {
                 start_fault(g, seat, &err);
@@ -86,7 +103,8 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             }
         }
     }
-    if !wanted && g.usage.deepseek.wanted {
+    let ready = |w: &Preparation| matches!(w.step, PreparationStep::Merge | PreparationStep::Setup);
+    if !wanted && g.usage.deepseek.wanted || g.preparations.iter().any(ready) {
         wake.request();
     }
     due
