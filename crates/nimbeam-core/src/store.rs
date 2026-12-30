@@ -19,7 +19,9 @@ mod sizes;
 mod unused;
 mod writer;
 pub use lock::{claim_store, door_file, own_doors, release_stores};
-pub use place::{choose_store, chosen_store, keep_notice, open_store, store_dir, store_in};
+pub use place::{
+    choose_store, chosen_store, has_chosen_store, keep_notice, open_store, store_dir, store_in,
+};
 pub use sizes::{Sizes, ThreadSize, measure_store};
 pub(crate) use unused::remove_old_uploads;
 pub use unused::remove_unused;
@@ -78,8 +80,12 @@ pub struct Prefs {
     pub send_with_cmd: bool,
     /// The application that opens files and folders. Without one the system chooses.
     pub editor: String,
+    /// The name of the file of a language, or nothing for English.
+    pub language: String,
     /// The address of a proxy, or `off`. Without one the shell and the system choose.
     pub proxy: String,
+    /// Whether an agent on a host ends when the connection is lost.
+    pub end_with_connection: bool,
     pub folded: Vec<String>,
     pub folded_threads: BTreeSet<u64>,
     /// The order of the pinned threads. Others come before these.
@@ -91,6 +97,12 @@ pub struct Prefs {
     pub badge: bool,
     /// Whether paired phones may connect.
     pub phones: bool,
+    /// Whether they may also connect through the relay.
+    pub relay: bool,
+    /// The relay of the user, or nothing for the one of Nimbeam.
+    pub relay_address: String,
+    /// Whether they may look for a folder and turn on an agent for a new task.
+    pub phones_choose: bool,
     /// Days without a change until a thread is archived and compressed. Zero turns it off.
     pub archive_after: u64,
     /// Days until a thread that was archived this way is deleted. Zero keeps it.
@@ -112,7 +124,9 @@ impl Default for Prefs {
             computer: false,
             send_with_cmd: Default::default(),
             editor: Default::default(),
+            language: Default::default(),
             proxy: Default::default(),
+            end_with_connection: false,
             folded: Default::default(),
             folded_threads: Default::default(),
             pins: Default::default(),
@@ -122,6 +136,9 @@ impl Default for Prefs {
             notify_ends: true,
             badge: true,
             phones: false,
+            relay: false,
+            relay_address: Default::default(),
+            phones_choose: false,
             archive_after: 0,
             delete_after: 0,
             orchestra: Default::default(),
@@ -347,7 +364,20 @@ pub(crate) fn atomic_write(
     check: impl FnOnce() -> io::Result<bool>,
     create: bool,
 ) -> io::Result<bool> {
-    write_staged(path, bytes, fs::File::sync_all, check, create)
+    write_staged(path, bytes, flush_file, check, create)
+}
+
+/// Flushes a file to the drive as far as its volume can.
+pub fn flush_file(file: &fs::File) -> io::Result<()> {
+    let result = file.sync_all();
+    // Some network volumes refuse the full flush that `sync_all` asks for on macOS.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = &result
+        && let Some(libc::ENOTSUP | libc::ENOTTY | libc::EINVAL | libc::ENODEV) = e.raw_os_error()
+    {
+        return place::hand_over(file);
+    }
+    result
 }
 
 pub(crate) fn write_staged(

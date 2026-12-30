@@ -6,50 +6,53 @@ use crate::view::{
 };
 use crate::*;
 use cpui::{Rect, Ui};
-use nimbeam_core::{Mode, PROXY_OFF, Theme, proxy_address};
+use nimbeam_core::{Mode, PROXY_OFF, Theme, proxy_address, relay_address};
+use nimbeam_locale::t;
 
 pub(super) fn setting_label(setting: Setting) -> &'static str {
     match setting {
-        Setting::Folder => "Default folder",
-        Setting::Mode => "New threads",
-        Setting::Send => "Send with",
-        Setting::Editor => "Open files in",
-        Setting::Proxy => "Proxy",
-        Setting::Store => "Location",
-        Setting::ArchiveAfter => "Archive inactive threads",
-        Setting::DeleteAfter => "Delete archived threads",
-        Setting::Theme => "Theme",
-        Setting::LightTheme => "Light theme",
-        Setting::DarkTheme => "Dark theme",
-        Setting::Accent => "Accent",
-        Setting::InterfaceFont => "Interface font",
-        Setting::TextFont => "Conversation font",
-        Setting::CodeFont => "Code font",
+        Setting::Folder => t!("Default folder"),
+        Setting::Mode => t!("Default mode"),
+        Setting::Send => t!("Send with"),
+        Setting::Editor => t!("Editor"),
+        Setting::Language => t!("Language"),
+        Setting::Proxy => t!("Proxy"),
+        Setting::Relay => t!("Relay"),
+        Setting::Store => t!("Location"),
+        Setting::ArchiveAfter => t!("Archive inactive threads"),
+        Setting::DeleteAfter => t!("Delete archived threads"),
+        Setting::Theme => t!("Theme"),
+        Setting::LightTheme => t!("Light theme"),
+        Setting::DarkTheme => t!("Dark theme"),
+        Setting::Accent => t!("Accent"),
+        Setting::InterfaceFont => t!("Interface font"),
+        Setting::TextFont => t!("Conversation font"),
+        Setting::CodeFont => t!("Code font"),
     }
 }
 
 pub(super) fn theme_label(theme: Theme) -> &'static str {
     match theme {
-        Theme::System => "System",
-        Theme::Light => "Light",
-        Theme::Dark => "Dark",
+        Theme::System => t!("System"),
+        Theme::Light => t!("Light"),
+        Theme::Dark => t!("Dark"),
     }
 }
 
 pub(super) fn mode_label(mode: Mode) -> &'static str {
     match mode {
-        Mode::ReadOnly => "Read only",
-        Mode::Ask => "Ask",
-        Mode::Auto => "Auto",
-        Mode::Bypass => "Bypass",
+        Mode::ReadOnly => t!("Read only"),
+        Mode::Ask => t!("Ask"),
+        Mode::Auto => t!("Auto"),
+        Mode::Bypass => t!("Bypass"),
     }
 }
 
 pub(super) fn days_label(days: u64) -> String {
     if days == 0 {
-        "Never".into()
+        t!("Never").into()
     } else {
-        format!("After {days} days")
+        t!("After {days} days", days)
     }
 }
 
@@ -58,6 +61,7 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
     let wide = matches!(
         setting,
         Setting::Proxy
+            | Setting::Relay
             | Setting::Accent
             | Setting::InterfaceFont
             | Setting::TextFont
@@ -70,20 +74,32 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
     let edge = if up { at.y - 4. } else { at.y + at.h + 4. };
     let left = at.x + at.w - width;
     let first = ui.local("options_first", || 0usize);
-    beside(ui, s);
+    // A click beside the menu keeps a valid address that was typed.
+    let field = &s.design.field;
+    let typed = match setting {
+        _ if field.is_empty() => None,
+        Setting::Proxy => proxy_address(field).map(Preference::Proxy),
+        Setting::Relay => relay_address(field).map(Preference::Relay),
+        _ => None,
+    };
+    if ui.take_key(cpui::Key::Escape) {
+        s.send(Msg::Dismiss)
+    } else if outside(ui) {
+        s.send(typed.map_or(Msg::Dismiss, Msg::Preference))
+    }
     let (_, scroll) = popup(ui, look, left, edge, width, up, |ui| {
         let p = &s.settings.prefs;
         match setting {
             Setting::Folder => {
-                let last = option_row(ui, look, "Last used", p.folder.is_empty());
+                let last = option_row(ui, look, t!("Last used"), p.folder.is_empty());
                 on(s, last, || Msg::Preference(Preference::LastFolder));
-                let choose = option_row(ui, look, "Choose folder…", false);
+                let choose = option_row(ui, look, t!("Choose folder…"), false);
                 on(s, choose, || Msg::Preference(Preference::ChooseFolder));
             }
             Setting::Mode => {
                 let current = current_mode(s, true);
                 for mode in offered_modes(s, true) {
-                    let r = ui.key(mode_label(mode), |ui| {
+                    let r = ui.key(mode, |ui| {
                         let (mark, tone) = crate::view::menus::mode_symbol(mode);
                         menu_row(ui, look, false).children(|ui| {
                             menu_mark(ui, look, mark, tone);
@@ -113,7 +129,7 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                 on(s, cmd, || Msg::Preference(Preference::Send(true)));
             }
             Setting::Editor => {
-                let default = option_row(ui, look, "System default", p.editor.is_empty());
+                let default = option_row(ui, look, t!("System default"), p.editor.is_empty());
                 on(s, default, || {
                     Msg::Preference(Preference::Editor(String::new()))
                 });
@@ -121,6 +137,18 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                     let r = ui.key(name, |ui| option_row(ui, look, name, name == &p.editor));
                     on(s, r, || Msg::Preference(Preference::Editor(name.clone())));
                 }
+            }
+            Setting::Language => {
+                let system = option_row(ui, look, t!("System default"), p.language.is_empty());
+                on(s, system, || {
+                    Msg::Preference(Preference::Language(String::new()))
+                });
+                for (id, name) in &s.page.languages {
+                    let r = ui.key(id, |ui| option_row(ui, look, name, id == &p.language));
+                    on(s, r, || Msg::Preference(Preference::Language(id.clone())));
+                }
+                let add = add_item(ui, look, t!("Add"));
+                on(s, add, || Msg::Preference(Preference::AddLanguage));
             }
             Setting::Proxy => {
                 let mut draft = s.design.field.clone();
@@ -130,13 +158,20 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                     look,
                     &mut draft,
                     "http://127.0.0.1:7890",
-                    "Proxy address",
+                    t!("Proxy address"),
                     address.is_some(),
-                    Some("Use this proxy"),
+                    Some(t!("Use this proxy")),
                 );
                 if !draft.is_empty() && address.is_none() {
                     ui.row().w_fill().px(8).py(4).children(|ui| {
-                        caption(ui, look, "Invalid proxy address", 12., Face::Regular, FAULT);
+                        caption(
+                            ui,
+                            look,
+                            t!("Invalid proxy address"),
+                            12.,
+                            Face::Regular,
+                            FAULT,
+                        );
                     });
                 }
                 if draft != s.design.field {
@@ -144,22 +179,54 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                 } else if entered && let Some(address) = address {
                     s.send(Msg::Preference(Preference::Proxy(address)));
                 }
-                let follow = option_row(ui, look, "System", p.proxy.is_empty());
+                let follow = option_row(ui, look, t!("System"), p.proxy.is_empty());
                 on(s, follow, || {
                     Msg::Preference(Preference::Proxy(String::new()))
                 });
-                let off = option_row(ui, look, "Off", p.proxy == PROXY_OFF);
+                let off = option_row(ui, look, t!("Off"), p.proxy == PROXY_OFF);
                 on(s, off, || {
                     Msg::Preference(Preference::Proxy(PROXY_OFF.into()))
                 });
             }
+            Setting::Relay => {
+                let mut draft = s.design.field.clone();
+                let address = relay_address(&draft);
+                let entered = field_row(
+                    ui,
+                    look,
+                    &mut draft,
+                    "https://relay.example.com",
+                    t!("Relay address"),
+                    address.is_some(),
+                    Some(t!("Use this relay")),
+                );
+                if !draft.is_empty() && address.is_none() {
+                    ui.row().w_fill().px(8).py(4).children(|ui| {
+                        caption(
+                            ui,
+                            look,
+                            t!("Invalid relay address"),
+                            12.,
+                            Face::Regular,
+                            FAULT,
+                        );
+                    });
+                }
+                if draft != s.design.field {
+                    s.send(Msg::Preference(Preference::Filter(draft)));
+                } else if entered && let Some(address) = address {
+                    s.send(Msg::Preference(Preference::Relay(address)));
+                }
+                let own = option_row(ui, look, "Nimbeam", p.relay_address.is_empty());
+                on(s, own, || Msg::Preference(Preference::Relay(String::new())));
+            }
             Setting::Store => {
                 let own = s.page.store == s.page.data;
-                let default = option_row(ui, look, "Default", own);
+                let default = option_row(ui, look, t!("Default"), own);
                 on(s, default, || {
                     Msg::Preference(Preference::Store(String::new()))
                 });
-                let choose = option_row(ui, look, "Choose folder…", false);
+                let choose = option_row(ui, look, t!("Choose folder…"), false);
                 on(s, choose, || Msg::Preference(Preference::ChooseStore));
             }
             Setting::ArchiveAfter | Setting::DeleteAfter => {
@@ -183,7 +250,7 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
             }
             Setting::Theme => {
                 for theme in [Theme::System, Theme::Light, Theme::Dark] {
-                    let r = ui.key(theme_label(theme), |ui| {
+                    let r = ui.key(theme, |ui| {
                         option_row(ui, look, theme_label(theme), theme == p.theme)
                     });
                     on(s, r, || Msg::Preference(Preference::Theme(theme)));

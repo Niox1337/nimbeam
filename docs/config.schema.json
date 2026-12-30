@@ -147,6 +147,26 @@
           "default": false,
           "description": "Let paired phones connect to this computer over the network."
         },
+        "relay": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let paired phones also connect from other networks, through a relay that cannot read anything."
+        },
+        "language": {
+          "type": "string",
+          "default": "",
+          "description": "en, zh-Hans or the name of a file in the folder locales, without .json. An empty string follows the system."
+        },
+        "relay_address": {
+          "type": "string",
+          "default": "",
+          "description": "Address of your own relay, such as https://relay.example.com. An empty string uses the one of Nimbeam."
+        },
+        "phones_choose": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let paired phones look through the folders of this computer for a new task and turn on installed agents."
+        },
         "edits": {
           "type": "boolean",
           "deprecated": true,

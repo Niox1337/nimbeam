@@ -7,6 +7,7 @@ use crate::view::{
 use crate::*;
 use cpui::{Ui, accesskit::Role};
 use nimbeam_core::CustomAgent;
+use nimbeam_locale::{t, tr};
 
 /// An agent the user has added, with its command line.
 pub(super) fn custom_row(ui: &mut Ui<'_>, s: &State, look: &Look, custom: &CustomAgent) {
@@ -22,7 +23,7 @@ pub(super) fn custom_row(ui: &mut Ui<'_>, s: &State, look: &Look, custom: &Custo
                 .children(|ui| {
                     face(ui, s, look, agent, LOGO);
                 });
-            let r = action(ui, &format!("Edit {}", custom.name), false, height);
+            let r = action(ui, &t!("Edit {name}", name = custom.name), false, height);
             on(s, r, || Msg::Custom(CustomMsg::Edit(custom.id)));
             let tone = if here { INK } else { SOFT };
             hint_label(ui, look, &r, &custom.name, "");
@@ -31,12 +32,15 @@ pub(super) fn custom_row(ui: &mut Ui<'_>, s: &State, look: &Look, custom: &Custo
                 caption(ui, look, &custom.command, 12., Face::Regular, FAINT).w_fill();
             });
             if !here {
-                caption(ui, look, "Not found", 12., Face::Regular, WAIT);
+                caption(ui, look, t!("Not found"), 12., Face::Regular, WAIT);
             }
-            let r = icon_button(ui, look, "trash", &format!("Remove {}", custom.name));
-            on(s, r, || Msg::Custom(CustomMsg::Remove(custom.id)));
+            let r = icon_button(ui, look, "trash", &t!("Remove {name}", name = custom.name));
+            on(s, r, || {
+                let title = t!("Remove {name}?", name = custom.name);
+                s.removal(title, Msg::Custom(CustomMsg::Remove(custom.id)))
+            });
             let used = s.settings.uses(agent);
-            let r = on_off(ui, look, &format!("Use {}", custom.name), used);
+            let r = on_off(ui, look, &t!("Use {name}", name = custom.name), used);
             if r.changed() {
                 s.send(Msg::Use(agent, !used))
             }
@@ -51,29 +55,29 @@ pub(super) fn custom_popup(ui: &mut Ui<'_>, s: &State, look: &Look, edit: &Custo
     popup(ui, look, (w - width) / 2., h / 4., width, false, |ui| {
         ui.column().w_fill().p(12).gap(10).children(|ui| {
             let title = if edit.id == 0 {
-                "Add agent"
+                t!("Add agent")
             } else {
-                "Edit agent"
+                t!("Edit agent")
             };
             caption(ui, look, title, 14., Face::Semibold, INK).aria_role(Role::Heading);
             let problem = if edit.name.is_empty() {
                 ""
             } else {
-                edit.name_problem(&s.settings.custom_agents)
+                tr(edit.name_problem(&s.settings.custom_agents))
             };
             let name = |text| Msg::Custom(CustomMsg::Name(text));
-            let label = ("agent name", "Name");
+            let label = ("agent name", t!("Name"));
             let line = ui.row().w_fill().items_start().gap(6);
             let mut save = line.children(|ui| {
                 ui.row().pt(20).h(50).items_center().children(|ui| {
-                    let r = square(ui, look, "Choose icon", false, |ui| {
+                    let r = square(ui, look, t!("Choose icon"), false, |ui| {
                         let own = s.pictures.image(PictureUse::Icon);
                         let image = look.logos.logo(usize::MAX, own);
-                        agent_mark(ui, image, "Icon", LOGO);
+                        agent_mark(ui, image, t!("Icon"), LOGO);
                     });
                     on(s, r, || Msg::Custom(CustomMsg::ChooseIcon));
                     if !edit.icon.is_empty() {
-                        let r = icon_button(ui, look, "xmark", "Remove icon");
+                        let r = icon_button(ui, look, "xmark", t!("Remove icon"));
                         on(s, r, || Msg::Custom(CustomMsg::RemoveIcon));
                     }
                 });
@@ -85,11 +89,11 @@ pub(super) fn custom_popup(ui: &mut Ui<'_>, s: &State, look: &Look, edit: &Custo
                 CustomState::command_problem(edit)
             };
             let command = |text| Msg::Custom(CustomMsg::Command(text));
-            let label = ("agent command", "Command that starts ACP");
+            let label = ("agent command", t!("Command that starts ACP"));
             save |= entry(ui, s, look, label, &edit.command, problem, command);
             ui.row().w_fill().justify_end().gap(8).children(|ui| {
-                on(s, chip(ui, look, "Cancel", |_| {}), || Msg::Dismiss);
-                if main_button(ui, look, "Save", INK).clicked() || save {
+                on(s, chip(ui, look, t!("Cancel"), |_| {}), || Msg::Dismiss);
+                if main_button(ui, look, t!("Save"), INK).clicked() || save {
                     s.send(Msg::Custom(CustomMsg::Save))
                 }
             });

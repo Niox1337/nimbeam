@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::{CustomAgent, split_command};
+use nimbeam_locale::t;
 
 pub enum CustomMsg {
     Add,
@@ -21,7 +22,7 @@ pub struct CustomState {
 impl CustomState {
     pub fn command_problem(agent: &CustomAgent) -> &'static str {
         if split_command(&agent.command).is_none() {
-            "This command is not valid"
+            t!("This command is not valid")
         } else {
             ""
         }

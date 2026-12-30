@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::{Config, ConfigAction, Settings};
+use nimbeam_locale::t;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 #[derive(Default)]
@@ -9,6 +10,8 @@ pub struct ConfigPage {
     pub restore: bool,
     pub open: bool,
     pub problem: String,
+    /// Why the last changes are not in the file yet.
+    pub unsaved: String,
 }
 
 struct ConfigWork {
@@ -17,11 +20,18 @@ struct ConfigWork {
     local: Settings,
     action: ConfigAction,
 }
+impl ConfigWork {
+    fn unsaved(&self) -> bool {
+        self.file.failed && self.action != ConfigAction::Read
+    }
+}
 pub struct ConfigJob {
     idle: Option<ConfigWork>,
     requests: Option<Sender<ConfigWork>>,
     replies: Receiver<ConfigWork>,
     pub watch: Option<ConfigWatch>,
+    /// When settings that could not be saved are saved again.
+    retry_ms: u64,
 }
 impl ConfigJob {
     pub fn new(file: Config, notify: Notify) -> Self {
@@ -50,7 +60,13 @@ impl ConfigJob {
             requests,
             replies,
             watch,
+            retry_ms: 0,
         }
+    }
+    /// The time in milliseconds until settings are saved again.
+    pub fn retry_in(&self, now_ms: u64) -> Option<u64> {
+        let failed = self.idle.as_ref().is_some_and(ConfigWork::unsaved);
+        failed.then(|| self.retry_ms.saturating_sub(now_ms))
     }
 }
 fn config_worker(mut work: ConfigWork) -> ConfigWork {
@@ -79,8 +95,15 @@ pub fn adopt(s: &mut State, settings: &Settings) {
     let folder = s.settings.prefs.folder != settings.prefs.folder;
     let mode = s.settings.prefs.mode != settings.prefs.mode;
     let choice = s.stage.default_choice(s.setup.conductor);
+    let open = s.workflow().map(|w| w.name.clone());
     s.find |= s.settings.custom_agents != settings.custom_agents;
     s.settings.clone_from(settings);
+    if let Some(name) = open.filter(|name| s.workflow().is_none_or(|w| w.name != *name)) {
+        match s.settings.workflows.iter().position(|w| w.name == name) {
+            Some(at) => s.flow.at = at,
+            None => s.flow = FlowState::default(),
+        }
+    }
     s.design.refresh = true;
     s.offer();
     if s.current.is_none() {
@@ -95,7 +118,8 @@ pub fn adopt(s: &mut State, settings: &Settings) {
             s.choose_draft(&folder)
         }
         if mode {
-            s.setup.mode = s.settings.prefs.mode.allowed(false)
+            s.setup.mode = s.settings.prefs.mode.allowed(false);
+            s.composer.drafts.dirty = true
         }
     }
     s.setup.mode = s.setup.mode.allowed(s.stage.allow_bypass)
@@ -113,7 +137,10 @@ pub fn poll_config(s: &mut State, job: &mut ConfigJob, closing: bool) {
         };
         s.page.config.busy = false;
         let Some(mut done) = result else {
-            s.notice = "config.json: could not start the settings worker.".into();
+            s.notice = format!(
+                "config.json: {}",
+                t!("could not start the settings worker.")
+            );
             return;
         };
         apply_config(s, &done.file);
@@ -124,13 +151,21 @@ pub fn poll_config(s: &mut State, job: &mut ConfigJob, closing: bool) {
                 &done.file.settings
             })
         }
-        if !done.file.blocked || done.file.failed {
+        s.page.config.unsaved.clear();
+        if done.unsaved() {
+            s.page.config.unsaved.clone_from(&done.file.notice);
+            job.retry_ms = s.now_ms + 30_000
+        } else if !done.file.blocked || done.file.failed {
             done.action = ConfigAction::Read
         }
         job.idle = Some(done)
     }
-    let event = std::mem::take(&mut s.page.config.check)
-        | job.watch.as_ref().is_some_and(ConfigWatch::changed);
+    let event = if job.idle.as_ref().is_some_and(ConfigWork::unsaved) {
+        closing || s.now_ms >= job.retry_ms
+    } else {
+        std::mem::take(&mut s.page.config.check)
+            | job.watch.as_ref().is_some_and(ConfigWatch::changed)
+    };
     if !event && !s.save_settings && !s.page.config.restore {
         return;
     }
@@ -165,5 +200,8 @@ pub fn poll_config(s: &mut State, job: &mut ConfigJob, closing: bool) {
     } else {
         job.idle = Some(work)
     }
-    s.notice = "config.json: could not start the settings worker.".into()
+    s.notice = format!(
+        "config.json: {}",
+        t!("could not start the settings worker.")
+    )
 }

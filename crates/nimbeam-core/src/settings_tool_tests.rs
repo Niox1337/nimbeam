@@ -102,7 +102,7 @@ fn every_topic_is_explained() {
     for (topic, value) in all.as_object().unwrap() {
         let read = parse_settings(&json!({"read":topic}));
         assert_eq!(read, Ok(ServiceAction::ReadSettings(topic.clone())));
-        let text = explain_settings(topic, &s, &[claude_models()], "");
+        let text = explain_settings(topic, &s, &[claude_models()], "", "");
         let (guide, _) = text.split_once("\nNow: ").unwrap();
         let (_, guide) = guide.split_once("\n\n").unwrap();
         assert!(!guide.is_empty(), "{topic}");

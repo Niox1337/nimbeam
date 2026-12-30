@@ -15,11 +15,13 @@ use super::{
     pictures::background_row,
     settings_sections::*,
     theme::{Face, caption, ink},
+    usage::meter_note,
     widgets::*,
 };
 use crate::*;
 use cpui::{Sizing, Ui, accesskit::Role};
 use menu::{days_label, mode_label, setting_label, setting_menu, theme_label};
+use nimbeam_locale::{t, tr};
 
 /// Sidebar listing settings sections and a button back to the timeline.
 pub fn settings_side(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -46,12 +48,11 @@ pub fn settings_head(ui: &mut Ui<'_>, s: &State, look: &Look) {
         }
     };
     top_bar(ui, s, look, pad).children(|ui| {
-        caption(ui, look, section.label(), 13., Face::Semibold, INK).aria_role(Role::Heading);
-        let notice = if s.notice.is_empty() {
-            s.page.config.problem.as_str()
-        } else {
-            s.notice.as_str()
-        };
+        caption(ui, look, section.title(), 13., Face::Semibold, INK).aria_role(Role::Heading);
+        let config = &s.page.config;
+        let notices = [&s.notice, &config.problem, &config.unsaved];
+        let notice = notices.into_iter().find(|n| !n.is_empty());
+        let notice = notice.map_or("", |n| n.as_str());
         if !notice.is_empty() {
             ui.row().size(1, 14).bg(look.color(OFF)).children(|_| {});
             ink(ui, look, notice, 12., Face::Regular, FAULT, false)
@@ -64,8 +65,8 @@ pub fn settings_head(ui: &mut Ui<'_>, s: &State, look: &Look) {
 /// Active settings section page with its own scroll position.
 pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let section = s.page.section;
-    if section == Section::Archive && !s.page.archive.is_empty() {
-        list_page(ui, s, look, |ui| archive_list(ui, s, look));
+    if section == Section::Archive {
+        list_page(ui, s, look, |ui| archive_page(ui, s, look));
         return;
     }
     if section == Section::Storage {
@@ -89,7 +90,10 @@ pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .pb(pad.bottom)
                 .children(|ui| {
                     let mut col = ui.column().w_fill().gap(
-                        if matches!(section, Section::General | Section::Agents) {
+                        if matches!(
+                            section,
+                            Section::General | Section::Agents | Section::Threads
+                        ) {
                             0
                         } else {
                             2
@@ -102,15 +106,17 @@ pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         Section::General => general_rows(ui, s, look),
                         Section::Appearance => appearance_rows(ui, s, look),
                         Section::Agents => agents::agents_rows(ui, s, look),
+                        Section::Threads => {
+                            thread_rows(ui, s, look);
+                            orchestra_rows(ui, s, look)
+                        }
                         Section::Usage => usage::usage_rows(ui, s, look),
                         Section::Routines => super::cue::routine_rows(ui, s, look),
                         Section::Prompts => prompts::prompt_rows(ui, s, look),
                         Section::Servers => servers::server_rows(ui, s, look),
                         Section::Phones => phones::phone_rows(ui, s, look),
-                        Section::Notifications => notification_rows(ui, s, look),
                         Section::Shortcuts => shortcuts::shortcut_rows(ui, s, look),
-                        Section::Archive => archive_empty(ui, s, look),
-                        Section::Storage | Section::Workflows => {}
+                        Section::Archive | Section::Storage | Section::Workflows => {}
                         Section::About => about_rows(ui, s, look),
                     });
                 });
@@ -133,20 +139,21 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
     };
     let programs = |n: usize| match n {
         0 => String::new(),
-        1 => "1 program is still running and will be stopped.".into(),
-        n => format!("{n} programs are still running and will be stopped."),
+        1 => t!("1 program is still running and will be stopped.").into(),
+        n => t!("{n} programs are still running and will be stopped.", n),
     };
     let running = match what {
         Confirmation::Quit => {
             let mut text = programs(s.running_programs(None));
             if s.cue_waits() {
-                text.push_str(" Cues only run while Nimbeam is open.")
+                text.push(' ');
+                text.push_str(t!("Cues only run while Nimbeam is open."))
             }
             text.trim_start().into()
         }
         Confirmation::Unsaved => match s.unsaved.len() {
-            1 => "1 conversation could not be saved.".into(),
-            n => format!("{n} conversations could not be saved."),
+            1 => t!("1 conversation could not be saved.").into(),
+            n => t!("{n} conversations could not be saved.", n),
         },
         Confirmation::Archive(id) => programs(s.running_programs(Some(id))),
         Confirmation::Store => {
@@ -155,39 +162,52 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
             } else {
                 &s.page.target
             };
-            let mut text = format!("Nimbeam moves them to {folder} and opens again.");
+            let mut text = t!("Nimbeam moves them to {folder} and opens again.", folder);
             if !s.stage.live.is_empty() || s.running_programs(None) > 0 {
-                text.push_str(" Running agents and programs stop.")
+                text.push(' ');
+                text.push_str(t!("Running agents and programs stop."))
             }
             text
         }
         Confirmation::DeleteAfter(days) => {
-            format!("Archived threads are permanently deleted after {days} days.")
+            t!(
+                "Archived threads are permanently deleted after {days} days.",
+                days
+            )
         }
         _ => String::new(),
     };
-    let working = !s.stage.live.is_empty() || !s.stage.jobs.is_empty();
+    let working =
+        !s.stage.live.is_empty() || !s.stage.jobs.is_empty() || !s.stage.preparations.is_empty();
     let (title, accept, warning) = match what {
-        Confirmation::Shortcuts => ("Reset all shortcuts?", "Reset", ""),
-        Confirmation::Quit if working => ("Quit and stop running agents?", "Quit", &*running),
-        Confirmation::Quit => ("Quit Nimbeam?", "Quit", &*running),
-        Confirmation::Unsaved => ("Quit without saving?", "Quit", &*running),
-        Confirmation::Store => ("Move conversations?", "Move", &*running),
-        Confirmation::DeleteAfter(_) => ("Delete archived threads?", "Delete", &*running),
-        Confirmation::Archive(_) => ("Archive this thread?", "Archive", &*running),
-        Confirmation::Delete(_) => ("Permanently delete this thread?", "Delete", ""),
-        Confirmation::Template => ("Remove this prompt?", "Remove", ""),
-        Confirmation::Workflow => ("Remove this workflow?", "Remove", ""),
-        Confirmation::ResetAppearance => ("Reset appearance?", "Reset", ""),
+        Confirmation::Shortcuts => (t!("Reset all shortcuts?"), t!("Reset"), ""),
+        Confirmation::Quit if working => {
+            (t!("Quit and stop running agents?"), t!("Quit"), &*running)
+        }
+        Confirmation::Quit => (t!("Quit Nimbeam?"), t!("Quit"), &*running),
+        Confirmation::Unsaved => (t!("Quit without saving?"), t!("Quit"), &*running),
+        Confirmation::Store => (t!("Move conversations?"), t!("Move"), &*running),
+        Confirmation::DeleteAfter(_) => (t!("Delete archived threads?"), t!("Delete"), &*running),
+        Confirmation::Archive(_) => (t!("Archive this thread?"), t!("Archive"), &*running),
+        Confirmation::Delete(_) => (t!("Permanently delete this thread?"), t!("Delete"), ""),
+        Confirmation::Template => (t!("Remove this prompt?"), t!("Remove"), ""),
+        Confirmation::Workflow => (t!("Remove this workflow?"), t!("Remove"), ""),
+        Confirmation::Remove => {
+            let title = s.page.removing.as_ref().map_or("", |(title, _)| title);
+            (title, t!("Remove"), "")
+        }
+        Confirmation::ResetAppearance => (t!("Reset appearance?"), t!("Reset"), ""),
         Confirmation::Bypass => (
-            "Allow Bypass mode?",
-            "Allow",
-            "In Bypass mode, agents can run any command and change any file without asking.",
+            t!("Allow Bypass mode?"),
+            t!("Allow"),
+            t!("In Bypass mode, agents can run any command and change any file without asking."),
         ),
         Confirmation::Computer => (
-            "Turn on computer use?",
-            "Turn on",
-            "Agents can see and operate the Mac apps you allow. The provider of the model receives what their windows show. This installs Cua Driver (60 MB), and macOS asks for two permissions.",
+            t!("Turn on computer use?"),
+            t!("Turn on"),
+            t!(
+                "Agents can see and operate the Mac apps you allow. The provider of the model receives what their windows show. This installs Cua Driver (60 MB), and macOS asks for two permissions."
+            ),
         ),
     };
     let tone = match what {
@@ -195,6 +215,7 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
         | Confirmation::DeleteAfter(_)
         | Confirmation::Template
         | Confirmation::Workflow
+        | Confirmation::Remove
         | Confirmation::Unsaved
         | Confirmation::Bypass => FAULT,
         _ => INK,
@@ -232,20 +253,96 @@ fn setting_switch(
 
 fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let p = &s.settings.prefs;
+    let known = s.page.languages.iter().find(|(id, _)| *id == p.language);
+    let language = match known {
+        _ if p.language.is_empty() => t!("System default"),
+        Some((_, name)) => name,
+        None => &p.language,
+    };
+    setting_value_row(ui, s, look, Setting::Language, language);
+    if cfg!(any(target_os = "macos", windows)) {
+        let editor = if p.editor.is_empty() {
+            t!("System default")
+        } else {
+            &p.editor
+        };
+        setting_value_row(ui, s, look, Setting::Editor, editor);
+    }
+    group(ui, look, t!("Notifications"));
+    setting_switch(
+        ui,
+        s,
+        look,
+        t!("Agent needs an answer"),
+        p.notify_asks,
+        || Preference::Asks,
+    );
+    setting_switch(ui, s, look, t!("Agent finishes"), p.notify_ends, || {
+        Preference::Ends
+    });
+    let badge = if cfg!(target_os = "macos") {
+        t!("Dock badge")
+    } else {
+        t!("Taskbar badge")
+    };
+    setting_switch(ui, s, look, badge, p.badge, || Preference::Badge);
+    group(ui, look, t!("Network"));
+    let proxy = match p.proxy.as_str() {
+        "" => t!("System"),
+        nimbeam_core::PROXY_OFF => t!("Off"),
+        address => address,
+    };
+    setting_value_row(ui, s, look, Setting::Proxy, proxy);
+    let mut folders = s.settings.projects.iter().map(|p| p.folder.as_str());
+    if p.end_with_connection
+        || folders.any(nimbeam_core::is_remote)
+        || s.stage
+            .threads
+            .iter()
+            .any(|t| nimbeam_core::is_remote(&t.folder))
+    {
+        let label = t!("End SSH agents when the connection is lost");
+        let r = switch_row(ui, look, label, p.end_with_connection);
+        hint_label(
+            ui,
+            look,
+            &r,
+            t!("Counts for agents started from now on"),
+            "",
+        );
+        if r.changed() {
+            s.send(Msg::Preference(Preference::EndWithConnection))
+        }
+    }
+    group(ui, look, t!("Confirm" @ "section"));
+    setting_switch(ui, s, look, t!("Before deleting"), p.confirm_delete, || {
+        Preference::ConfirmDelete
+    });
+    setting_switch(
+        ui,
+        s,
+        look,
+        t!("Before quitting while something runs or waits"),
+        p.confirm_quit,
+        || Preference::ConfirmQuit,
+    );
+}
+
+/// How new threads start and what their agents may do.
+fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let p = &s.settings.prefs;
     let folder = if p.folder.is_empty() {
-        "Last used".into()
+        t!("Last used").into()
     } else {
         project_name(&s.settings, &p.folder)
     };
     setting_value_row(ui, s, look, Setting::Folder, &folder);
-    setting_value_row(
-        ui,
-        s,
-        look,
-        Setting::Mode,
-        mode_label(current_mode(s, true)),
-    );
-    setting_switch(ui, s, look, "Allow Bypass mode", p.allow_bypass, || {
+    let send = shortcuts::send_value(s);
+    setting_value_row(ui, s, look, Setting::Send, &send);
+    group(ui, look, t!("Permissions"));
+    let mode = mode_label(current_mode(s, true));
+    setting_value_row(ui, s, look, Setting::Mode, mode);
+    setting_switch(ui, s, look, t!("Allow Bypass mode"), p.allow_bypass, || {
         if p.allow_bypass {
             Preference::DisableBypass
         } else {
@@ -255,63 +352,58 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if cfg!(target_os = "macos") {
         computer_rows(ui, s, look)
     }
-    menu_rule(ui, look);
-    setting_row(ui, look, "Orchestra models", |ui| {
-        super::score::policies(ui, s, look, p.orchestra, |policy| {
-            Msg::Preference(Preference::Orchestra(policy))
-        })
-    });
+}
+
+/// How Orchestra chooses the models of its parts, with the one it takes for coding.
+fn orchestra_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let agents = s.stage.agents();
+    if agents.is_empty() {
+        return;
+    }
+    let p = &s.settings.prefs;
+    group(ui, look, t!("Orchestra"));
+    if let Some(m) = s.stage.coding_model() {
+        setting_row(ui, look, t!("Choice of models"), |ui| {
+            super::score::policies(ui, s, look, p.orchestra, |policy| {
+                Msg::Preference(Preference::Orchestra(policy))
+            })
+        });
+        let effort = super::menus::effort_label(&m.effort);
+        let model = [m.name.as_str(), effort].join(" ");
+        ui.row().w_fill().px(8).pb(6).children(|ui| {
+            let text = t!("Coding goes to {model}", model = model.trim_end());
+            caption(ui, look, &text, 12., Face::Regular, SOFT).w_fill();
+        });
+    } else if s.ranks.loading.is_some() || s.models.searching {
+        pulse(ui, look, FAINT, 16.)
+    } else {
+        let names: Vec<_> = agents.iter().map(|agent| agent.label()).collect();
+        meter_note(
+            ui,
+            look,
+            &t!("No scores for {names}.", names = names.join(", ")),
+        );
+    }
     setting_switch(
         ui,
         s,
         look,
-        "Start Orchestra parts automatically",
+        t!("Start without asking"),
         p.orchestra_auto,
         || Preference::OrchestraAuto,
     );
-    menu_rule(ui, look);
-    let send = shortcuts::send_value(s);
-    setting_value_row(ui, s, look, Setting::Send, &send);
-    if cfg!(any(target_os = "macos", windows)) {
-        let editor = if p.editor.is_empty() {
-            "System default"
-        } else {
-            &p.editor
-        };
-        setting_value_row(ui, s, look, Setting::Editor, editor);
-    }
-    let proxy = match p.proxy.as_str() {
-        "" => "System",
-        nimbeam_core::PROXY_OFF => "Off",
-        address => address,
-    };
-    setting_value_row(ui, s, look, Setting::Proxy, proxy);
-    menu_rule(ui, look);
-    setting_switch(
-        ui,
-        s,
-        look,
-        "Confirm before deleting",
-        p.confirm_delete,
-        || Preference::ConfirmDelete,
-    );
-    setting_switch(
-        ui,
-        s,
-        look,
-        "Confirm before quitting while agents run or cues wait",
-        p.confirm_quit,
-        || Preference::ConfirmQuit,
-    );
+}
+
+fn config_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
     setting_row(ui, look, "config.json", |ui| {
         if !s.page.config.problem.is_empty() {
-            let r = chip(ui, look, "Restore last good", |_| {});
+            let r = chip(ui, look, t!("Restore last good"), |_| {});
             on(s, r, || Msg::Preference(Preference::RestoreConfig));
         }
         ui.row().w(Sizing::Fit).gap(6).children(|ui| {
-            let edit = icon_button(ui, look, "square.and.pencil", "Open in editor");
+            let edit = icon_button(ui, look, "square.and.pencil", t!("Open in editor"));
             on(s, edit, || Msg::Preference(Preference::OpenConfig));
-            let reveal = icon_button(ui, look, "folder", crate::REVEAL);
+            let reveal = icon_button(ui, look, "folder", tr(crate::REVEAL));
             on(s, reveal, || Msg::Preference(Preference::RevealConfig));
         });
     });
@@ -320,7 +412,7 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
 /// Whether agents may operate applications, and what is still missing for it.
 fn computer_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let on_value = s.settings.prefs.computer;
-    setting_switch(ui, s, look, "Computer use", on_value, || {
+    setting_switch(ui, s, look, t!("Computer use"), on_value, || {
         if on_value {
             Preference::DisableComputer
         } else {
@@ -332,30 +424,30 @@ fn computer_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
     let c = &s.computer;
     if let Some(level) = c.loading {
-        setting_row(ui, look, "Installing Cua Driver", |ui| {
+        setting_row(ui, look, t!("Installing Cua Driver"), |ui| {
             let level = ui.animate("installing", level);
             level_bar(ui, look, Some(level), ACCENT, BAR_W);
         });
     } else if c.installed == Some(false) {
         let label = if c.problem.is_empty() {
-            "Cua Driver is missing"
+            t!("Cua Driver is missing")
         } else {
             &c.problem
         };
         setting_row(ui, look, label, |ui| {
-            let r = chip(ui, look, "Install", |_| {});
+            let r = chip(ui, look, t!("Install"), |_| {});
             on(s, r, || {
                 Msg::Preference(Preference::Computer(ComputerWork::Install))
             })
         });
     } else if c.installed == Some(true) {
-        setting_row(ui, look, "Permissions of macOS", |ui| match c.granted {
-            _ if c.asking => spinner(ui, look, 14., SOFT, "Waiting for macOS"),
+        setting_row(ui, look, t!("Permissions of macOS"), |ui| match c.granted {
+            _ if c.asking => spinner(ui, look, 14., SOFT, t!("Waiting for macOS")),
             Some(true) => {
-                caption(ui, look, "Allowed", 13., Face::Regular, SOFT);
+                caption(ui, look, t!("Allowed"), 13., Face::Regular, SOFT);
             }
             Some(false) => {
-                let r = chip(ui, look, "Set up", |_| {});
+                let r = chip(ui, look, t!("Set up"), |_| {});
                 on(s, r, || {
                     Msg::Preference(Preference::Computer(ComputerWork::Grant))
                 })
@@ -374,8 +466,13 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         Setting::Theme,
         theme_label(s.settings.prefs.theme),
     );
-    setting_value_row(ui, s, look, Setting::LightTheme, &a.light_theme);
-    setting_value_row(ui, s, look, Setting::DarkTheme, &a.dark_theme);
+    let theme = s.settings.prefs.theme;
+    if theme != nimbeam_core::Theme::Dark {
+        setting_value_row(ui, s, look, Setting::LightTheme, &a.light_theme);
+    }
+    if theme != nimbeam_core::Theme::Light {
+        setting_value_row(ui, s, look, Setting::DarkTheme, &a.dark_theme);
+    }
     let accent = accent_hex(s);
     setting_value_row(ui, s, look, Setting::Accent, &accent);
     background_row(ui, s, look);
@@ -386,7 +483,11 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         look,
         Setting::InterfaceFont,
         &a.interface_font,
-        "Interface size",
+        [
+            t!("Interface size"),
+            t!("Decrease interface size"),
+            t!("Increase interface size"),
+        ],
         a.interface_points() as u64,
     );
     font_section(
@@ -395,7 +496,11 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         look,
         Setting::TextFont,
         &a.text_font,
-        "Conversation text size",
+        [
+            t!("Conversation text size"),
+            t!("Decrease conversation text size"),
+            t!("Increase conversation text size"),
+        ],
         s.points(),
     );
     font_section(
@@ -404,7 +509,11 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         look,
         Setting::CodeFont,
         &a.code_font,
-        "Code size",
+        [
+            t!("Code size"),
+            t!("Decrease code size"),
+            t!("Increase code size"),
+        ],
         s.code_points(),
     );
     ui.row()
@@ -413,7 +522,7 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .items_center()
         .justify_end()
         .children(|ui| {
-            let r = chip(ui, look, "Reset appearance", |_| {});
+            let r = chip(ui, look, t!("Reset appearance"), |_| {});
             on(s, r, || {
                 Msg::Preference(Preference::Ask(Confirmation::ResetAppearance))
             });
@@ -426,22 +535,37 @@ fn font_section(
     look: &Look,
     setting: Setting,
     family: &str,
-    size_label: &str,
+    size_labels: [&str; 3],
     size: u64,
 ) {
     let open = s.page.menu == Some(setting);
+    let range = match setting {
+        Setting::InterfaceFont => 11..=15,
+        Setting::TextFont => 12..=18,
+        _ => 11..=17,
+    };
     let (menu, change) = font_rows(
         ui,
         look,
         setting_label(setting),
         family,
-        size_label,
-        size,
+        size_labels,
+        (size, range),
         open,
     );
     on(s, menu, || Msg::Preference(Preference::Menu(setting)));
     if open {
         setting_menu(ui, s, look, setting, menu.rect());
+    }
+    let (points, face) = match setting {
+        Setting::TextFont => (look.size, Face::Regular),
+        _ => (13., Face::Mono),
+    };
+    if setting != Setting::InterfaceFont {
+        ui.row().w_fill().px(8).pb(8).children(|ui| {
+            let sample = "Aa Bb 123 {} => 你好";
+            ink(ui, look, sample, points, face, SOFT, true).w_fill();
+        });
     }
     if let Some(next) = change {
         let pref = if setting == Setting::TextFont {
@@ -450,31 +574,6 @@ fn font_section(
             Preference::FontSize(setting, next)
         };
         s.send(Msg::Preference(pref));
-    }
-}
-
-fn notification_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let p = &s.settings.prefs;
-    setting_switch(ui, s, look, "Agent needs an answer", p.notify_asks, || {
-        Preference::Asks
-    });
-    setting_switch(ui, s, look, "Agent finishes", p.notify_ends, || {
-        Preference::Ends
-    });
-    menu_rule(ui, look);
-    let badge = if cfg!(target_os = "macos") {
-        "Dock badge"
-    } else {
-        "Taskbar badge"
-    };
-    setting_switch(ui, s, look, badge, p.badge, || Preference::Badge);
-}
-
-fn archive_empty(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    if s.page.archive.is_empty() && s.page.work.is_none() && s.notice.is_empty() {
-        ui.row().w_fill().px(8).py(6).children(|ui| {
-            caption(ui, look, "No archived threads", 13., Face::Regular, FAINT);
-        });
     }
 }
 
@@ -500,13 +599,32 @@ fn list_page(ui: &mut Ui<'_>, s: &State, look: &Look, content: impl FnOnce(&mut 
     });
 }
 
-fn archive_list(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    ui.list(s.page.archive.len())
+/// When threads are archived and deleted, with the archived ones.
+fn archive_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let p = &s.settings.prefs;
+    let after = days_label(p.archive_after);
+    setting_value_row(ui, s, look, Setting::ArchiveAfter, &after);
+    if p.archive_after > 0 {
+        let after = days_label(p.delete_after);
+        setting_value_row(ui, s, look, Setting::DeleteAfter, &after);
+    }
+    menu_rule(ui, look);
+    let Some(archive) = &s.page.archive else {
+        return;
+    };
+    if archive.is_empty() {
+        ui.row().w_fill().px(8).py(6).children(|ui| {
+            let text = t!("No archived threads");
+            caption(ui, look, text, 13., Face::Regular, FAINT);
+        });
+        return;
+    }
+    ui.list(archive.len())
         .fill()
         .row_height(54)
-        .row_key(|i| s.page.archive[i].id)
+        .row_key(|i| archive[i].id)
         .show(|ui, i| {
-            let t = &s.page.archive[i];
+            let t = &archive[i];
             let folder = project_name(&s.settings, t.home());
             let (restore, delete) = archived_row(ui, look, t.id, &t.title, &folder);
             on(s, restore, || Msg::Preference(Preference::Restore(t.id)));
@@ -517,11 +635,10 @@ fn archive_list(ui: &mut Ui<'_>, s: &State, look: &Look) {
 }
 
 fn storage_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let p = &s.settings.prefs;
     let names = std::path::Path::new(&s.page.store).components().rev();
     let mut names = names.filter_map(|c| c.as_os_str().to_str());
     let place = if s.page.store == s.page.data {
-        "Default"
+        t!("Default")
     } else {
         names.find(|name| *name != "Nimbeam").unwrap_or_default()
     };
@@ -533,27 +650,21 @@ fn storage_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .items_center()
         .children(|ui| {
             ink(ui, look, &s.page.store, 12., Face::Regular, SOFT, false).w_fill();
-            let r = icon_button(ui, look, "folder", crate::REVEAL);
+            let r = icon_button(ui, look, "folder", tr(crate::REVEAL));
             on(s, r, || Msg::Preference(Preference::RevealStore));
         });
-    let after = days_label(p.archive_after);
-    setting_value_row(ui, s, look, Setting::ArchiveAfter, &after);
-    if p.archive_after > 0 {
-        let after = days_label(p.delete_after);
-        setting_value_row(ui, s, look, Setting::DeleteAfter, &after);
-    }
     menu_rule(ui, look);
     let Some(sizes) = &s.page.sizes else {
-        setting_row(ui, look, "Total", |ui| {
-            caption(ui, look, "Measuring…", 12., Face::Regular, FAINT);
+        setting_row(ui, look, t!("Total"), |ui| {
+            caption(ui, look, t!("Measuring…"), 12., Face::Regular, FAINT);
         });
         return;
     };
-    setting_row(ui, look, "Total", |ui| {
-        let parts = format!(
-            "Conversations {}, files {}",
-            size_label(sizes.conversations),
-            size_label(sizes.files)
+    setting_row(ui, look, t!("Total"), |ui| {
+        let parts = t!(
+            "Conversations {conversations}, files {files}",
+            conversations = size_label(sizes.conversations),
+            files = size_label(sizes.files)
         );
         digits(ui, look, &parts, 12., Face::Regular, SOFT);
         let total = size_label(sizes.conversations + sizes.files);
@@ -561,7 +672,7 @@ fn storage_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
     });
     if sizes.threads.is_empty() {
         ui.row().w_fill().px(8).py(6).children(|ui| {
-            caption(ui, look, "No stored threads", 13., Face::Regular, FAINT);
+            caption(ui, look, t!("No stored threads"), 13., Face::Regular, FAINT);
         });
         return;
     }
@@ -588,22 +699,23 @@ fn about_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         digits(ui, look, VERSION, 13., Face::Medium, SOFT);
     });
     ui.row().w_fill().px(8).pb(6).children(|ui| {
-        ink(ui, look, TAGLINE, 13., Face::Regular, SOFT, false).w_fill();
+        ink(ui, look, tr(TAGLINE), 13., Face::Regular, SOFT, false).w_fill();
     });
     menu_rule(ui, look);
-    setting_row(ui, look, "Data folder", |ui| {
-        let r = icon_button(ui, look, "folder", crate::REVEAL);
+    setting_row(ui, look, t!("Data folder"), |ui| {
+        let r = icon_button(ui, look, "folder", tr(crate::REVEAL));
         on(s, r, || Msg::Preference(Preference::Reveal));
     });
     ui.row().w_fill().px(8).pb(6).children(|ui| {
         ink(ui, look, &s.page.data, 12., Face::Regular, SOFT, false).w_fill();
     });
+    config_row(ui, s, look);
     menu_rule(ui, look);
     ui.row().w_fill().px(8).children(|ui| {
         ink(
             ui,
             look,
-            "Nimbeam collects no data.",
+            t!("Nimbeam collects no data."),
             13.,
             Face::Regular,
             SOFT,

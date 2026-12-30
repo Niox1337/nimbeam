@@ -1,8 +1,10 @@
 use super::palettes::*;
+use super::terminal::colors::{MINIMUM_CONTRAST, contrast};
 use cpui::{
     Color, Element, Font, FontKind, FontSet, FontSpec, FontStack, FontSystem, FontWeight,
     GenericFamily, Text, Theme, Ui,
 };
+use cpui_render::Renderer;
 use nimbeam_core::{Appearance, ReduceMotion};
 use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
 
@@ -75,7 +77,6 @@ pub struct Look {
     pub column: f32,
     pub size: f32,
     pub fonts: FontSet,
-    pub missing: Vec<String>,
     pub shortcuts: HashMap<String, String>,
     pub logos: super::logos::Logos,
     palette: Palette,
@@ -133,7 +134,7 @@ fn icon_font() -> Option<FontSpec> {
     let face = FontSpec::Path(FOUND.get_or_init(find).clone()?);
     face.check().is_ok().then_some(face)
 }
-fn bind_face(spec: &str, missing: &mut Vec<String>) -> Option<FontSpec> {
+fn bind_face(spec: &str) -> Option<FontSpec> {
     if spec.is_empty() {
         return None;
     }
@@ -142,29 +143,28 @@ fn bind_face(spec: &str, missing: &mut Vec<String>) -> Option<FontSpec> {
     } else {
         FontSpec::Name(spec.into())
     };
-    if spec.len() <= 4096
+    (spec.len() <= 4096
         && !spec.contains('\0')
         && (!font_path(spec)
             || std::fs::metadata(spec)
                 .is_ok_and(|m| m.is_file() && (12..=67108864).contains(&m.len())))
-        && face.check().is_ok()
-    {
-        return Some(face);
-    }
-    let name = &spec[..spec.floor_char_boundary(spec.len().min(160))];
-    if !missing.iter().any(|s| s == name) {
-        missing.push(name.to_owned())
-    }
-    None
+        && face.check().is_ok())
+    .then_some(face)
+}
+/// Gives these fonts to everything that shares the font system of the window.
+pub fn bind_fonts(ui: &Ui<'_>, fonts: &FontSet) -> bool {
+    Renderer::offscreen(1., 1., 1., Color::hex(0xffffff)).is_ok_and(|mut renderer| {
+        renderer.set_font_system(ui.font_system().clone());
+        renderer.set_fonts(fonts).is_ok()
+    })
 }
 
 impl Look {
     pub fn of(a: &Appearance, dark: bool, text_size: u64, own: &[Swatch]) -> Self {
         let mut fonts = FontSet::default();
-        let mut missing = Vec::new();
-        let interface = bind_face(&a.interface_font, &mut missing);
+        let interface = bind_face(&a.interface_font);
         let interface_file = interface.is_some() && font_path(&a.interface_font);
-        let body = bind_face(&a.text_font, &mut missing);
+        let body = bind_face(&a.text_font);
         let text_file = body.is_some() && font_path(&a.text_font);
         let text = if interface.is_none() && body.is_none() {
             FontKind::Ui
@@ -173,7 +173,7 @@ impl Look {
             fonts.add(FontStack::proportional(vec![faces]))
         };
         fonts.ui.extend(interface);
-        fonts.mono.extend(bind_face(&a.code_font, &mut missing));
+        fonts.mono.extend(bind_face(&a.code_font));
         let code_font = !fonts.mono.is_empty();
         if let Some(icons) = icon_font() {
             let usual = if cfg!(windows) {
@@ -196,7 +196,6 @@ impl Look {
             column: a.column_width.clamp(440, 1440) as f32,
             size: text_size.clamp(12, 18) as f32,
             fonts,
-            missing,
             shortcuts: HashMap::new(),
             logos: Default::default(),
             palette: a.palette(dark, own),
@@ -235,6 +234,16 @@ impl Look {
     }
     pub fn color(&self, tone: Tone) -> Color {
         colour(self.palette.rgba[tone.slot as usize])
+    }
+    /// The ground of a chosen or pressed row, which is LINE unless text is unreadable on it.
+    pub fn chosen(&self) -> Tone {
+        let line = self.color(LINE);
+        let ground = self.color(PAPER).mix(line, line.a);
+        if contrast(self.color(INK), ground) < MINIMUM_CONTRAST {
+            HOVER
+        } else {
+            LINE
+        }
     }
     pub fn font(&self, points: f32, face: Face, conversation: bool) -> Font {
         let (kind, size, file) = if face == Face::Mono {

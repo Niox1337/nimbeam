@@ -2,9 +2,10 @@ use super::common::digits;
 use super::palettes::*;
 use super::theme::{Face, Look, caption};
 use super::widgets::*;
-use crate::{SECTIONS, Section};
-use cpui::{Response, Ui};
+use crate::{SECTIONS, Section, local_date};
+use cpui::{Response, Sizing, Ui};
 use nimbeam_core::ThreadSize;
+use nimbeam_locale::t;
 
 pub const VERSION: &str = "0.1.0";
 pub fn sections(
@@ -29,24 +30,29 @@ pub fn sections(
                 .pr(2)
                 .pb(6)
                 .drag_window()
-                .children(|ui| icon_button(ui, look, "chevron.left", "Back to Timeline").clicked());
+                .children(|ui| {
+                    icon_button(ui, look, "chevron.left", t!("Back to Timeline")).clicked()
+                });
             let mut chosen = None;
             let alpha = arriving(ui);
             ui.scroll().fill().opacity(alpha).children(|ui| {
                 ui.column().w_fill().gap(2).children(|ui| {
                     for section in SECTIONS.into_iter().filter(|s| !s.is_page()) {
+                        if section.starts_group() {
+                            ui.row().h(6).children(|_| {});
+                        }
                         let on = current == section;
                         let h = look.spacing(32.);
                         let r = menu_item(ui, look, on, 8.).h(h).w_fill().children(|ui| {
                             caption(
                                 ui,
                                 look,
-                                section.label(),
+                                section.title(),
                                 13.,
                                 if on { Face::Semibold } else { Face::Regular },
                                 INK,
                             );
-                            action(ui, section.label(), on, h)
+                            action(ui, section.title(), on, h)
                         });
                         if r.clicked() {
                             chosen = Some(section)
@@ -56,6 +62,18 @@ pub fn sections(
             });
             (back, chosen)
         })
+}
+pub fn heading(ui: &mut Ui<'_>, look: &Look, text: &str) {
+    caption(ui, look, text, 12., Face::Medium, SOFT)
+        .aria_role(cpui::accesskit::Role::Heading)
+        .aria_label(text);
+}
+/// A line and the name of the rows below it.
+pub fn group(ui: &mut Ui<'_>, look: &Look, text: &str) {
+    menu_rule(ui, look);
+    ui.column().w_fill().px(8).pt(6).pb(4).children(|ui| {
+        heading(ui, look, text);
+    });
 }
 pub fn setting_row<R>(
     ui: &mut Ui<'_>,
@@ -85,7 +103,7 @@ pub fn value_row(ui: &mut Ui<'_>, look: &Look, label: &str, value: &str, open: b
             .focus_within(|st| st.ring(1, look.color(ACCENT)))
             .gap(6)
             .children(|ui| {
-                if label == "Accent" {
+                if label == t!("Accent") {
                     dot(ui, look, ACCENT, 12.)
                 }
                 caption(ui, look, value, 13., Face::Regular, INK)
@@ -137,15 +155,10 @@ pub fn archived_row(
                         .w_fill()
                         .line_height(15);
                 });
-                if id <= i64::MAX as u64 / 1_000_000
-                    && let Some(epoch) = cpui::Date::new(1970, 1, 1)
-                {
-                    let date = epoch.add_days((id / 86_400_000) as i64);
-                    digits(ui, look, &date.to_string(), 12., Face::Regular, SOFT);
-                }
+                digits(ui, look, &local_date(id), 12., Face::Regular, SOFT);
                 (
-                    icon_button(ui, look, "arrow.uturn.backward", "Restore thread"),
-                    icon_button(ui, look, "trash", "Delete thread"),
+                    icon_button(ui, look, "arrow.uturn.backward", t!("Restore thread")),
+                    icon_button(ui, look, "trash", t!("Delete thread")),
                 )
             })
     })
@@ -180,11 +193,22 @@ pub fn size_row(ui: &mut Ui<'_>, look: &Look, t: &ThreadSize, folder: &str) -> R
                 symbol(ui, look, "archivebox", 13., FAINT)
             }
             digits(ui, look, &size, 12., Face::Regular, SOFT).w(72);
-            let state = if t.archived { ", archived" } else { "" };
-            action(ui, &format!("{}, {size}{state}", t.title), false, 46.)
+            let label = if t.archived {
+                t!("{thread}, {size}, archived", thread = t.title, size)
+            } else {
+                format!("{}, {size}", t.title)
+            };
+            action(ui, &label, false, 46.)
         });
     hint_label(ui, look, &r, &t.title, "");
     r
+}
+
+/// A minus or plus button, off at the end of its range.
+pub fn step_button(ui: &mut Ui<'_>, look: &Look, mark: &str, label: &str, on: bool) -> Response {
+    let area = ui.row().w(Sizing::Fit).disabled(!on);
+    let area = area.opacity(if on { 1. } else { 0.4 });
+    area.children(|ui| icon_button(ui, look, mark, label))
 }
 
 pub fn font_rows(
@@ -192,20 +216,23 @@ pub fn font_rows(
     look: &Look,
     setting: &str,
     family: &str,
-    label: &str,
-    size: u64,
+    [label, decrease, increase]: [&str; 3],
+    (size, range): (u64, std::ops::RangeInclusive<u64>),
     open: bool,
 ) -> (Response, Option<u64>) {
-    let family = if family.is_empty() { "System" } else { family };
+    let family = if family.is_empty() {
+        t!("System")
+    } else {
+        family
+    };
     let menu = value_row(ui, look, setting, family, open);
     let change = setting_row(ui, look, label, |ui| {
-        let name = label.to_ascii_lowercase();
-        let smaller = icon_button(ui, look, "minus", &format!("Decrease {name}"));
+        let smaller = step_button(ui, look, "minus", decrease, size > *range.start());
         digits(ui, look, &format!("{size} pt"), 13., Face::Medium, SOFT)
             .text_align(cpui::Align::Center)
             .w(42)
             .line_height(18);
-        let larger = icon_button(ui, look, "plus", &format!("Increase {name}"));
+        let larger = step_button(ui, look, "plus", increase, size < *range.end());
         if smaller.clicked() {
             size.checked_sub(1)
         } else if larger.clicked() {
@@ -266,7 +293,7 @@ fn accent_options(ui: &mut Ui<'_>, look: &Look, chosen: &str) -> Option<&'static
                         .rounded(10)
                         .bg(colour(hex_color(text).unwrap_or_default()))
                         .children(|_| {});
-                    action(ui, &format!("Accent {text}"), on, 26.)
+                    action(ui, &t!("Accent {color}", color = text), on, 26.)
                 });
             hint_label(ui, look, &r, text, "");
             if r.clicked() {
@@ -367,7 +394,7 @@ pub fn appearance_menu(
 ) -> Option<String> {
     let apply = if hex {
         let valid = hex_color(field).is_some();
-        let label = "Accent colour";
+        let label = t!("Accent colour");
         field_row(
             ui,
             look,
@@ -375,10 +402,18 @@ pub fn appearance_menu(
             "#rrggbb",
             label,
             valid,
-            Some("Apply accent"),
+            Some(t!("Apply accent")),
         )
     } else {
-        field_row(ui, look, field, "Filter fonts", "Filter fonts", true, None)
+        field_row(
+            ui,
+            look,
+            field,
+            t!("Filter fonts"),
+            t!("Filter fonts"),
+            true,
+            None,
+        )
     };
     if hex {
         if !field.is_empty() && hex_color(field).is_none() {
@@ -386,7 +421,7 @@ pub fn appearance_menu(
                 caption(
                     ui,
                     look,
-                    "Use a hex colour such as #205bd5",
+                    t!("Use a hex colour such as #205bd5"),
                     12.,
                     Face::Regular,
                     FAULT,
@@ -394,7 +429,7 @@ pub fn appearance_menu(
             });
         }
         let preset = accent_options(ui, look, chosen);
-        let default = option_row(ui, look, "Theme default", chosen.is_empty());
+        let default = option_row(ui, look, t!("Theme default"), chosen.is_empty());
         if default.clicked() {
             return Some(String::new());
         }
@@ -403,7 +438,7 @@ pub fn appearance_menu(
         }
         return preset.map(str::to_owned);
     }
-    let mut selected = option_row(ui, look, "System", chosen.is_empty())
+    let mut selected = option_row(ui, look, t!("System"), chosen.is_empty())
         .clicked()
         .then(String::new);
     let filter = field.to_ascii_lowercase();
@@ -432,7 +467,7 @@ pub fn appearance_menu(
             .h(MENU_H)
             .items_center()
             .children(|ui| {
-                caption(ui, look, "No matching fonts", 12., Face::Regular, SOFT);
+                caption(ui, look, t!("No matching fonts"), 12., Face::Regular, SOFT);
             });
     }
     space(ui, count.saturating_sub(end));
@@ -474,7 +509,10 @@ pub fn confirm_popup(
             .pt(12)
             .pb(8)
             .children(|ui| {
-                let cancel = chip(ui, look, "Cancel", |_| {});
+                let cancel = chip(ui, look, t!("Cancel"), |_| {});
+                if ui.local_mut("begin", || true, std::mem::take) {
+                    ui.focus(&cancel)
+                }
                 let ok = main_button(ui, look, accept, tone);
                 if dismiss || cancel.clicked() {
                     Some(false)

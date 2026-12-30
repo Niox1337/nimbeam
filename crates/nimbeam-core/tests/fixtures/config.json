@@ -57,10 +57,15 @@
     "notify_ends": false,
     "badge": false,
     "phones": true,
+    "relay": true,
+    "language": "fr",
+    "relay_address": "https://relay.example.com",
+    "phones_choose": true,
     "archive_after": 30,
     "delete_after": 90,
     "orchestra": "best",
-    "orchestra_auto": true
+    "orchestra_auto": true,
+    "end_with_connection": true
   },
   "choices": [
     {

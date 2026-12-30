@@ -6,9 +6,18 @@ use crate::view::{
 use crate::*;
 use cpui::{Sizing, Ui, accesskit::Role};
 use nimbeam_core::Chord;
+use nimbeam_locale::{t, tr};
 
 fn key_names(keys: &[Chord]) -> String {
     keys.iter().map(key_label).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// The label of a shortcut in the chosen language.
+fn shown_label(label: &str) -> String {
+    match label.strip_prefix("Open thread ") {
+        Some(n) => t!("Open thread {n}", n),
+        None => tr(label).into(),
+    }
 }
 
 /// Display label for the Send shortcut preset.
@@ -28,9 +37,9 @@ pub(super) fn send_value(s: &State) -> String {
     }
     let label = shortcut(s, "Send");
     if label.is_empty() {
-        String::from("Unassigned")
+        String::from(t!("Unassigned"))
     } else {
-        format!("Custom · {label}")
+        t!("Custom · {label}", label)
     }
 }
 
@@ -51,13 +60,13 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .px(8)
                 .items_center()
                 .children(|ui| {
-                    field(ui, look, "Filter shortcuts", &s.page.filter, |text| {
+                    field(ui, look, t!("Filter shortcuts"), &s.page.filter, |text| {
                         s.send(Msg::Preference(Preference::Shortcut(BindingEdit::Filter(
                             text,
                         ))))
                     });
                 });
-            let reset = chip(ui, look, "Reset shortcuts", |_| {});
+            let reset = chip(ui, look, t!("Reset shortcuts"), |_| {});
             on(s, reset, || {
                 Msg::Preference(Preference::Ask(Confirmation::Shortcuts))
             });
@@ -80,6 +89,7 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             &row.keys
         };
         let label = key_names(keys);
+        let title = shown_label(&row.label);
         if !filter.is_empty() {
             let names = row
                 .keys
@@ -87,7 +97,14 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .map(Chord::text)
                 .collect::<Vec<_>>()
                 .join(" ");
-            let haystack = format!("{} {} {} {} {}", row.label, row.id, row.group, label, names);
+            let haystack = format!(
+                "{} {} {} {} {}",
+                title,
+                row.id,
+                tr(&row.group),
+                label,
+                names
+            );
             if !folded_text(&haystack).contains(&filter) {
                 continue;
             }
@@ -98,7 +115,7 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             }
             group = &row.group;
             ui.row().w_fill().h(34).items_center().px(8).children(|ui| {
-                caption(ui, look, group, 12., Face::Semibold, FAINT).aria_role(Role::Heading);
+                caption(ui, look, tr(group), 12., Face::Semibold, FAINT).aria_role(Role::Heading);
             });
         }
         ui.key(&row.id, |ui| {
@@ -112,14 +129,14 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     caption(
                         ui,
                         look,
-                        &row.label,
+                        &title,
                         13.,
                         Face::Regular,
                         if row.invalid { FAULT } else { INK },
                     )
                     .w_fill();
                     let text = if label.is_empty() {
-                        "Set"
+                        t!("Set")
                     } else {
                         label.as_str()
                     };
@@ -149,7 +166,12 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                             } else {
                                 digits(ui, look, text, 13., Face::Medium, tone).line_height(18);
                             }
-                            action(ui, &format!("Record {}, {text}", row.label), false, key_h)
+                            action(
+                                ui,
+                                &t!("Record {name}, {text}", name = title, text),
+                                false,
+                                key_h,
+                            )
                         });
                     on(s, record, || {
                         Msg::Preference(Preference::Shortcut(BindingEdit::Record(i, false)))
@@ -159,7 +181,7 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                             ui,
                             look,
                             "arrow.counterclockwise",
-                            &format!("Restore {}", row.label),
+                            &t!("Restore {name}", name = title),
                         );
                         on(s, restore, || {
                             Msg::Preference(Preference::Shortcut(BindingEdit::Restore(i)))
@@ -172,7 +194,14 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
     if group.is_empty() {
         ui.row().w_fill().px(8).py(6).children(|ui| {
-            caption(ui, look, "No matching shortcuts", 13., Face::Regular, FAINT);
+            caption(
+                ui,
+                look,
+                t!("No matching shortcuts"),
+                13.,
+                Face::Regular,
+                FAINT,
+            );
         });
     }
 }
@@ -182,7 +211,7 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
     let Some(row) = s.settings.bindings().rows.get(r.at) else {
         return;
     };
-    let title = &row.label;
+    let title = &shown_label(&row.label);
     let count = row.keys.len();
     behind(ui, s, look);
     if r.conflict.is_empty() && !ui.input().text.is_empty() && ui.input().shortcuts.is_empty() {
@@ -204,17 +233,22 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
                     ui.canvas(Sizing::FILL, 40)
                         .focusable()
                         .aria_role(Role::Region)
-                        .aria_label("Shortcut capture")
+                        .aria_label(t!("Shortcut capture"))
                         .paint(|_| {})
                 })
             });
         claim(ui, s, &capture, Focus::Menu("capture"));
         let status = if !r.conflict.is_empty() {
-            format!("{} is used by {}.", key_names(&r.keys), r.conflict)
+            let names: Vec<_> = r.conflict.split(", ").map(shown_label).collect();
+            t!(
+                "{keys} is used by {names}.",
+                keys = key_names(&r.keys),
+                names = names.join(", ")
+            )
         } else if r.error {
-            String::from("Use a modifier or a function key.")
+            String::from(t!("Use a modifier or a function key."))
         } else {
-            String::from("Press a shortcut")
+            String::from(t!("Press a shortcut"))
         };
         ui.column().w_fill().px(12).py(4).children(|ui| {
             ink(
@@ -247,7 +281,7 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
                             ui,
                             look,
                             "plus",
-                            "Keep the present shortcut",
+                            t!("Keep the present shortcut"),
                             r.adding,
                             tone,
                         );
@@ -257,16 +291,16 @@ pub(super) fn record_popup(ui: &mut Ui<'_>, s: &State, r: &Recorder, look: &Look
                             )))
                         });
                     }
-                    let clear = icon_button(ui, look, "trash", "Remove shortcut");
+                    let clear = icon_button(ui, look, "trash", t!("Remove shortcut"));
                     on(s, clear, || {
                         Msg::Preference(Preference::Shortcut(BindingEdit::Remove(r.at)))
                     });
                     ui.row().w_fill().h(1).children(|_| {});
                 }
-                let cancel = chip(ui, look, "Cancel", |_| {});
+                let cancel = chip(ui, look, t!("Cancel"), |_| {});
                 on(s, cancel, || Msg::Dismiss);
                 if !r.conflict.is_empty() {
-                    let replace = main_button(ui, look, "Replace", INK);
+                    let replace = main_button(ui, look, t!("Replace"), INK);
                     claim(ui, s, &replace, Focus::Menu("replace"));
                     on(s, replace, || {
                         Msg::Preference(Preference::Shortcut(BindingEdit::Replace))

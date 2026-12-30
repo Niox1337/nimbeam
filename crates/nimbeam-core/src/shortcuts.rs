@@ -90,7 +90,13 @@ impl Default for Shortcuts {
 }
 
 impl From<Value> for Shortcuts {
-    fn from(raw: Value) -> Self {
+    fn from(mut raw: Value) -> Self {
+        // The notifications are a part of the general settings.
+        if let Some(map) = raw.as_object_mut()
+            && let Some(keys) = map.shift_remove("settings_notifications")
+        {
+            map.entry("settings_general").or_insert(keys);
+        }
         Self {
             normal: bindings(&raw, false).into(),
             modified: bindings(&raw, true).into(),

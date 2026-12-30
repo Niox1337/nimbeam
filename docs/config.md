@@ -1,6 +1,6 @@
 # Nimbeam settings
 
-Open **Settings → General → config.json** to edit the file or reveal it in Finder. Changes normally appear within a second, even with Settings open. Start with `{}` for the defaults or try this example.
+Open **Settings → About → config.json** to edit the file or reveal it in Finder. Changes normally appear within a second, even with Settings open. Start with `{}` for the defaults or try this example.
 
 ```json
 {
@@ -29,7 +29,7 @@ Use a regular UTF-8 JSON file up to 1 MiB. All top-level fields are optional. On
 
 Nimbeam saves all known fields in a fixed order and preserves unknown fields. If you edit different settings in both places, Nimbeam combines the changes. If both change the same field, the Settings choice wins and Nimbeam tells you. Each array counts as one field.
 
-An invalid value falls back to its default. If the JSON cannot be parsed, Nimbeam points to the line and pauses saves. Fix the file to resume, or choose **Restore last good** in General to replace it with the last working settings. Nimbeam keeps `config.json.last-good` for recovery across restarts. If there is no recovery copy, it uses the initial settings.
+An invalid value falls back to its default. If the JSON cannot be parsed, Nimbeam points to the line and pauses saves. Fix the file to resume, or choose **Restore last good** in About to replace it with the last working settings and the changes made since then. Nimbeam keeps `config.json.last-good` for recovery across restarts. If there is no recovery copy, it uses the initial settings.
 
 ## Fields
 
@@ -156,6 +156,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
 | `editor` | string | `""` | Name the app for opening files and folders. An empty string uses the system default. |
 | `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH use the same proxy. With an empty string, a proxy that the host has set itself comes first. |
+| `end_with_connection` | boolean | `false` | End an agent over SSH when the connection to its host is lost. Otherwise it goes on there for up to a day and Nimbeam picks it up again. It applies to agents that start after the change. |
 | `folded` | string[] | `[]` | Keep these folder paths collapsed in the Timeline. |
 | `folded_threads` | integer[] | `[]` | Keep the forks of these threads collapsed in the Timeline. |
 | `pins` | integer[] | `[]` | Order of the pinned threads. Pinned threads that are not listed come first. |
@@ -166,9 +167,31 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `badge` | boolean | `true` | Show the unread thread count on the Dock icon. |
 | `archive_after` | integer | `0` | Archive and compress threads that have not changed for so many days. Pinned, unread, snoozed and scheduled threads stay. `0` turns it off. |
 | `phones` | boolean | `false` | Let paired phones connect to this computer over the network. Phones are paired in Settings → Devices. |
+| `relay` | boolean | `false` | Let paired phones also connect from other networks, through a relay that cannot read anything. |
+| `language` | string | `""` | `en`, `zh-Hans` or the name of a file in the folder `locales`, without `.json`. An empty string follows the system, with English for languages other than Chinese. See [Languages](#languages). |
+| `relay_address` | string | `""` | Address of your own relay, such as `https://relay.example.com`. An empty string uses the one of Nimbeam. |
+| `phones_choose` | boolean | `false` | Let paired phones look through the folders of this computer for a new task and turn on installed agents. |
 | `delete_after` | integer | `0` | Permanently delete threads so many days after they were compressed in the archive. It only works together with `archive_after`. `0` keeps them. |
 
 Older files may use `prefs.edits` instead of `prefs.mode`. The boolean values `true` and `false` select `ask` and `readonly` respectively.
+
+## Languages
+
+English and Simplified Chinese come with Nimbeam. Ask an agent to translate it into any other language, or choose **Settings → General → Language → Add**. Nimbeam splits the texts among several short runs of that agent, checks what they write, and shows the language as it grows. This takes about a minute.
+
+Each language is a file in the folder `locales` of the data folder, such as `locales/fr.json`. You can also write it by hand. A language in use changes as soon as you save its file. The file `locales/zh-Hans.json` needs only the texts you want to change.
+
+```json
+{
+  "name": "Français",
+  "texts": {
+    "Cancel": "Annuler",
+    "After {days} days": "Après {days} jours"
+  }
+}
+```
+
+The keys are the English texts, all of which are in [texts.json](../crates/nimbeam-locale/texts.json). Keep the names in braces. A key that ends in ` @` and a word tells what the text means there. Texts without a translation stay English. Paired phones and browsers show the language of the computer they are connected to.
 
 ## Appearance
 
@@ -206,7 +229,7 @@ Your own theme is a file `themes/<name>.json` in the data folder. `base` names t
 | `background_fit` | string | `"cover"` | `cover`, `contain`, `tile`, `center`. |
 | `background_opacity` | number | `0.12` | 0 through 1. |
 | `background_blur` | number | `0` | 0 through 100 points. |
-| `background_area` | string | `"conversation"` | `conversation` or `window`, which includes the sidebar and the settings. |
+| `background_area` | string | `"conversation"` | `conversation` or `window`, which includes the sidebar. |
 | `welcome` | string | `""` | Picture in place of the name on the start page. |
 | `welcome_text` | string | `""` | Text in place of the tagline. |
 | `agents` | object | `{}` | Picture for an agent, such as `"Codex": "pictures/codex.png"`. |
@@ -287,10 +310,12 @@ A key consists of `mod`, `cmd`, `ctrl`, `alt` or `shift` and a character or one 
 | `settings_appearance` | None | Settings / Appearance |
 | `settings_agents` | None | Settings / Agents |
 | `settings_usage` | None | Settings / Usage |
+| `settings_threads` | None | Settings / Threads |
 | `settings_prompts` | None | Settings / Prompts |
 | `settings_workflows` | None | Settings / Workflows |
 | `settings_servers` | None | Settings / MCP servers |
-| `settings_notifications` | None | Settings / Notifications |
+| `settings_phones` | None | Settings / Devices |
 | `settings_shortcuts` | None | Settings / Shortcuts |
+| `settings_storage` | None | Settings / Storage |
 | `settings_archive` | None | Settings / Archive |
 | `settings_about` | None | Settings / About |

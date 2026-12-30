@@ -1,5 +1,6 @@
 use super::*;
 use nimbeam_core::Template;
+use nimbeam_locale::t;
 
 const TEMPLATE_BYTES: usize = 32 << 10;
 const INPUT: &str = "{input}";
@@ -36,7 +37,7 @@ pub struct LibraryState {
 impl TemplateEdit {
     pub fn problem(&self) -> &'static str {
         if self.text.len() > TEMPLATE_BYTES {
-            "The text is too long"
+            t!("The text is too long")
         } else {
             ""
         }
@@ -113,7 +114,10 @@ pub fn remove_template(s: &mut State) {
 fn save_template(s: &mut State) {
     let Some(edit) = &s.library.edit else { return };
     let text = edit.text.replace("\r\n", "\n").trim().to_owned();
-    if text.is_empty() || !edit.problem().is_empty() {
+    if text.is_empty() {
+        return s.focus(Focus::Menu("template_text"));
+    }
+    if !edit.problem().is_empty() {
         return;
     }
     let list = &mut s.settings.templates;
@@ -171,7 +175,8 @@ fn store_instructions(s: &mut State) {
         && text != s.settings.instructions
     {
         s.settings.instructions = text;
-        s.save_settings = true
+        s.save_settings = true;
+        s.brief()
     }
 }
 

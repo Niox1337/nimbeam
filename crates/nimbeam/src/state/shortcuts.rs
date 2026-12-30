@@ -1,6 +1,7 @@
 use crate::*;
 use cpui::{Key, KeyCode, Mods, Shortcut};
 use nimbeam_core::{Chord, ShortcutScope, Theme};
+use nimbeam_locale::t;
 const NAMED: [(&str, Key, &str); 15] = [
     ("tab", Key::Tab, "⇥"),
     ("enter", Key::Enter, "↩"),
@@ -171,7 +172,9 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         "settings_prompts" => show(Section::Prompts),
         "settings_workflows" => show(Section::Workflows),
         "settings_servers" => show(Section::Servers),
-        "settings_notifications" => show(Section::Notifications),
+        "settings_threads" => show(Section::Threads),
+        "settings_phones" => show(Section::Phones),
+        "settings_storage" => show(Section::Storage),
         "settings_shortcuts" => show(Section::Shortcuts),
         "settings_archive" => show(Section::Archive),
         "settings_about" => show(Section::About),
@@ -268,7 +271,7 @@ pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
         {
             return Some(Msg::Dismiss);
         }
-        if s.review.writing.is_some() {
+        if s.review.writing.is_some() && !s.in_settings {
             return Some(Msg::Review(ReviewMsg::Cancel));
         }
         let escape = escape_action(s);
@@ -357,13 +360,17 @@ pub fn scoped_key(s: &State, id: &str, key: Shortcut, focused: bool) -> bool {
 }
 pub fn shortcut_notice(s: &mut State) -> bool {
     let notice = &s.settings.bindings().notice;
-    if *notice == s.page.shortcut_notice
+    let notice = match notice.strip_prefix("Invalid shortcuts · ") {
+        Some(names) => t!("Invalid shortcuts · {names}", names),
+        None => notice.clone(),
+    };
+    if notice == s.page.shortcut_notice
         || !s.notice.is_empty() && s.notice != s.page.shortcut_notice
     {
         return false;
     }
-    s.page.shortcut_notice.clone_from(notice);
-    s.notice.clone_from(notice);
+    s.page.shortcut_notice.clone_from(&notice);
+    s.notice = notice;
     true
 }
 pub fn edit_key(key: KeyCode, mods: Mods) -> EditKey {

@@ -1,4 +1,12 @@
 use super::*;
+use nimbeam_locale::mark;
+
+const WORKSPACE: &str = mark!("Workspace");
+const THREADS: &str = mark!("Threads");
+const PROMPT: &str = mark!("Prompt");
+const FIND: &str = mark!("Find and files");
+const MENUS: &str = mark!("Menus");
+const SETTINGS: &str = mark!("Settings");
 
 pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
     use ShortcutScope::*;
@@ -6,139 +14,181 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
     let mut add = |group: &str, scope, id: &str, label: &str, standard: &str| {
         b.add(raw, group, scope, id, label, standard)
     };
-    add("Workspace", Window, "new_thread", "New thread", "mod+n");
-    add("Workspace", Window, "search", "Search threads", "mod+k");
-    add("Workspace", Window, "settings", "Settings", "mod+,");
     add(
-        "Workspace",
+        WORKSPACE,
+        Window,
+        "new_thread",
+        mark!("New thread"),
+        "mod+n",
+    );
+    add(
+        WORKSPACE,
+        Window,
+        "search",
+        mark!("Search threads"),
+        "mod+k",
+    );
+    add(WORKSPACE, Window, "settings", mark!("Settings"), "mod+,");
+    add(
+        WORKSPACE,
         Window,
         "toggle_sidebar",
-        "Show or hide sidebar",
+        mark!("Show or hide sidebar"),
         "mod+b",
     );
     add(
-        "Workspace",
+        WORKSPACE,
         Window,
         "toggle_terminal",
-        "Show or hide terminal",
+        mark!("Show or hide terminal"),
         "ctrl+`",
     );
-    add("Workspace", Window, "toggle_theme", "Switch theme", "");
+    add(WORKSPACE, Window, "toggle_theme", mark!("Switch theme"), "");
     add(
-        "Workspace",
+        WORKSPACE,
         Window,
         "close_or_stop",
-        "Close or stop",
+        mark!("Close or stop"),
         "escape",
     );
     add(
-        "Threads",
+        THREADS,
         Window,
         "archive_thread",
-        "Archive thread",
+        mark!("Archive thread"),
         "mod+shift+a",
     );
     add(
-        "Threads",
+        THREADS,
         Window,
         "previous_thread",
-        "Previous thread",
+        mark!("Previous thread"),
         "mod+shift+[",
     );
     add(
-        "Threads",
+        THREADS,
         Window,
         "next_thread",
-        "Next thread",
+        mark!("Next thread"),
         "mod+shift+]",
     );
     add(
-        "Threads",
+        THREADS,
         Window,
         "next_question",
-        "Next question",
+        mark!("Next question"),
         "mod+shift+j",
     );
-    add("Threads", Window, "allow", "Allow request", "mod+shift+y");
-    add("Threads", Window, "deny", "Deny request", "mod+shift+n");
+    add(
+        THREADS,
+        Window,
+        "allow",
+        mark!("Allow request"),
+        "mod+shift+y",
+    );
+    add(
+        THREADS,
+        Window,
+        "deny",
+        mark!("Deny request"),
+        "mod+shift+n",
+    );
     for n in 1..=9 {
         add(
-            "Threads",
+            THREADS,
             Window,
             &format!("open_thread_{n}"),
             &format!("Open thread {n}"),
             &format!("mod+{n}"),
         );
     }
-    add("Threads", Window, "undo", "Undo", "mod+z");
-    add("Threads", Window, "settle", "Settle", "");
-    add("Threads", Window, "snooze", "Snooze", "");
-    add("Threads", Window, "stop", "Stop", "");
-    add("Threads", Window, "changes", "Changes", "");
-    add("Threads", Window, "files", "Folder actions", "");
-    add("Threads", Transcript, "copy", "Copy selected text", "mod+c");
-    add("Threads", Window, "copy_last_reply", "Copy last reply", "");
+    add(THREADS, Window, "undo", mark!("Undo"), "mod+z");
+    add(THREADS, Window, "settle", mark!("Settle"), "");
+    add(THREADS, Window, "snooze", mark!("Snooze"), "");
+    add(THREADS, Window, "stop", mark!("Stop"), "");
+    add(THREADS, Window, "changes", mark!("Changes"), "");
+    add(THREADS, Window, "files", mark!("Folder actions"), "");
     add(
-        "Prompt",
+        THREADS,
+        Transcript,
+        "copy",
+        mark!("Copy selected text"),
+        "mod+c",
+    );
+    add(
+        THREADS,
+        Window,
+        "copy_last_reply",
+        mark!("Copy last reply"),
+        "",
+    );
+    add(
+        PROMPT,
         Prompt,
         "send",
-        "Send",
+        mark!("Send"),
         if cmd { "mod+enter" } else { "enter mod+enter" },
     );
     let prefix = if cmd { "enter " } else { "" };
     let lines = format!(
         "{prefix}shift+enter alt+enter mod+shift+enter shift+alt+enter mod+alt+shift+enter {OTHER}+shift+enter {OTHER}+alt+enter {OTHER}+alt+shift+enter mod+{OTHER}+shift+enter mod+{OTHER}+alt+enter mod+{OTHER}+alt+shift+enter"
     );
-    add("Prompt", Prompt, "new_line", "New line", &lines);
+    add(PROMPT, Prompt, "new_line", mark!("New line"), &lines);
     add(
-        "Prompt",
+        PROMPT,
         Prompt,
         "send_background",
-        "Send in background",
+        mark!("Send in background"),
         "mod+alt+enter",
     );
     add(
-        "Prompt",
+        PROMPT,
         Prompt,
         "next_mode",
-        "Next permission mode",
+        mark!("Next permission mode"),
         "shift+tab",
     );
-    add("Prompt", Prompt, "previous_prompt", "Previous prompt", "up");
-    add("Prompt", Prompt, "next_prompt", "Next prompt", "down");
     add(
-        "Prompt",
+        PROMPT,
+        Prompt,
+        "previous_prompt",
+        mark!("Previous prompt"),
+        "up",
+    );
+    add(PROMPT, Prompt, "next_prompt", mark!("Next prompt"), "down");
+    add(
+        PROMPT,
         Window,
         "model_menu",
-        "Model and effort",
+        mark!("Model and effort"),
         "mod+shift+m",
     );
-    add("Prompt", Window, "orchestra", "Orchestra", "");
-    add("Prompt", Window, "attach", "Attach files", "");
-    add("Prompt", Window, "cue", "Cue", "");
-    add("Find and files", Shared, "find", "Find in thread", "mod+f");
-    add("Find and files", Shared, "find_next", "Next match", "mod+g");
+    add(PROMPT, Window, "orchestra", mark!("Orchestra"), "");
+    add(PROMPT, Window, "attach", mark!("Attach files"), "");
+    add(PROMPT, Window, "cue", mark!("Cue"), "");
+    add(FIND, Shared, "find", mark!("Find in thread"), "mod+f");
+    add(FIND, Shared, "find_next", mark!("Next match"), "mod+g");
     add(
-        "Find and files",
+        FIND,
         Shared,
         "find_previous",
-        "Previous match",
+        mark!("Previous match"),
         "mod+shift+g",
     );
     add(
-        "Find and files",
+        FIND,
         Shared,
         "open_editor",
-        "Open in editor",
+        mark!("Open in editor"),
         "mod+o",
     );
-    add("Find and files", File, "save", "Save", "mod+s");
-    add("Find and files", File, "close_file", "Close file", "mod+w");
+    add(FIND, File, "save", mark!("Save"), "mod+s");
+    add(FIND, File, "close_file", mark!("Close file"), "mod+w");
     add(
-        "Find and files",
+        FIND,
         File,
         "file_toolbar",
-        "Focus file toolbar",
+        mark!("Focus file toolbar"),
         if cfg!(target_os = "macos") {
             "ctrl+tab"
         } else {
@@ -146,114 +196,152 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
         },
     );
     add(
-        "Find and files",
+        FIND,
         Changes,
         "page_up",
-        "Previous page of changes",
+        mark!("Previous page of changes"),
         "pageup",
     );
     add(
-        "Find and files",
+        FIND,
         Changes,
         "page_down",
-        "Next page of changes",
+        mark!("Next page of changes"),
         "pagedown",
     );
     add(
-        "Find and files",
+        FIND,
         Field,
         "field_confirm",
-        "Confirm field or find next",
+        mark!("Confirm field or find next"),
         "enter",
     );
     add(
-        "Find and files",
+        FIND,
         Field,
         "field_previous",
-        "Find previous in field",
+        mark!("Find previous in field"),
         "shift+enter",
     );
-    add("Menus", Menu, "menu_expand", "Open submenu", "right");
-    add("Menus", Menu, "menu_next", "Next control", "tab");
+    add(MENUS, Menu, "menu_expand", mark!("Open submenu"), "right");
+    add(MENUS, Menu, "menu_next", mark!("Next control"), "tab");
     add(
-        "Menus",
+        MENUS,
         Menu,
         "menu_previous",
-        "Previous control",
+        mark!("Previous control"),
         "shift+tab",
     );
-    add("Menus", Menu, "menu_up", "Move up", "up");
-    add("Menus", Menu, "menu_down", "Move down", "down");
-    add("Menus", Menu, "menu_page_up", "Previous results", "pageup");
-    add("Menus", Menu, "menu_page_down", "Next results", "pagedown");
-    add("Menus", Menu, "menu_first", "First result", "home");
-    add("Menus", Menu, "menu_last", "Last result", "end");
-    add("Menus", Menu, "menu_open", "Open result", "enter");
+    add(MENUS, Menu, "menu_up", mark!("Move up"), "up");
+    add(MENUS, Menu, "menu_down", mark!("Move down"), "down");
     add(
-        "Settings",
+        MENUS,
+        Menu,
+        "menu_page_up",
+        mark!("Previous results"),
+        "pageup",
+    );
+    add(
+        MENUS,
+        Menu,
+        "menu_page_down",
+        mark!("Next results"),
+        "pagedown",
+    );
+    add(MENUS, Menu, "menu_first", mark!("First result"), "home");
+    add(MENUS, Menu, "menu_last", mark!("Last result"), "end");
+    add(MENUS, Menu, "menu_open", mark!("Open result"), "enter");
+    add(
+        SETTINGS,
         Window,
         "settings_general",
-        "Settings / General",
+        mark!("Settings / General"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
         "settings_appearance",
-        "Settings / Appearance",
+        mark!("Settings / Appearance"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
         "settings_agents",
-        "Settings / Agents",
+        mark!("Settings / Agents"),
         "",
     );
-    add("Settings", Window, "settings_usage", "Settings / Usage", "");
     add(
-        "Settings",
+        SETTINGS,
+        Window,
+        "settings_usage",
+        mark!("Settings / Usage"),
+        "",
+    );
+    add(
+        SETTINGS,
+        Window,
+        "settings_threads",
+        mark!("Settings / Threads"),
+        "",
+    );
+    add(
+        SETTINGS,
         Window,
         "settings_prompts",
-        "Settings / Prompts",
+        mark!("Settings / Prompts"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
         "settings_workflows",
-        "Settings / Workflows",
+        mark!("Settings / Workflows"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
         "settings_servers",
-        "Settings / MCP servers",
+        mark!("Settings / MCP servers"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
-        "settings_notifications",
-        "Settings / Notifications",
+        "settings_phones",
+        mark!("Settings / Devices"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
         "settings_shortcuts",
-        "Settings / Shortcuts",
+        mark!("Settings / Shortcuts"),
         "",
     );
     add(
-        "Settings",
+        SETTINGS,
         Window,
-        "settings_archive",
-        "Settings / Archive",
+        "settings_storage",
+        mark!("Settings / Storage"),
         "",
     );
-    add("Settings", Window, "settings_about", "Settings / About", "");
+    add(
+        SETTINGS,
+        Window,
+        "settings_archive",
+        mark!("Settings / Archive"),
+        "",
+    );
+    add(
+        SETTINGS,
+        Window,
+        "settings_about",
+        mark!("Settings / About"),
+        "",
+    );
     if raw.as_object().is_none_or(|m| !m.is_empty()) {
         b.validate(raw);
     }

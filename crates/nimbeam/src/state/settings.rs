@@ -3,6 +3,7 @@ use nimbeam_core::{
     Appearance, Mode, PROXY_OFF, Policy, Shortcuts, Sizes, Theme, Thread, archived, choose_store,
     delete_archived, measure_store, restore_archived, store_in,
 };
+use nimbeam_locale::{mark, t, tr};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Section {
@@ -10,13 +11,13 @@ pub enum Section {
     General,
     Appearance,
     Agents,
+    Threads,
     Usage,
     Prompts,
     Workflows,
     Routines,
     Servers,
     Phones,
-    Notifications,
     Shortcuts,
     Storage,
     Archive,
@@ -25,15 +26,15 @@ pub enum Section {
 pub const SECTIONS: [Section; 14] = [
     Section::General,
     Section::Appearance,
-    Section::Agents,
-    Section::Prompts,
+    Section::Shortcuts,
     Section::Workflows,
     Section::Routines,
     Section::Usage,
+    Section::Agents,
+    Section::Threads,
+    Section::Prompts,
     Section::Servers,
     Section::Phones,
-    Section::Notifications,
-    Section::Shortcuts,
     Section::Storage,
     Section::Archive,
     Section::About,
@@ -42,6 +43,10 @@ impl Section {
     /// Whether the section is a page beside the threads, opened from the top of the sidebar.
     pub fn is_page(self) -> bool {
         matches!(self, Self::Workflows | Self::Routines | Self::Usage)
+    }
+    /// Whether a gap in the sidebar comes before the section.
+    pub fn starts_group(self) -> bool {
+        matches!(self, Self::Agents | Self::Phones)
     }
     pub fn icon(self) -> &'static str {
         match self {
@@ -53,20 +58,27 @@ impl Section {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Agents => "Agents",
-            Self::Usage => "Usage",
-            Self::Prompts => "Prompts",
-            Self::Workflows => "Workflows",
-            Self::Routines => "Routines",
-            Self::Servers => "MCP servers",
-            Self::Phones => "Devices",
-            Self::Notifications => "Notifications",
-            Self::Shortcuts => "Shortcuts",
-            Self::Storage => "Storage",
+            Self::General => mark!("General"),
+            Self::Appearance => mark!("Appearance"),
+            Self::Agents => mark!("Agents"),
+            Self::Threads => mark!("Threads"),
+            Self::Usage => mark!("Usage"),
+            Self::Prompts => mark!("Prompts"),
+            Self::Workflows => mark!("Workflows"),
+            Self::Routines => mark!("Routines"),
+            Self::Servers => mark!("MCP servers"),
+            Self::Phones => mark!("Devices"),
+            Self::Shortcuts => mark!("Shortcuts"),
+            Self::Storage => mark!("Storage"),
             Self::Archive => "Archive",
-            Self::About => "About",
+            Self::About => mark!("About"),
+        }
+    }
+    /// The label as the user reads it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Archive => t!("Archive" @ "section"),
+            _ => tr(self.label()),
         }
     }
     pub fn scroll_name(self) -> &'static str {
@@ -83,7 +95,9 @@ pub enum Setting {
     Mode,
     Send,
     Editor,
+    Language,
     Proxy,
+    Relay,
     Store,
     ArchiveAfter,
     DeleteAfter,
@@ -115,6 +129,8 @@ pub enum Confirmation {
     Template,
     /// Removes the open workflow.
     Workflow,
+    /// Sends the message in `SettingsPage::removing`.
+    Remove,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsWork {
@@ -137,9 +153,14 @@ pub struct SettingsPage {
     pub section: Section,
     pub menu: Option<Setting>,
     pub confirm: Option<Confirmation>,
+    /// The question before something is removed and the message that removes it.
+    pub removing: Option<(String, Msg)>,
     pub work: Option<SettingsWork>,
-    pub archive: Vec<Thread>,
+    /// None while the archive is read.
+    pub archive: Option<Vec<Thread>>,
     pub editors: Vec<String>,
+    /// The ids and names of the languages in the data folder.
+    pub languages: Vec<(String, String)>,
     pub data: String,
     /// The folder with the conversations.
     pub store: String,
@@ -161,9 +182,11 @@ impl Default for SettingsPage {
             section: Section::General,
             menu: None,
             confirm: None,
+            removing: None,
             work: None,
-            archive: Vec::new(),
+            archive: None,
             editors: Vec::new(),
+            languages: Vec::new(),
             data: String::new(),
             store: String::new(),
             target: String::new(),
@@ -186,7 +209,11 @@ pub enum Preference {
     Computer(ComputerWork),
     Send(bool),
     Editor(String),
+    Language(String),
+    /// Opens a new thread with a prompt that asks for a language.
+    AddLanguage,
     Proxy(String),
+    Relay(String),
     Theme(Theme),
     Size(u64),
     Appearance(Setting, String),
@@ -199,6 +226,7 @@ pub enum Preference {
     Badge,
     Orchestra(Policy),
     OrchestraAuto,
+    EndWithConnection,
     Reveal,
     OpenConfig,
     RevealConfig,
@@ -210,9 +238,19 @@ pub enum Preference {
     DeleteAfter(u64),
     Restore(u64),
     Ask(Confirmation),
+    /// Asks with this title before the message is sent.
+    Remove(String, Box<Msg>),
     Confirm(Confirmation),
 }
 impl State {
+    /// The message that removes something, or the question before it.
+    pub fn removal(&self, title: String, msg: Msg) -> Msg {
+        if self.settings.prefs.confirm_delete {
+            Msg::Preference(Preference::Remove(title, Box::new(msg)))
+        } else {
+            msg
+        }
+    }
     pub fn dismiss_settings(&mut self) {
         self.page.recorder = None;
         self.servers.edit = None;
@@ -222,7 +260,9 @@ impl State {
         self.pictures.edit = None;
         self.pictures.choose = false;
         self.page.menu = None;
-        self.page.confirm = None;
+        if self.page.confirm.take().is_some() && !self.in_settings {
+            self.focus(Focus::Composer)
+        }
         self.library.edit = None;
         self.flow.dismiss();
         self.import = ImportState::default();
@@ -246,7 +286,10 @@ impl State {
         self.page.section = section;
         self.find = section == Section::Agents;
         self.meters.check_age = section == Section::Usage;
-        self.page.archive = Vec::new();
+        self.page.archive = None;
+        if section == Section::Threads && !self.computer.asking {
+            self.computer.granted = None
+        }
         self.page.sizes = None;
         self.page.work = match section {
             Section::Storage => Some(SettingsWork::Sizes),
@@ -298,6 +341,7 @@ pub fn preference(s: &mut State, action: Preference) {
             if matches!(
                 setting,
                 Setting::Proxy
+                    | Setting::Relay
                     | Setting::Accent
                     | Setting::InterfaceFont
                     | Setting::TextFont
@@ -306,6 +350,7 @@ pub fn preference(s: &mut State, action: Preference) {
                 s.design.field = match setting {
                     Setting::Accent => accent_hex(s),
                     Setting::Proxy if prefs.proxy != PROXY_OFF => prefs.proxy.clone(),
+                    Setting::Relay => prefs.relay_address.clone(),
                     _ => String::new(),
                 };
                 s.focus = Some(Focus::Menu("input"))
@@ -325,6 +370,7 @@ pub fn preference(s: &mut State, action: Preference) {
             if s.current.is_none() {
                 s.setup.mode = mode;
                 s.project.mode_chosen = false;
+                s.composer.drafts.dirty = true;
                 s.switch_defaults(None)
             }
         }
@@ -336,7 +382,19 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::Send(cmd) => s.settings.send_preset(cmd),
         Preference::Editor(name) => prefs.editor = name,
+        Preference::Language(id) => prefs.language = id,
+        Preference::AddLanguage => {
+            s.update(Msg::New);
+            let draft = s.composer.field.trim_end();
+            let gap = if draft.is_empty() { "" } else { "\n\n" };
+            let text = t!("Translate the interface of Nimbeam into ");
+            let text = format!("{draft}{gap}{text}");
+            s.composer.show(text);
+            s.composer.drafts.dirty = true;
+            return s.focus(Focus::Composer);
+        }
         Preference::Proxy(address) => prefs.proxy = address,
+        Preference::Relay(address) => prefs.relay_address = address,
         Preference::Theme(theme) => prefs.theme = theme,
         Preference::Appearance(setting, value) => set_appearance(s, setting, value),
         Preference::FontSize(setting, size) => match setting {
@@ -347,16 +405,32 @@ pub fn preference(s: &mut State, action: Preference) {
         Preference::Size(size) => prefs.text_size = size.clamp(12, 18),
         Preference::ConfirmDelete => prefs.confirm_delete = !prefs.confirm_delete,
         Preference::ConfirmQuit => prefs.confirm_quit = !prefs.confirm_quit,
-        Preference::Asks => prefs.notify_asks = !prefs.notify_asks,
-        Preference::Ends => prefs.notify_ends = !prefs.notify_ends,
-        Preference::Badge => prefs.badge = !prefs.badge,
+        Preference::Asks | Preference::Ends | Preference::Badge => {
+            let on = match action {
+                Preference::Asks => &mut prefs.notify_asks,
+                Preference::Ends => &mut prefs.notify_ends,
+                _ => &mut prefs.badge,
+            };
+            *on = !*on;
+            #[cfg(target_os = "macos")]
+            if *on {
+                crate::allow_notices()
+            }
+        }
         Preference::Orchestra(policy) => {
             prefs.orchestra = policy;
-            s.stage.policy = policy
+            s.stage.policy = policy;
+            if let Some(i) = s.at() {
+                s.stage.set_policy(i, policy)
+            }
         }
         Preference::OrchestraAuto => {
             prefs.orchestra_auto = !prefs.orchestra_auto;
             s.stage.auto_play = prefs.orchestra_auto
+        }
+        Preference::EndWithConnection => {
+            prefs.end_with_connection = !prefs.end_with_connection;
+            nimbeam_core::end_with_connection(prefs.end_with_connection)
         }
         Preference::OpenConfig => {
             s.page.config.open = true;
@@ -372,7 +446,12 @@ pub fn preference(s: &mut State, action: Preference) {
             s.page.work = Some(SettingsWork::RevealStore);
             return;
         }
-        Preference::ArchiveAfter(days) => prefs.archive_after = days,
+        Preference::ArchiveAfter(days) => {
+            prefs.archive_after = days;
+            if days == 0 {
+                prefs.delete_after = 0
+            }
+        }
         Preference::DeleteAfter(days) => prefs.delete_after = days,
         Preference::RevealConfig => {
             s.page.work = Some(SettingsWork::RevealConfig);
@@ -405,6 +484,10 @@ pub fn preference(s: &mut State, action: Preference) {
             }
             return;
         }
+        Preference::Remove(title, msg) => {
+            s.page.removing = Some((title, *msg));
+            return preference(s, Preference::Ask(Confirmation::Remove));
+        }
         Preference::Confirm(what) => {
             if confirm != Some(what) {
                 return;
@@ -420,6 +503,13 @@ pub fn preference(s: &mut State, action: Preference) {
                     s.settings.appearance = Appearance::default();
                     prefs.theme = Theme::System;
                     prefs.text_size = 14;
+                    let old = std::mem::take(&mut s.settings.pictures);
+                    s.settings.pictures = nimbeam_core::Pictures {
+                        welcome: old.welcome,
+                        welcome_text: old.welcome_text,
+                        agents: old.agents,
+                        ..Default::default()
+                    };
                     s.save_settings = true
                 }
                 Confirmation::Quit => s.quit = true,
@@ -432,14 +522,14 @@ pub fn preference(s: &mut State, action: Preference) {
                         return;
                     }
                     if !save_all(s, &nimbeam_core::timeline_dir()) {
-                        s.notice = "Some conversations could not be saved.".into();
+                        s.notice = t!("Some conversations could not be saved.").into();
                         return;
                     }
                     if choose_store(&s.page.target).is_ok() {
                         s.restart = true;
                         s.quit = true
                     } else {
-                        s.notice = "Could not save the new folder.".into()
+                        s.notice = t!("Could not save the new folder.").into()
                     }
                 }
                 Confirmation::DeleteAfter(days) => {
@@ -457,6 +547,11 @@ pub fn preference(s: &mut State, action: Preference) {
                         remove_workflow(s, &w)
                     }
                 }
+                Confirmation::Remove => {
+                    if let Some((_, msg)) = s.page.removing.take() {
+                        s.update(msg)
+                    }
+                }
                 Confirmation::Delete(id) => s.page.work = Some(SettingsWork::Delete(id)),
             }
             return;
@@ -465,7 +560,10 @@ pub fn preference(s: &mut State, action: Preference) {
     s.save_settings = true
 }
 fn ask_to_move(s: &mut State, folder: String) {
-    if folder == s.page.store || folder.is_empty() && s.page.store == s.page.data {
+    let own = folder.is_empty() || folder == s.page.data;
+    if folder == s.page.store && !own
+        || own && s.page.store == s.page.data && !nimbeam_core::has_chosen_store()
+    {
         return;
     }
     s.page.target = if folder == s.page.data {
@@ -497,7 +595,7 @@ fn installed_editors() -> Vec<String> {
     .collect()
 }
 pub enum SettingsResult {
-    Editors(Vec<String>),
+    Editors(Vec<String>, Vec<(String, String)>),
     Load(Vec<Thread>, bool),
     Sizes(Sizes),
     Restore(Box<Thread>),
@@ -519,7 +617,9 @@ pub fn settings_work(
                     s.default_folder(path.into())
                 }
             }
-            FileDialogOutcome::Unavailable => s.notice = "Could not open the folder picker.".into(),
+            FileDialogOutcome::Unavailable => {
+                s.notice = t!("Could not open the folder picker.").into()
+            }
             _ => {}
         }
     }
@@ -528,15 +628,18 @@ pub fn settings_work(
     {
         match store_in(path) {
             Ok(folder) => ask_to_move(s, folder),
-            Err(problem) => s.notice = problem.into(),
+            Err(problem) => s.notice = tr(problem).into(),
         }
     }
     if let Some(worker) = job {
         match worker.result() {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => s.notice = "Could not finish the folder action.".into(),
+            Err(_) => s.notice = t!("Could not finish the folder action.").into(),
             Ok(result) => match result {
-                SettingsResult::Editors(list) => s.page.editors = list,
+                SettingsResult::Editors(list, languages) => {
+                    s.page.editors = list;
+                    s.page.languages = languages
+                }
                 SettingsResult::Sizes(mut sizes) => {
                     if s.in_settings && s.page.section == Section::Storage {
                         sizes.threads.retain_mut(|size| {
@@ -555,14 +658,17 @@ pub fn settings_work(
                 }
                 SettingsResult::Load(list, skipped) => {
                     if s.in_settings && s.page.section == Section::Archive {
-                        s.page.archive = list;
+                        s.page.archive = Some(list);
                         if skipped {
-                            s.notice = "Some archived threads could not be read.".into()
+                            s.notice = t!("Some archived threads could not be read.").into()
                         }
                     }
                 }
                 SettingsResult::Restore(t) => {
-                    s.page.archive.retain(|a| a.id != t.id);
+                    s.page
+                        .archive
+                        .iter_mut()
+                        .for_each(|l| l.retain(|a| a.id != t.id));
                     s.inbox.forget(t.id);
                     restore_mark(&mut s.unread, &t);
                     if s.stage.find(t.id).is_none() {
@@ -576,7 +682,10 @@ pub fn settings_work(
                         }
                         forget_draft(s, dir, id)
                     }
-                    s.page.archive.retain(|t| t.id != id)
+                    s.page
+                        .archive
+                        .iter_mut()
+                        .for_each(|l| l.retain(|t| t.id != id))
                 }
                 SettingsResult::Notice(message) => {
                     if !message.is_empty() {
@@ -591,7 +700,7 @@ pub fn settings_work(
         return;
     };
     if work == SettingsWork::Folder {
-        let mut dialog = FileDialog::open_folder().title("Choose");
+        let mut dialog = FileDialog::open_folder().title(t!("Choose"));
         if !s.settings.prefs.folder.is_empty() {
             dialog = dialog.directory(&s.settings.prefs.folder)
         }
@@ -599,17 +708,17 @@ pub fn settings_work(
         return;
     }
     if work == SettingsWork::Store {
-        let dialog = FileDialog::open_folder().title("Choose");
+        let dialog = FileDialog::open_folder().title(t!("Choose"));
         ui.show_file_dialog("store_folder", dialog);
         return;
     }
     let mut thread = None;
     if let SettingsWork::Restore(id) | SettingsWork::Delete(id) = work {
-        let Some(t) = s.page.archive.iter().find(|t| t.id == id) else {
+        let Some(t) = s.page.archive.iter().flatten().find(|t| t.id == id) else {
             return;
         };
         if s.stage.find(id).is_some() {
-            s.notice = "Could not restore this thread.".into();
+            s.notice = t!("Could not restore this thread.").into();
             return;
         }
         thread = Some(t.clone())
@@ -623,7 +732,11 @@ pub fn settings_work(
     let result = Worker::start(notify, move || {
         use SettingsResult::*;
         match work {
-            SettingsWork::Editors => Editors(installed_editors()),
+            SettingsWork::Editors => {
+                let all = nimbeam_core::languages(&data).into_iter();
+                let names = all.map(|(id, language)| (id, language.name)).collect();
+                Editors(installed_editors(), names)
+            }
             SettingsWork::Load => {
                 let (list, skipped) = archived(&dir);
                 Load(list, skipped)
@@ -631,14 +744,14 @@ pub fn settings_work(
             SettingsWork::RevealConfig => Notice(if reveal(&format!("{data}/config.json")) {
                 ""
             } else {
-                "Could not reveal config.json."
+                t!("Could not reveal config.json.")
             }),
             SettingsWork::Sizes => Sizes(measure_store(&dir)),
             SettingsWork::Reveal | SettingsWork::RevealStore => {
                 Notice(if std::fs::create_dir_all(&data).is_ok() && reveal(&data) {
                     ""
                 } else {
-                    "Could not reveal the data folder."
+                    t!("Could not reveal the data folder.")
                 })
             }
             SettingsWork::Restore(id) => {
@@ -647,14 +760,14 @@ pub fn settings_work(
                 {
                     Restore(Box::new(t))
                 } else {
-                    Notice("Could not restore this thread.")
+                    Notice(t!("Could not restore this thread."))
                 }
             }
             SettingsWork::Delete(id) => {
                 if delete_archived(&dir, id).is_ok() {
                     Delete(id, thread.map(|t| t.home().into()))
                 } else {
-                    Notice("Could not delete this thread.")
+                    Notice(t!("Could not delete this thread."))
                 }
             }
             SettingsWork::Folder | SettingsWork::Store => Notice(""),
@@ -662,6 +775,6 @@ pub fn settings_work(
     });
     match result {
         Ok(w) => *job = Some(w),
-        Err(_) => s.notice = "Could not finish the folder action.".into(),
+        Err(_) => s.notice = t!("Could not finish the folder action.").into(),
     }
 }

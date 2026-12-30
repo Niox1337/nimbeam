@@ -5,6 +5,7 @@ use crate::view::{
 use crate::*;
 use cpui::{Key, Rect, Sizing, Ui, accesskit::Role};
 use nimbeam_core::{Agent, ENSEMBLE, Member};
+use nimbeam_locale::t;
 
 /// Installed and missing agents with switches and account management popups.
 pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -19,7 +20,7 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     for custom in &s.settings.custom_agents {
         super::custom::custom_row(ui, s, look, custom)
     }
-    on(s, add_item(ui, look, "Add agent"), || {
+    on(s, add_item(ui, look, t!("Add agent")), || {
         Msg::Custom(CustomMsg::Add)
     });
     if let Some(edit) = &s.custom.edit {
@@ -37,7 +38,8 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .gap(8)
         .items_center()
         .children(|ui| {
-            caption(ui, look, "Not installed", 12., Face::Medium, FAINT).aria_role(Role::Heading);
+            caption(ui, look, t!("Not installed"), 12., Face::Medium, FAINT)
+                .aria_role(Role::Heading);
         });
     let mut names = Vec::new();
     for a in missing {
@@ -48,7 +50,7 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         }
     }
     if !names.is_empty() {
-        ui.column().w_fill().px(8).children(|ui| {
+        ui.column().w_fill().px(8).pb(8).children(|ui| {
             ink(
                 ui,
                 look,
@@ -93,7 +95,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                 if more {
                     let trigger = action(
                         ui,
-                        &format!("{} accounts", a.label()),
+                        &t!("{agent} accounts", agent = a.label()),
                         open,
                         look.spacing(36.),
                     );
@@ -113,7 +115,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                     caption(
                         ui,
                         look,
-                        &format!("{} accounts", members.len()),
+                        &t!("{n} accounts", n = members.len()),
                         12.,
                         Face::Regular,
                         FAINT,
@@ -136,7 +138,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                         .children(|_| {});
                 }
                 if here || enabled {
-                    let switch = on_off(ui, look, &format!("Use {}", a.label()), enabled);
+                    let switch = on_off(ui, look, &t!("Use {name}", name = a.label()), enabled);
                     if switch.changed() {
                         s.send(Msg::Use(a, !enabled));
                     }
@@ -154,7 +156,11 @@ fn sign_state(ui: &mut Ui<'_>, look: &Look, signed: Option<bool>) {
         caption(
             ui,
             look,
-            if yes { "Signed in" } else { "Not signed in" },
+            if yes {
+                t!("Signed in")
+            } else {
+                t!("Not signed in")
+            },
             12.,
             Face::Regular,
             if yes { FAINT } else { WAIT },
@@ -180,7 +186,7 @@ fn manage_accounts(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, at: Rect) 
         }
         if multiple && s.usable(a) {
             menu_rule(ui, look);
-            let add = add_item(ui, look, "Add account");
+            let add = add_item(ui, look, t!("Add account"));
             on(s, add, || Msg::AddAccount(a));
         }
     });
@@ -207,9 +213,9 @@ fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member, several: bool
                     if signed != Some(true) {
                         let word = m.agent.profile().sign_in_word;
                         let label = if word.is_empty() {
-                            String::from("Sign in")
+                            String::from(t!("Sign in"))
                         } else {
-                            format!("Sign in with {word}")
+                            t!("Sign in with {word}", word)
                         };
                         let sign = icon_button(ui, look, "person.crop.circle", &label);
                         claim(ui, s, &sign, Focus::Menu("sign"));
@@ -227,12 +233,15 @@ fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member, several: bool
                     }
                 }
                 if m.account != 0 {
-                    let rename = icon_button(ui, look, "pencil", "Rename");
+                    let rename = icon_button(ui, look, "pencil", t!("Rename"));
                     on(s, rename, || {
                         Msg::Rename(if editing { None } else { Some(m.account) })
                     });
-                    let remove = icon_button(ui, look, "trash", "Remove account");
-                    on(s, remove, || Msg::RemoveAccount(m));
+                    let remove = icon_button(ui, look, "trash", t!("Remove account"));
+                    on(s, remove, || {
+                        let title = t!("Remove {name}?", name = s.settings.label(m));
+                        s.removal(title, Msg::RemoveAccount(m))
+                    });
                 } else if several {
                     ui.row().size(60, 1).children(|_| {});
                 }
@@ -251,7 +260,7 @@ fn name_field(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member) {
         .px(6)
         .items_center()
         .children(|ui| {
-            field(ui, look, "Account name", &s.name, |text| {
+            field(ui, look, t!("Account name"), &s.name, |text| {
                 s.send(Msg::EditName(text))
             })
         });
@@ -263,11 +272,11 @@ fn name_field(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member) {
 
 fn key_place() -> &'static str {
     if cfg!(target_os = "macos") {
-        "In Keychain"
+        t!("In Keychain")
     } else if cfg!(target_os = "windows") {
-        "In Credential Manager"
+        t!("In Credential Manager")
     } else {
-        "In Secret Service"
+        t!("In Secret Service")
     }
 }
 
@@ -291,45 +300,52 @@ fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .px(8)
         .children(|ui| {
             menu_mark(ui, look, "key", SOFT);
-            caption(ui, look, "API key", 13., Face::Regular, INK);
+            caption(ui, look, t!("API key"), 13., Face::Regular, INK);
             if !ready {
                 ui.row().w_fill().h(1).children(|_| {});
-                caption(ui, look, "Checking…", 12., Face::Regular, SOFT);
+                caption(ui, look, t!("Checking…"), 12., Face::Regular, SOFT);
             } else if s.keys.status == KeyStatus::Unavailable {
                 ui.row().w_fill().h(1).children(|_| {});
                 let source = if s.stage.usage.deepseek.environment.is_empty() {
-                    "Unavailable"
+                    t!("Unavailable")
                 } else {
-                    "From the environment"
+                    t!("From the environment")
                 };
                 caption(ui, look, source, 12., Face::Regular, SOFT);
             } else if s.keys.confirming {
                 ui.row().w_fill().h(1).children(|_| {});
-                caption(ui, look, "Delete?", 12., Face::Regular, INK);
-                let cancel = chip(ui, look, "Cancel", |_| {});
+                caption(ui, look, t!("Delete?"), 12., Face::Regular, INK);
+                let cancel = chip(ui, look, t!("Cancel"), |_| {});
                 claim(ui, s, &cancel, Focus::Menu("cancel"));
                 on(s, cancel, || Msg::Keys(KeyMsg::Cancel));
                 if cancel.focused() && pressed(ui, s, "menu_next") {
                     s.send(Msg::MoveFocus(Focus::Menu("delete")));
                 }
-                let del = main_button(ui, look, "Delete", FAULT);
+                let del = main_button(ui, look, t!("Delete"), FAULT);
                 claim(ui, s, &del, Focus::Menu("delete"));
                 on(s, del, || Msg::Keys(KeyMsg::Delete));
             } else if s.keys.status == KeyStatus::Stored {
                 ui.row().w_fill().h(1).children(|_| {});
                 caption(ui, look, key_place(), 12., Face::Regular, SOFT);
-                let rem = icon_button(ui, look, "trash", "Delete API key");
+                let rem = icon_button(ui, look, "trash", t!("Delete API key"));
                 claim(ui, s, &rem, Focus::Menu("remove"));
                 on(s, rem, || Msg::Keys(KeyMsg::Ask));
             } else if !s.keys.editing && !s.stage.usage.deepseek.environment.is_empty() {
                 ui.row().w_fill().h(1).children(|_| {});
-                caption(ui, look, "From the environment", 12., Face::Regular, SOFT);
-                let edit = icon_button(ui, look, "pencil", "Add API key");
+                caption(
+                    ui,
+                    look,
+                    t!("From the environment"),
+                    12.,
+                    Face::Regular,
+                    SOFT,
+                );
+                let edit = icon_button(ui, look, "pencil", t!("Add API key"));
                 claim(ui, s, &edit, Focus::Menu("edit"));
                 on(s, edit, || Msg::Keys(KeyMsg::Edit));
             } else {
                 key_field(ui, s, look);
-                let save = chip(ui, look, "Save", |_| {});
+                let save = chip(ui, look, t!("Save"), |_| {});
                 claim(ui, s, &save, Focus::Menu("save"));
                 on(s, save, || Msg::Keys(KeyMsg::Save));
             }
@@ -356,7 +372,7 @@ fn key_field(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .ime()
                 .rounded(look.radius(6.))
                 .aria_role(Role::PasswordInput)
-                .aria_label("API key, secure entry")
+                .aria_label(t!("API key, secure entry"))
                 .paint(|p| {
                     let dots = "•".repeat(length.min(16));
                     let (_, h) = p.size();

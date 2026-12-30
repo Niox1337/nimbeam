@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::{Server, is_address, is_variable, split_command};
+use nimbeam_locale::t;
 
 pub enum ServerMsg {
     Add,
@@ -9,7 +10,7 @@ pub enum ServerMsg {
     Names(String),
     Save,
     Switch(usize),
-    Remove(usize),
+    Remove(Server),
 }
 
 #[derive(Default)]
@@ -31,9 +32,9 @@ pub struct ServerEdit {
 impl ServerEdit {
     pub fn title(&self) -> &'static str {
         if self.old.is_empty() {
-            "Add MCP server"
+            t!("Add MCP server")
         } else {
-            "Edit MCP server"
+            t!("Edit MCP server")
         }
     }
 
@@ -71,9 +72,9 @@ impl ServerEdit {
             other.name != self.old && other.name.eq_ignore_ascii_case(&server.name)
         };
         if server.name.eq_ignore_ascii_case("nimbeam") || s.settings.servers.iter().any(taken) {
-            "This name is taken"
+            t!("This name is taken")
         } else if !server.named_well() {
-            "Use letters, digits, - and _"
+            t!("Use letters, digits, - and _")
         } else {
             ""
         }
@@ -84,10 +85,10 @@ impl ServerEdit {
             if is_address(self.target.trim()) {
                 ""
             } else {
-                "This address is not valid"
+                t!("This address is not valid")
             }
         } else if split_command(&self.target).is_none() {
-            "This command is not valid"
+            t!("This command is not valid")
         } else {
             ""
         }
@@ -96,9 +97,9 @@ impl ServerEdit {
     pub fn names_problem(&self) -> &'static str {
         let names = self.variables();
         if self.remote() && names.len() > 1 {
-            "Use one variable"
+            t!("Use one variable")
         } else if !names.into_iter().all(is_variable) {
-            "Use names only, without values"
+            t!("Use names only, without values")
         } else {
             ""
         }
@@ -175,10 +176,10 @@ pub fn update_servers(s: &mut State, msg: ServerMsg) {
             };
             server.off = !server.off
         }
-        ServerMsg::Remove(i) => {
-            if i >= list.len() {
+        ServerMsg::Remove(server) => {
+            let Some(i) = list.iter().position(|other| *other == server) else {
                 return;
-            }
+            };
             list.remove(i);
         }
     }

@@ -14,7 +14,9 @@ allow_bypass: offer Bypass, only the user can turn it on
 computer: agents may operate Mac apps the user allows, only the user can turn it on
 send_with_cmd: Command Return sends, Return starts a new line
 editor: app for files and folders, empty for the system default
+language: id of a language of the interface: en, zh-Hans or one made under languages. Empty follows the system
 proxy: address for agents and Git such as socks5://127.0.0.1:7891, empty for the system, off for none
+end_with_connection: agents over SSH end when the connection is lost instead of going on
 folded: collapsed folders in the Timeline
 folded_threads lists the IDs of threads whose forks are collapsed in the Timeline.
 pins: order of pinned threads by id
@@ -22,6 +24,9 @@ confirm_delete, confirm_quit: ask first
 notify_asks, notify_ends: notify when an agent asks or ends
 badge: unread count on the Dock icon
 phones: paired phones and computers may connect, only the user can turn it on
+relay: they may also connect from other networks, encrypted, only the user can turn it on
+relay_address: https address of an own relay, empty for the one of Nimbeam, only the user can change it
+phones_choose: they may browse for a folder and turn on an agent, only the user can turn it on
 archive_after: archive threads after so many days without a change, 0 for never
 delete_after: delete them for good so many days after that, 0 for never
 orchestra: how models are chosen for the parts: balanced (new and worth the price), best (highest score)
@@ -32,6 +37,11 @@ Default model and effort of an agent: agent, model, effort.
 Starred models: agent, model, effort.
 # instructions
 What every agent is told in every folder.
+# languages
+{"change": {"languages": {"fr": {"name": "Français", "words": {"thread": "fil"}}}}} translates all that is missing into the language with this tag and uses it. It takes about a minute, and nothing else is to do.
+words keeps the terms the same everywhere. Give yours for agent, thread (a conversation), copy (a second folder of a repository), workflow, step, prompt, approval, score (a plan for several agents), part (of a score), conductor, cue (a prompt at a set time).
+To change single texts: {"fr": {"texts": {"Cancel": "Annuler"}}}, "" removes a translation. Keep names in braces. " @" and what follows only tells the meaning.
+prefs.language chooses a language.
 # projects
 Settings of a folder:
 folder: absolute path

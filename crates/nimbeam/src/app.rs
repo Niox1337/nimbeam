@@ -1,6 +1,7 @@
 use crate::*;
 use cpui::{App, AppControl, Options, Ui, Window};
 use door::Door;
+use nimbeam_locale::{mark, t, tr};
 use std::{
     sync::Arc,
     thread::JoinHandle,
@@ -8,10 +9,12 @@ use std::{
 };
 
 pub const NAME: &str = "Nimbeam";
-pub const TAGLINE: &str = "Less weight. More flow.";
+pub const TAGLINE: &str = mark!("Less weight. More flow.");
 
 /// What the views remember between two passes.
 pub struct Scene {
+    /// Counts the changes of the fonts.
+    bound: u8,
     pub look: Look,
     pub feed: Feed,
     pub prompt: PromptField,
@@ -58,7 +61,7 @@ impl Nimbeam {
                 .and_then(|path| nimbeam_core::Services::start(path, notify.clone()).ok());
             match Work::new(dir, file, notify) {
                 Ok(work) => self.work = Some(work),
-                Err(_) => self.s.notice = "Could not start the background work.".into(),
+                Err(_) => self.s.notice = t!("Could not start the background work.").into(),
             }
         }
     }
@@ -149,6 +152,10 @@ impl App for Nimbeam {
             self.place.follow(ui, height);
             work.messages(s);
             work.window(s, ui);
+            ui.set_locale(
+                cpui::Locale::for_language(nimbeam_locale::stamp().split(' ').next().unwrap_or(""))
+                    .unwrap_or_default(),
+            );
             work.media(&mut self.scene.feed.pick.media, ui);
             work.tick(s);
             if let Some(terminals) = &mut self.scene.terminals {
@@ -219,6 +226,7 @@ impl Scene {
             terminals: None,
             revision: s.design.revision,
             scale: 1.,
+            bound: 0,
         }
     }
     /// Binds the fonts and colours again after they have changed.
@@ -229,14 +237,20 @@ impl Scene {
             return;
         }
         (self.revision, self.scale) = (s.design.revision, scale);
-        self.look = look_of(s, scale);
-        ui.set_theme(self.look.theme());
+        let old = std::mem::replace(&mut self.look, look_of(s, scale));
+        if old.fonts != self.look.fonts && view::theme::bind_fonts(ui, &self.look.fonts) {
+            self.bound = (self.bound + 1) % 64
+        }
+        // Another theme draws the whole window again.
+        let mut theme = self.look.theme();
+        theme.disabled_opacity += f32::from(self.bound) * 0.0001;
+        ui.set_theme(theme);
     }
 }
 
 fn look_of(s: &State, scale: f32) -> Look {
     let dark = s.is_dark();
-    let mut look = Look::of(&s.settings.appearance, dark, s.points(), &s.design.themes);
+    let mut look = Look::of(&chosen_fonts(s), dark, s.points(), &s.design.themes);
     look.reduced = s.reduced();
     look.revision = s.design.revision;
     look.logos = Logos::paint_logos(
@@ -249,7 +263,7 @@ fn look_of(s: &State, scale: f32) -> Look {
 
 fn open_again() {
     nimbeam_core::release_stores();
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = nimbeam_core::own_program() else {
         return;
     };
     let app = exe
@@ -325,7 +339,7 @@ fn show_message(text: &'static str, work: Option<JoinHandle<String>>) -> Result<
         .fonts(look.fonts.clone())
         .theme(look.theme());
     let app = Message {
-        text,
+        text: tr(text),
         work,
         #[cfg(windows)]
         theme: s.settings.prefs.theme,
@@ -342,7 +356,7 @@ fn has_store(store: &str, folder: Option<&str>) -> Result<bool, cpui::Error> {
             return Ok(false);
         }
         if started.elapsed() > Duration::from_secs(3) {
-            return show_message("Nimbeam is already open.", None).map(|()| false);
+            return show_message(mark!("Nimbeam is already open."), None).map(|()| false);
         }
         std::thread::sleep(Duration::from_millis(50))
     }
@@ -351,13 +365,20 @@ fn has_store(store: &str, folder: Option<&str>) -> Result<bool, cpui::Error> {
 
 /// Opens the window. A folder given as the first argument is chosen for the first thread.
 pub fn launch() -> Result<(), cpui::Error> {
+    // The allocator has read the variable from Info.plist. Agents run without it.
+    // SAFETY: No other thread has been started yet.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        std::env::remove_var("MallocSpaceEfficient")
+    };
     // SAFETY: No other thread has been started yet.
     let environment = unsafe { take_environment() }.unwrap_or_default();
+    nimbeam_core::start_language(&nimbeam_core::data_dir(), runtime::system_language());
     let folder = std::env::args().nth(1).filter(|a| !a.starts_with('-'));
     let folder = folder.map(|path| {
         std::fs::canonicalize(path)
             .ok()
-            .and_then(|p| p.to_str().map(|p| plain(p).to_owned()))
+            .and_then(|p| p.to_str().map(|p| plain(p).into_owned()))
             .unwrap_or_default()
     });
     if !has_store(&nimbeam_core::data_dir(), folder.as_deref())? {
@@ -374,7 +395,7 @@ pub fn launch() -> Result<(), cpui::Error> {
         std::thread::sleep(Duration::from_millis(1))
     }
     if !moving.is_finished() {
-        return show_message("Moving conversations…", Some(moving));
+        return show_message(mark!("Moving conversations…"), Some(moving));
     }
     let moved = moving.join().unwrap_or_default();
     let (s, dir, file) = start(folder, environment, moved);

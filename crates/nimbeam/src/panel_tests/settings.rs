@@ -1,5 +1,5 @@
 use super::*;
-use nimbeam_core::{Chord, ENSEMBLE, Mode};
+use nimbeam_core::{Chord, ENSEMBLE, Mode, Server};
 #[test]
 fn settings_remember_the_section_and_apply_read_only_to_new_threads() {
     let mut s = sample();
@@ -23,6 +23,7 @@ fn escape_cancels_permanent_deletion_without_leaving_the_archive() {
     s.page.work = None;
     s.page
         .archive
+        .get_or_insert_default()
         .push(Thread::new(8, "Archived", s.setup.clone()));
     s.dark = true;
     let delete = Confirmation::Delete(8);
@@ -34,6 +35,27 @@ fn escape_cancels_permanent_deletion_without_leaving_the_archive() {
     s.update(Msg::Preference(Preference::Ask(delete)));
     s.update(Msg::Preference(Preference::Confirm(delete)));
     assert_eq!(s.page.work, Some(SettingsWork::Delete(8)));
+}
+#[test]
+fn a_server_is_removed_after_the_question_even_when_the_list_changed() {
+    let mut s = sample();
+    let server = |name: &str| Server {
+        name: name.into(),
+        ..Server::default()
+    };
+    s.settings.servers = vec![server("a"), server("b")];
+    let remove = |s: &State, name| {
+        let msg = Msg::Server(ServerMsg::Remove(server(name)));
+        s.removal(String::new(), msg)
+    };
+    s.update(remove(&s, "b"));
+    assert_eq!(s.page.confirm, Some(Confirmation::Remove));
+    s.settings.servers.insert(0, server("c"));
+    s.update(Msg::Preference(Preference::Confirm(Confirmation::Remove)));
+    assert_eq!(s.settings.servers, [server("c"), server("a")]);
+    s.settings.prefs.confirm_delete = false;
+    s.update(remove(&s, "a"));
+    assert_eq!(s.settings.servers, [server("c")]);
 }
 #[test]
 fn shortcut_overrides_survive_a_settings_round_trip_and_bad_commands_fall_back_independently()

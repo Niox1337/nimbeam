@@ -4,6 +4,7 @@ use crate::view::{
 };
 use crate::*;
 use cpui::{Ui, accesskit::Role};
+use nimbeam_locale::t;
 
 /// The MCP servers of the user with a row to add one.
 pub fn server_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -12,7 +13,7 @@ pub fn server_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             let height = look.spacing(52.).max(46.);
             let row = menu_item(ui, look, false, 8.).w_fill().h(height).gap(10);
             row.children(|ui| {
-                let r = action(ui, &format!("Edit {}", server.name), false, height);
+                let r = action(ui, &t!("Edit {name}", name = server.name), false, height);
                 on(s, r, || Msg::Server(ServerMsg::Edit(i)));
                 let name_tone = if server.off { SOFT } else { INK };
                 hint_label(ui, look, &r, &server.name, "");
@@ -29,16 +30,19 @@ pub fn server_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 if tone == FAULT {
                     symbol(ui, look, "exclamationmark.circle.fill", 14., FAULT);
                 }
-                let r = icon_button(ui, look, "trash", &format!("Remove {}", server.name));
-                on(s, r, || Msg::Server(ServerMsg::Remove(i)));
-                let r = on_off(ui, look, &format!("Use {}", server.name), !server.off);
+                let r = icon_button(ui, look, "trash", &t!("Remove {name}", name = server.name));
+                on(s, r, || {
+                    let title = t!("Remove {name}?", name = server.name);
+                    s.removal(title, Msg::Server(ServerMsg::Remove(server.clone())))
+                });
+                let r = on_off(ui, look, &t!("Use {name}", name = server.name), !server.off);
                 if r.changed() {
                     s.send(Msg::Server(ServerMsg::Switch(i)))
                 }
             });
         });
     }
-    on(s, add_item(ui, look, "Add server"), || {
+    on(s, add_item(ui, look, t!("Add server")), || {
         Msg::Server(ServerMsg::Add)
     });
     if let Some(edit) = &s.servers.edit {
@@ -66,7 +70,7 @@ fn server_popup(ui: &mut Ui<'_>, s: &State, look: &Look, edit: &ServerEdit) {
                 } else {
                     edit.name_problem(s)
                 };
-                let label = ("server name", "Name");
+                let label = ("server name", t!("Name"));
                 let name = |text| Msg::Server(ServerMsg::Name(text));
                 let mut save = entry(ui, s, look, label, &edit.name, problem, name);
                 let problem = if edit.target.is_empty() {
@@ -74,21 +78,23 @@ fn server_popup(ui: &mut Ui<'_>, s: &State, look: &Look, edit: &ServerEdit) {
                 } else {
                     edit.target_problem()
                 };
-                let label = ("server target", "Command or address");
+                let label = ("server target", t!("Command or address"));
                 let target = |text| Msg::Server(ServerMsg::Target(text));
                 save |= entry(ui, s, look, label, &edit.target, problem, target);
                 let label = if edit.remote() {
-                    "Variable with the token"
+                    t!("Variable with the token")
                 } else {
-                    "Environment variables"
+                    t!("Environment variables")
                 };
                 let mut note = edit.names_problem().to_owned();
                 if note.is_empty() && !s.finding {
                     let mut missing = edit.variables();
                     missing.retain(|name| s.stage.environment.get(name).is_none());
-                    let verb = if missing.len() == 1 { "is" } else { "are" };
-                    if !missing.is_empty() {
-                        note = format!("{} {verb} not set", missing.join(", "))
+                    let names = missing.join(", ");
+                    match missing.len() {
+                        0 => {}
+                        1 => note = t!("{names} is not set", names),
+                        _ => note = t!("{names} are not set", names),
                     }
                 }
                 let label = ("server names", label);
@@ -98,8 +104,8 @@ fn server_popup(ui: &mut Ui<'_>, s: &State, look: &Look, edit: &ServerEdit) {
                     s.send(Msg::Server(ServerMsg::Save))
                 }
                 ui.row().w_fill().justify_end().gap(8).children(|ui| {
-                    on(s, chip(ui, look, "Cancel", |_| {}), || Msg::Dismiss);
-                    on(s, main_button(ui, look, "Save", INK), || {
+                    on(s, chip(ui, look, t!("Cancel"), |_| {}), || Msg::Dismiss);
+                    on(s, main_button(ui, look, t!("Save"), INK), || {
                         Msg::Server(ServerMsg::Save)
                     });
                 });

@@ -77,6 +77,8 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
             ..PairedPhone::default()
         };
         s.settings.prefs.phones = true;
+        s.settings.prefs.relay = true;
+        s.settings.prefs.phones_choose = true;
         s.phones.list = vec![
             phone("a", "Pixel 9", "android"),
             phone("b", "iPhone Safari", "web"),
@@ -157,7 +159,6 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
     }
     if section == Section::Storage {
         s.page.store = "/Volumes/Work/Agents/Nimbeam".into();
-        s.settings.prefs.archive_after = 30;
         let mut sizes = nimbeam_core::Sizes {
             conversations: 12_400_000,
             files: 36_100_000,
@@ -194,7 +195,10 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
         ] {
             let mut setup = s.setup.clone();
             setup.folder = folder.into();
-            s.page.archive.push(Thread::new(id, title, setup));
+            s.page
+                .archive
+                .get_or_insert_default()
+                .push(Thread::new(id, title, setup));
         }
     }
     s
@@ -230,7 +234,7 @@ fn settings_sections_shots() {
 #[test]
 fn settings_overlays_shots() {
     for (tag, theme, w, h) in sizes_and_themes() {
-        let mut s = settings_sample(Section::General, theme);
+        let mut s = settings_sample(Section::Threads, theme);
         s.page.config.problem = "config.json: theme is not valid".into();
         s.update(Msg::Preference(Preference::Menu(Setting::Mode)));
         check(&format!("settings-menu-mode-{tag}"), s, w, h);
@@ -290,6 +294,12 @@ fn settings_overlays_shots() {
                 "No such family",
             ),
             ("invalid-proxy", Section::General, Setting::Proxy, "http://"),
+            (
+                "relay",
+                Section::Phones,
+                Setting::Relay,
+                "https://relay.example.com",
+            ),
         ] {
             let mut s = settings_sample(section, theme);
             s.update(Msg::Preference(Preference::Menu(menu)));
@@ -297,8 +307,12 @@ fn settings_overlays_shots() {
             check(&format!("settings-{name}-{tag}"), s, w, h);
         }
 
-        for (name, menu) in [("store", Setting::Store), ("delete", Setting::DeleteAfter)] {
-            let mut s = settings_sample(Section::Storage, theme);
+        for (name, section, menu) in [
+            ("store", Section::Storage, Setting::Store),
+            ("delete", Section::Archive, Setting::DeleteAfter),
+        ] {
+            let mut s = settings_sample(section, theme);
+            s.settings.prefs.archive_after = 30;
             s.update(Msg::Preference(Preference::Menu(menu)));
             check(&format!("settings-menu-{name}-{tag}"), s, w, h);
         }
@@ -341,7 +355,7 @@ fn settings_overlays_shots() {
         });
         check(&format!("settings-recorder-conflict-{tag}"), s, w, h);
 
-        let mut s = settings_sample(Section::General, theme);
+        let mut s = settings_sample(Section::Threads, theme);
         s.update(Msg::Preference(Preference::Ask(Confirmation::Bypass)));
         check(&format!("settings-confirm-bypass-{tag}"), s, w, h);
 
@@ -371,7 +385,7 @@ fn settings_overlays_shots() {
         check(&format!("settings-storage-empty-{tag}"), s, w, h);
 
         let mut s = settings_sample(Section::Archive, theme);
-        s.page.archive.clear();
+        s.page.archive = Some(vec![]);
         check(&format!("settings-archive-empty-{tag}"), s, w, h);
 
         let mut s = settings_sample(Section::Appearance, theme);
@@ -396,5 +410,25 @@ fn settings_overlays_shots() {
         });
         s.update(Msg::Picture(PictureAction::Open));
         check(&format!("settings-picture-{tag}"), s, w, h);
+    }
+}
+
+#[test]
+fn a_chosen_font_shows_in_the_open_window() {
+    let mut h = window_of(settings_sample(Section::General, Theme::Light), 1080., 720.);
+    let mut look = |font: &str, theme| {
+        h.app.s.settings.appearance.interface_font = font.into();
+        h.app.s.settings.prefs.theme = theme;
+        h.app.s.design.revision += 1;
+        h.advance(std::time::Duration::from_millis(500));
+        h.snapshot().pixels.clone()
+    };
+    let mut before = look("", Theme::Light);
+    for font in ["Helvetica Neue", "Courier New", "Arial"] {
+        let shown = look(font, Theme::Light);
+        assert!(before != shown, "{font}");
+        look(font, Theme::Dark);
+        assert!(shown == look(font, Theme::Light), "{font}");
+        before = shown
     }
 }

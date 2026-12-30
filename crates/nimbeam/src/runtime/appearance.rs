@@ -1,6 +1,7 @@
 use crate::*;
 use cpui::{Font, FontKind, FontSet, FontSpec, FontStack, FontSystem};
 use nimbeam_core::Appearance;
+use nimbeam_locale::t;
 use std::{fs, path::Path};
 
 pub struct Design {
@@ -14,6 +15,7 @@ pub struct Design {
     pub previous: Appearance,
     pub points: u64,
     pub dark: bool,
+    pub still: bool,
     pub revision: u64,
     pub faces: Faces,
 }
@@ -30,6 +32,7 @@ impl Default for Design {
             previous: Appearance::default(),
             points: 14,
             dark: false,
+            still: false,
             revision: 0,
             faces: Faces::default(),
         }
@@ -196,6 +199,7 @@ fn update_design(s: &mut State) {
     s.design.previous.clone_from(&s.settings.appearance);
     s.design.points = s.points();
     s.design.dark = s.is_dark();
+    s.design.still = s.reduced();
     s.design.revision = s.design.revision.wrapping_add(1)
 }
 pub fn apply_design(
@@ -205,7 +209,8 @@ pub fn apply_design(
 ) -> bool {
     let changed = s.design.previous != s.settings.appearance
         || s.design.points != s.points()
-        || s.design.dark != s.is_dark();
+        || s.design.dark != s.is_dark()
+        || s.design.still != s.reduced();
     if !same_fonts(&s.design.previous, &s.settings.appearance) {
         s.design.bind = true
     }
@@ -218,7 +223,7 @@ pub fn apply_design(
                 }
                 return changed;
             }
-            Err(_) => s.notice = "Could not load appearance.".into(),
+            Err(_) => s.notice = t!("Could not load appearance.").into(),
             Ok(result) => {
                 s.design.themes = result.themes;
                 if let Some(list) = result.families {
@@ -229,12 +234,18 @@ pub fn apply_design(
                 {
                     s.design.faces = faces;
                     if !result.invalid.is_empty() {
-                        s.notice = format!("Font unavailable: {}", result.invalid.join(", "))
+                        s.notice = t!(
+                            "Font unavailable: {fonts}",
+                            fonts = result.invalid.join(", ")
+                        )
                     }
                 }
                 let unknown = unknown_names(s, &s.settings.appearance);
                 if !unknown.is_empty() && s.notice.is_empty() {
-                    s.notice = format!("config.json: unknown {}", unknown.join(", "))
+                    s.notice = format!(
+                        "config.json: {}",
+                        t!("unknown {names}", names = unknown.join(", "))
+                    )
                 }
             }
         }
@@ -258,7 +269,7 @@ pub fn apply_design(
                 s.design.busy = true;
                 *running = Some(worker)
             }
-            Err(_) => s.notice = "Could not load appearance.".into(),
+            Err(_) => s.notice = t!("Could not load appearance.").into(),
         }
     }
     true

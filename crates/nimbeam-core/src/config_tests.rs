@@ -13,7 +13,7 @@ fn config_fields_fail_independently_and_enum_spelling_does_not_change_other_stri
     )?;
     assert_eq!(
         notice,
-        "config.json: theme, text_size, accounts are not valid"
+        "config.json: accounts, theme, text_size are not valid"
     );
     assert_eq!(s.agents, [Agent::OpenCode, Agent::TRAE]);
     assert!(s.accounts.is_empty());
@@ -192,6 +192,39 @@ fn projects_keep_their_settings_and_unknown_fields_when_another_setting_changes(
 }
 
 #[test]
+fn rows_of_unknown_agents_stay_in_the_file_when_their_list_changes() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    fs::write(
+        format!("{}/config.json", temp.0),
+        r#"{"agents":["claude","NewAgent"],"accounts":[{"id":5,"agent":"newagent","name":"Work"}],"choices":[{"agent":"newagent","model":"m1"},{"agent":"codex","model":"m2"}],"workflows":[{"name":"New","steps":[{"id":1,"agent":"newagent"}]}]}"#,
+    )?;
+    let mut c = load_config(&temp.0, &[]);
+    assert_eq!(
+        c.notice,
+        "config.json: agents, accounts, choices, workflows are not valid"
+    );
+    let base = c.settings.clone();
+    assert_eq!(base.agents, [Agent::Claude]);
+    assert_eq!(base.choices.len(), 1);
+    let mut local = base.clone();
+    local.turn(Agent::Codex, true);
+    local.add_account(Agent::Codex, 9);
+    local.choices.clear();
+    local.workflows.push(Workflow::default());
+    c.sync(&base, &local, ConfigAction::Save);
+    assert_eq!(c.settings, local);
+    let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(&c.path)?)?;
+    assert_eq!(
+        raw["agents"],
+        serde_json::json!(["claude", "codex", "NewAgent"])
+    );
+    assert_eq!(raw["accounts"][1]["name"], "Work");
+    assert_eq!(raw["choices"][0]["model"], "m1");
+    assert_eq!(raw["workflows"][1]["name"], "New");
+    Ok(())
+}
+
+#[test]
 fn added_agents_are_read_only_when_nothing_mistakes_them_for_another() -> serde_json::Result<()> {
     let mut notice = String::new();
     let mut read = |rows: &str| {
@@ -213,5 +246,51 @@ fn added_agents_are_read_only_when_nothing_mistakes_them_for_another() -> serde_
         assert!(read(&format!("[{row}]"))?.custom_agents.is_empty(), "{row}");
     }
     assert_eq!(notice, "config.json: custom_agents is not valid");
+    Ok(())
+}
+
+#[test]
+fn restoration_keeps_the_changes_made_while_the_file_was_invalid() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    let mut c = load_config(&temp.0, &[]);
+    let base = c.settings.clone();
+    let mut local = base.clone();
+    local.prefs.theme = Theme::Dark;
+    fs::write(&c.path, "{")?;
+    c.sync(&base, &local, ConfigAction::Save);
+    assert!(c.blocked);
+    c.sync(&base, &local, ConfigAction::Restore);
+    assert_eq!(c.settings, local);
+    assert_eq!(load_config(&temp.0, &[]).settings, local);
+    Ok(())
+}
+
+#[test]
+fn one_invalid_row_neither_hides_nor_deletes_the_other_rows() -> io::Result<()> {
+    let temp = TempDir::new()?;
+    fs::write(
+        format!("{}/config.json", temp.0),
+        r#"{"servers":[{"name":"a","command":"x"},{"name":"b","env":"TOKEN"},7],"accounts":[{"id":5,"agent":"codex","name":"Work"},{"id":0,"agent":"codex","name":"Zero"}],"custom_agents":[{"id":7,"name":"Goose","command":"goose"},{"id":8,"name":"goose","command":"two"}]}"#,
+    )?;
+    let mut c = load_config(&temp.0, &[]);
+    let base = c.settings.clone();
+    assert_eq!(base.servers.len(), 1);
+    assert_eq!(base.accounts.len(), 1);
+    assert_eq!(base.custom_agents.len(), 1);
+    let mut local = base.clone();
+    local.servers.push(Server {
+        name: "c".into(),
+        ..Server::default()
+    });
+    local.add_account(Agent::Codex, 9);
+    local.custom_agents[0].command = "goose acp".into();
+    c.sync(&base, &local, ConfigAction::Save);
+    assert_eq!(c.settings, local);
+    assert_eq!(load_config(&temp.0, &[]).settings, local);
+    let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(&c.path)?)?;
+    assert_eq!(raw["servers"][2]["env"], "TOKEN");
+    assert_eq!(raw["servers"][3], 7);
+    assert_eq!(raw["accounts"][2]["name"], "Zero");
+    assert_eq!(raw["custom_agents"][1]["command"], "two");
     Ok(())
 }

@@ -1,5 +1,6 @@
 use crate::config::{document, merge_config, read_config};
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -91,7 +92,6 @@ impl Config {
             let mut notice = String::new();
             let mut raw = Cow::Borrowed(&self.good);
             let mut current = Cow::Borrowed(&self.settings);
-            let mut reset = source.is_none() && action == Restore;
             if let Some(bytes) = &source
                 && (source != self.source || self.blocked)
             {
@@ -103,30 +103,27 @@ impl Config {
                     result if action != Restore => {
                         let line = result.err().map_or(1, |e| e.line());
                         self.notice = format!(
-                            "config.json: line {line} is invalid. Using last good settings."
+                            "config.json: {}",
+                            t!("line {line} is invalid. Using last good settings.", line)
                         );
                         self.blocked = true;
                         self.source = source;
                         self.changed = true;
                         return Ok(());
                     }
-                    _ => reset = true,
+                    _ => {}
                 }
             }
-            if action == Save || reset || source.is_none() {
+            if action != Read || source.is_none() {
                 let disk = document(current.as_ref())?;
-                let merged = if reset {
-                    merge_config(&disk, &disk, &disk, &raw, "", &mut notice)
-                } else {
-                    merge_config(
-                        &document(base)?,
-                        &document(local)?,
-                        &disk,
-                        &raw,
-                        "",
-                        &mut notice,
-                    )
-                };
+                let merged = merge_config(
+                    &document(base)?,
+                    &document(local)?,
+                    &disk,
+                    &raw,
+                    "",
+                    &mut notice,
+                );
                 let mut bytes = serde_json::to_vec_pretty(&merged)?;
                 bytes.push(b'\n');
                 if bytes.len() as u64 > CONFIG_BYTES {
@@ -145,7 +142,7 @@ impl Config {
                         || replace_config(&self.backup, old.as_deref(), bytes).unwrap_or(false)
                 });
                 if !saved {
-                    notice = "config.json: could not save the recovery copy.".into();
+                    notice = format!("config.json: {}", t!("could not save the recovery copy."));
                 }
             }
             self.changed =
@@ -168,12 +165,12 @@ impl Config {
         self.changed = false;
         self.failed = self.refresh(base, local, action).is_err();
         if self.failed {
-            self.notice = if action == ConfigAction::Read {
-                "config.json: could not read settings."
+            let text = if action == ConfigAction::Read {
+                t!("could not read settings.")
             } else {
-                "config.json: could not save settings."
-            }
-            .into();
+                t!("could not save settings.")
+            };
+            self.notice = format!("config.json: {text}");
             self.changed = true;
         }
     }
@@ -191,6 +188,20 @@ pub fn config_path(data: &str) -> String {
         path = path.parent().unwrap_or(Path::new(data)).join(target);
     }
     path.to_string_lossy().into_owned()
+}
+
+/// Puts the language of the settings into use before the settings are loaded, or the one of the
+/// system.
+pub fn start_language(data: &str, system: &str) {
+    let files = [config_path(data), format!("{data}/config.json.last-good")];
+    let settings = files.iter().find_map(|path| {
+        let bytes = config_bytes(path).ok()??;
+        serde_json::from_slice::<Value>(&bytes).ok()
+    });
+    let settings = settings.unwrap_or_default();
+    let id = settings["prefs"]["language"].as_str().unwrap_or_default();
+    let id = if id.is_empty() { system } else { id };
+    let _ = use_language(data, id);
 }
 
 pub fn load_config(data: &str, threads: &[Thread]) -> Config {

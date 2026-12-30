@@ -1,5 +1,6 @@
 use super::lock::{claim_store, leave_store};
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 use std::{
     fs, io,
@@ -57,7 +58,7 @@ pub fn store_dir() -> String {
 /// The folder for conversations inside a chosen folder.
 pub fn store_in(chosen: &str) -> Result<String, &'static str> {
     if chosen.contains(['%', '<', '>', '\n']) {
-        return Err("Choose a folder without %, < or > in its path.");
+        return Err(t!("Choose a folder without %, < or > in its path."));
     }
     let path = Path::new(chosen);
     let own = path.file_name().is_some_and(|name| name == "Nimbeam") || is_store(chosen);
@@ -69,12 +70,12 @@ pub fn store_in(chosen: &str) -> Result<String, &'static str> {
     let used = [store_dir(), data_dir()].map(|dir| fs::canonicalize(&dir).unwrap_or(dir.into()));
     let real = fs::canonicalize(path).unwrap_or(path.into());
     if used.iter().any(|dir| real != *dir && real.starts_with(dir)) {
-        return Err("Choose a folder outside Nimbeam's data folder.");
+        return Err(t!("Choose a folder outside Nimbeam's data folder."));
     }
     target
         .into_os_string()
         .into_string()
-        .map_err(|_| "Could not read the name of this folder.")
+        .map_err(|_| t!("Could not read the name of this folder."))
 }
 
 /// Lets the next start move the conversations. An empty folder is the data folder.
@@ -97,6 +98,11 @@ pub fn chosen_store() -> Option<String> {
     is_store(&folder).then_some(folder)
 }
 
+/// Whether the user has chosen a folder, which can be out of reach.
+pub fn has_chosen_store() -> bool {
+    read_place().is_ok_and(|place| !place.folder.is_empty())
+}
+
 fn is_store(folder: &str) -> bool {
     Path::new(folder).join("timeline").is_dir()
 }
@@ -106,8 +112,10 @@ fn is_store(folder: &str) -> bool {
 pub fn open_store() -> String {
     let data = data_dir();
     let Ok(mut place) = read_place() else {
-        return "Could not read storage.json. The conversations in the chosen folder are not shown."
-            .into();
+        return t!(
+            "Could not read storage.json. The conversations in the chosen folder are not shown."
+        )
+        .into();
     };
     let mut notices = Vec::new();
     let (mut kept, mut left) = (0, 0);
@@ -125,9 +133,12 @@ pub fn open_store() -> String {
         let moved = if from == to || to == data && !is_store(&from) {
             write_place(&chosen).map(|()| (0, 0))
         } else if from != data && !is_store(&from) {
-            Err(io::Error::other(format!("{from} is not available")))
+            Err(io::Error::other(t!(
+                "{folder} is not available",
+                folder = from
+            )))
         } else if !claim_store(&to) {
-            Err(io::Error::other("another Nimbeam has it open"))
+            Err(io::Error::other(t!("another Nimbeam has it open")))
         } else {
             gather(&from, &to, || write_place(&chosen))
         };
@@ -141,7 +152,7 @@ pub fn open_store() -> String {
             }
             Err(e) => {
                 let _ = write_place(&place);
-                notices.push(format!("Could not move the conversations to {to}: {e}."))
+                notices.push(t!("Could not move the conversations to {to}: {e}.", to, e))
             }
         }
     }
@@ -150,25 +161,27 @@ pub fn open_store() -> String {
             if has_files(&data) {
                 match gather(&data, &place.folder, || Ok(())) {
                     Ok(n) => (kept, left) = (kept + n.0, left + n.1),
-                    Err(_) => notices.push(format!("Some conversations are still in {data}.")),
+                    Err(_) => notices.push(t!("Some conversations are still in {data}.", data)),
                 }
             }
             let _ = CURRENT.set(place.folder);
         } else {
-            notices.push(format!(
-                "{} is not available. New conversations stay in the data folder until it is back.",
-                place.folder
+            notices.push(t!(
+                "{folder} is not available. New conversations stay in the data folder until it is back.",
+                folder = place.folder
             ))
         }
     }
     if kept > 0 {
-        notices.push(format!(
-            "{kept} files were not moved, because the new folder has other files with their names."
+        notices.push(t!(
+            "{kept} files were not moved, because the new folder has other files with their names.",
+            kept
         ))
     }
     if left > 0 {
-        notices.push(format!(
-            "{left} files were moved, but could not be removed from the old folder."
+        notices.push(t!(
+            "{left} files were moved, but could not be removed from the old folder.",
+            left
         ))
     }
     notices.join("\n")
@@ -293,7 +306,7 @@ fn copy_all(from: &str, to: &str, made: &mut Vec<PathBuf>) -> io::Result<(Vec<Pa
     }
     // The flush of one file makes the drive write what the others have handed over.
     if let Some(last) = made.last() {
-        fs::File::options().write(true).open(last)?.sync_all()?
+        flush_file(&fs::File::options().write(true).open(last)?)?
     }
     Ok((done, kept))
 }
@@ -328,7 +341,7 @@ fn copy_file(
 }
 
 /// Gives the content of a file to the drive.
-fn hand_over(file: &fs::File) -> io::Result<()> {
+pub(super) fn hand_over(file: &fs::File) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -357,7 +370,7 @@ fn moved_links(from: &str, to: &str) -> io::Result<Vec<(String, String)>> {
             (old.clone(), new.clone(), sep),
             (plain(&old).into(), plain(&new).into(), sep),
             (slashes(from), slashes(to), '/'),
-            (slashes(plain(&old)), slashes(plain(&new)), '/'),
+            (slashes(&plain(&old)), slashes(&plain(&new)), '/'),
         ] {
             let link = |path: &str| format!("{path}{sep}{folder}{sep}");
             links.push((link(&old), link(&new)))

@@ -2,13 +2,16 @@
 
 use crate::config::{document, read_config, row_id};
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::{Value, json};
 
 pub(crate) const SETTINGS: &str = "settings";
+/// The topic whose rows are files of their own.
+pub const LANGUAGES: &str = "languages";
 const GUIDE: &str = include_str!("settings_guide.md");
 const MODELS_SHOWN: usize = 40;
 
-const TOPICS: [&str; 14] = [
+const TOPICS: [&str; 15] = [
     "agents",
     "accounts",
     "custom_agents",
@@ -16,6 +19,7 @@ const TOPICS: [&str; 14] = [
     "choices",
     "favourites",
     "instructions",
+    LANGUAGES,
     "projects",
     "templates",
     "workflows",
@@ -72,12 +76,23 @@ pub(crate) fn parse_settings(arguments: &Value) -> Result<ServiceAction, String>
     }
 }
 
-/// Explains one topic and shows how it is set.
-pub fn explain_settings(topic: &str, s: &Settings, offers: &[Models], folder: &str) -> String {
+/// Explains one topic and shows how it is set. Skills are those of `folder`, and languages those
+/// of `data`.
+pub fn explain_settings(
+    topic: &str,
+    s: &Settings,
+    offers: &[Models],
+    folder: &str,
+    data: &str,
+) -> String {
     let mut parts = GUIDE.split("# ");
     let section = parts.find_map(|part| part.strip_prefix(topic)?.strip_prefix('\n'));
-    let now = document(s).unwrap_or_default()[topic].take();
-    let mut out = format!("{RULES}\n\n{}\nNow: {now}", section.unwrap_or_default());
+    let now = match topic {
+        LANGUAGES => language_list(data),
+        _ => document(s).unwrap_or_default()[topic].to_string(),
+    };
+    let rules = if topic == LANGUAGES { "" } else { RULES };
+    let mut out = format!("{rules}\n\n{}\nNow: {now}", section.unwrap_or_default());
     if topic == "agents" {
         out.push_str(&format!("\nKnown: {}", ENSEMBLE.map(agent_name).join(", ")));
         for added in &s.custom_agents {
@@ -217,13 +232,22 @@ fn lost(name: &str, path: &str, change: &Value, after: &Value) -> Option<String>
 /// Why the user would not get what the change asks for.
 fn refusal(s: &Settings, next: &Settings) -> Option<String> {
     if next.prefs.allow_bypass && !s.prefs.allow_bypass {
-        return Some("only the user can turn on allow_bypass, in Settings → General".into());
+        return Some("only the user can turn on allow_bypass, in Settings → Threads".into());
     }
     if next.prefs.computer && !s.prefs.computer {
-        return Some("only the user can turn on computer, in Settings → General".into());
+        return Some("only the user can turn on computer, in Settings → Threads".into());
     }
     if next.prefs.phones && !s.prefs.phones {
         return Some("only the user can turn on phones, in Settings → Devices".into());
+    }
+    if next.prefs.relay && !s.prefs.relay {
+        return Some("only the user can turn on relay, in Settings → Devices".into());
+    }
+    if next.prefs.relay_address != s.prefs.relay_address {
+        return Some("only the user can change relay_address, in Settings → Devices".into());
+    }
+    if next.prefs.phones_choose && !s.prefs.phones_choose {
+        return Some("only the user can turn on phones_choose, in Settings → Devices".into());
     }
     if next.shortcuts.normal.notice != s.shortcuts.normal.notice
         && !next.shortcuts.normal.notice.is_empty()
@@ -307,14 +331,16 @@ fn describe(name: &str, path: &str, old: &Value, new: &Value, out: &mut String) 
                 match find(before, row) {
                     Some(prior) => describe("", &title, &prior, row, out),
                     None => {
-                        out.push_str(&format!("Add {title}"));
+                        out.push_str(&t!("Add {name}", name = title));
                         outline(row, 1, out);
                         out.push('\n')
                     }
                 }
             }
             for row in before.iter().filter(|row| find(after, row).is_none()) {
-                out.push_str(&format!("Remove {path} \"{}\"\n", row_id(name, row)))
+                let title = format!("{path} \"{}\"", row_id(name, row));
+                out.push_str(&t!("Remove {name}", name = title));
+                out.push('\n')
             }
         }
         _ => {
@@ -359,8 +385,14 @@ fn outline(value: &Value, depth: usize, out: &mut String) {
             out.push(' ');
             out.push_str(&text.replace('\n', &line))
         }
-        Value::Bool(on) => out.push_str(if *on { " on" } else { " off" }),
+        Value::Bool(on) => {
+            out.push(' ');
+            out.push_str(if *on { t!("on") } else { t!("off") })
+        }
         Value::Number(number) => out.push_str(&format!(" {number}")),
-        _ => out.push_str(" none"),
+        _ => {
+            out.push(' ');
+            out.push_str(t!("none"))
+        }
     }
 }

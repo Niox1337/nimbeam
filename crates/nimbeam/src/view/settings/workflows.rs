@@ -10,6 +10,7 @@ use cpui::{FillRule, Key, Path, Rect, Response, Sizing, StrokeStyle, Ui, accessk
 use nimbeam_core::{
     Agent, Aspect, Choice, Link, Member, RANKINGS_URL, RankedModel, Step, Workflow,
 };
+use nimbeam_locale::{t, tr};
 use std::collections::HashMap;
 
 /// The length of an arrowhead.
@@ -23,7 +24,7 @@ pub fn workflow_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let Some(w) = s.workflow() else {
         ui.column().fill().center().children(|ui| {
             ui.row().children(|ui| {
-                let r = add_item(ui, look, "New workflow");
+                let r = add_item(ui, look, t!("New workflow"));
                 on(s, r, || Msg::Flow(FlowMsg::Add))
             })
         });
@@ -70,7 +71,7 @@ fn bar(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) -> Rect {
                     caption(ui, look, &w.name, 13., Face::Medium, INK);
                 });
                 symbol(ui, look, "chevron.down", 10., FAINT);
-                action(ui, &format!("Workflow, {}", w.name), open, 28.)
+                action(ui, &t!("Workflow, {name}", name = w.name), open, 28.)
             });
         on(s, r, || Msg::Flow(FlowMsg::Menu(Some(FlowMenu::List))));
         if open {
@@ -85,15 +86,15 @@ fn bar(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) -> Rect {
                     });
                     on(s, r, || Msg::Flow(FlowMsg::Show(i)))
                 }
-                let r = add_item(ui, look, "Add");
+                let r = add_item(ui, look, t!("Add"));
                 on(s, r, || Msg::Flow(FlowMsg::Add))
             })
         }
-        let r = icon_button(ui, look, "pencil", "Rename workflow");
+        let r = icon_button(ui, look, "pencil", t!("Rename workflow"));
         on(s, r, || Msg::Flow(FlowMsg::Menu(Some(FlowMenu::Name))));
         if s.flow.menu == Some(FlowMenu::Name) {
             menu_at(ui, s, look, r.rect(), 260., |ui| {
-                let r = text_box(ui, look, "Name", &s.flow.typed, 1, |text| {
+                let r = text_box(ui, look, t!("Name"), &s.flow.typed, 1, |text| {
                     s.send(Msg::Flow(FlowMsg::Name(text)))
                 });
                 claim(ui, s, &r, Focus::Menu("flow"));
@@ -102,7 +103,7 @@ fn bar(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) -> Rect {
                 }
             })
         }
-        let r = icon_button(ui, look, "trash", "Remove workflow");
+        let r = icon_button(ui, look, "trash", t!("Remove workflow"));
         on(s, r, || {
             if s.settings.prefs.confirm_delete {
                 Msg::Preference(Preference::Ask(Confirmation::Workflow))
@@ -112,21 +113,21 @@ fn bar(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) -> Rect {
         });
         ui.row().w(Sizing::FILL).pl(8).children(|ui| {
             if let Some(problem) = w.problem() {
-                caption(ui, look, problem, 12., Face::Regular, FAULT).w_fill();
+                caption(ui, look, tr(problem), 12., Face::Regular, FAULT).w_fill();
             }
         });
         let r = icon_button(
             ui,
             look,
-            "arrow.down.right.and.arrow.up.left",
-            "Show all steps",
+            "arrow.up.left.and.arrow.down.right",
+            t!("Show all steps"),
         );
         on(s, r, || Msg::Flow(FlowMsg::Fit));
         let open = s.flow.menu == Some(FlowMenu::Ranks) && s.flow.step.is_none();
-        let r = toggle(ui, look, "medal", "Add step by model", open, SOFT);
+        let r = toggle(ui, look, "medal", t!("Add step by model"), open, SOFT);
         let ranks = r.rect();
         on(s, r, || Msg::Flow(FlowMsg::Menu(Some(FlowMenu::Ranks))));
-        let r = icon_button(ui, look, "plus", "Add step");
+        let r = icon_button(ui, look, "plus", t!("Add step"));
         on(s, r, || Msg::Flow(FlowMsg::AddStep));
         ranks
     })
@@ -183,7 +184,9 @@ impl Wire {
         };
         let Some(low) = self.low else {
             let pull = self.pull();
-            curve((from.0 + pull, from.1), (to.0 - pull, to.1), to);
+            // The middle of the curve lies between the steps, although it ends at the arrow.
+            let near = self.to.0 - pull + (ARROW - 1.) / 3.;
+            curve((from.0 + pull, from.1), (near, to.1), to);
             return path;
         };
         let (right, left) = (from.0 + ASIDE, self.to.0 - ASIDE);
@@ -273,7 +276,7 @@ fn canvas(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) {
         let ground = ui
             .canvas(Sizing::FILL, Sizing::FILL)
             .aria_role(Role::Canvas)
-            .aria_label(format_args!("Steps of {}", w.name))
+            .aria_label(t!("Steps of {name}", name = w.name))
             .paint(|p| {
                 let (width, height) = p.size();
                 let gap = (DOTS * zoom * if zoom < 0.7 { 2. } else { 1. }).round();
@@ -423,15 +426,16 @@ fn link_mark(
     let mut more = String::new();
     let mut marks = Vec::new();
     if link.session {
-        more.push_str(", same session");
+        more.push_str(&format!(", {}", t!("same session")));
         marks.push("link")
     }
     if link.subagents > 0 {
-        more.push_str(&format!(", up to {} subagents", link.subagents));
+        let most = t!("up to {n} subagents", n = link.subagents);
+        more.push_str(&format!(", {most}"));
         marks.push("person.2")
     }
     if !link.instructions.trim().is_empty() {
-        more.push_str(", with instructions");
+        more.push_str(&format!(", {}", t!("with instructions")));
         marks.push("doc")
     }
     if back {
@@ -465,8 +469,17 @@ fn link_mark(
         } else {
             link.rounds.to_string()
         };
-        let most = if link.exact { "" } else { "At most " };
-        label = format!("{most}{text} rounds from {from} back to {to}{more}");
+        let rounds = if link.exact {
+            t!("{n} rounds from {from} back to {to}", n = text, from, to)
+        } else {
+            t!(
+                "At most {n} rounds from {from} back to {to}",
+                n = text,
+                from,
+                to
+            )
+        };
+        label = rounds + &more;
         let edge = if link.rounds == 0 { FAULT } else { ACCENT };
         spot.bg(look.color(PAPER))
             .border(1, look.color(edge))
@@ -480,7 +493,7 @@ fn link_mark(
                 action(ui, &label, open.is_some(), high)
             })
     } else {
-        label = format!("Link from {from} to {to}{more}");
+        label = t!("Link from {from} to {to}", from, to) + &more;
         let spot = if marks.is_empty() {
             spot
         } else {
@@ -521,45 +534,51 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow, edit: &Link
                 });
                 symbol(ui, look, "chevron.right", 10., SOFT);
                 caption(ui, look, title(to), 13., Face::Semibold, INK).w_fill();
-                let r = icon_button(ui, look, "trash", "Remove link");
+                let r = icon_button(ui, look, "trash", t!("Remove link"));
                 on(s, r, || Msg::Flow(FlowMsg::RemoveLink(from, to)));
             });
         if edit.back {
             ui.row().w_fill().p(8).gap(4).items_center().children(|ui| {
                 ui.row().w(Sizing::FILL).children(|ui| {
                     let name = if edit.link.exact {
-                        "Rounds of the loop"
+                        t!("Rounds of the loop")
                     } else {
-                        "Most rounds of the loop"
+                        t!("Most rounds of the loop")
                     };
-                    let r = named_box(ui, look, name, "Rounds, 1 to 99", &edit.rounds, 1, |text| {
-                        s.send(Msg::Flow(FlowMsg::Rounds(text)))
-                    });
+                    let r = named_box(
+                        ui,
+                        look,
+                        name,
+                        t!("Rounds, 1 to 99"),
+                        &edit.rounds,
+                        1,
+                        |text| s.send(Msg::Flow(FlowMsg::Rounds(text))),
+                    );
                     claim(ui, s, &r, Focus::Menu("rounds"));
                     if r.submitted() {
                         s.send(Msg::Flow(FlowMsg::SaveLink))
                     }
                 });
                 if edit.count().is_some() {
-                    let r = icon_button(ui, look, "checkmark", "Set rounds");
+                    let r = icon_button(ui, look, "checkmark", t!("Set rounds"));
                     on(s, r, || Msg::Flow(FlowMsg::SaveLink))
                 }
             });
             if !edit.rounds.is_empty() && edit.count().is_none() {
                 ui.row().px(8).children(|ui| {
-                    let text = "Use a number from 1 to 99";
+                    let text = t!("Use a number from 1 to 99");
                     caption(ui, look, text, 12., Face::Regular, FAULT);
                 })
             }
             let early = !edit.link.exact;
-            if switch_row(ui, look, "Can end early", early).changed() {
+            if switch_row(ui, look, t!("Can end early"), early).changed() {
                 s.send(Msg::Flow(FlowMsg::Exact(early)))
             }
         }
         if from != to {
             if alike {
                 let shared = edit.link.session;
-                let r = switch_row(ui, look, "Same session", shared);
+                let r = switch_row(ui, look, t!("Same session"), shared);
                 if !edit.back {
                     claim(ui, s, &r, Focus::Menu("rounds"))
                 }
@@ -568,23 +587,24 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow, edit: &Link
                 }
             } else {
                 ui.row().w_fill().p(8).children(|ui| {
-                    let text = "Different agents cannot share a session. The result is passed on.";
+                    let text =
+                        t!("Different agents cannot share a session. The result is passed on.");
                     ink(ui, look, text, 12., Face::Regular, SOFT, false).w_fill();
                 })
             }
         }
         let allowed = edit.link.subagents > 0;
-        let r = setting_row(ui, look, "Subagents", |ui| {
+        let r = setting_row(ui, look, t!("Subagents"), |ui| {
             if allowed {
                 ui.row().w(48).children(|ui| {
-                    let hint = "1 to 99";
+                    let hint = t!("1 to 99");
                     let most = &edit.subagents;
-                    named_box(ui, look, "Most subagents", hint, most, 1, |text| {
+                    named_box(ui, look, t!("Most subagents"), hint, most, 1, |text| {
                         s.send(Msg::Flow(FlowMsg::Subagents(text)))
                     })
                 });
             }
-            ui.key("switch", |ui| on_off(ui, look, "Subagents", allowed))
+            ui.key("switch", |ui| on_off(ui, look, t!("Subagents"), allowed))
         });
         if !edit.back && !alike {
             claim(ui, s, &r, Focus::Menu("rounds"))
@@ -594,15 +614,18 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow, edit: &Link
         }
         if allowed && edit.most_subagents().is_none() {
             ui.row().px(8).children(|ui| {
-                let text = "Use a number from 1 to 99";
+                let text = t!("Use a number from 1 to 99");
                 caption(ui, look, text, 12., Face::Regular, FAULT);
             })
         }
         ui.row().w_fill().p(8).children(|ui| {
             let step = w.steps.iter().find(|s| s.id == to);
-            let hint = format!("Instructions for {}", step.map_or("", Step::title));
+            let hint = t!(
+                "Instructions for {name}",
+                name = step.map_or("", Step::title)
+            );
             let text = &edit.link.instructions;
-            named_box(ui, look, "Link instructions", &hint, text, 2, |text| {
+            named_box(ui, look, t!("Link instructions"), &hint, text, 2, |text| {
                 s.send(Msg::Flow(FlowMsg::Tell(text)))
             })
         });
@@ -659,7 +682,7 @@ fn step_card(
                 let (text, tone) = if usable {
                     (parts.join(" · "), FAINT)
                 } else {
-                    ("Unavailable".into(), FAULT)
+                    (t!("Unavailable").into(), FAULT)
                 };
                 caption(ui, look, &text, 12., Face::Regular, tone).w_fill();
             });
@@ -672,13 +695,13 @@ fn step_card(
             if compact && !usable {
                 symbol(ui, look, "exclamationmark.circle.fill", 18., FAULT);
             }
-            action(ui, &format!("Edit {title}"), selected, STEP_H)
+            action(ui, &t!("Edit {name}", name = title), selected, STEP_H)
         });
     if r.hovered() || r.focused() {
         let model = if usable {
             model_name(s, step)
         } else {
-            "Unavailable"
+            t!("Unavailable")
         };
         let info = format!(
             "{title} · {} · {model} {}",
@@ -726,7 +749,7 @@ fn step_card(
         port(ui, look, x, middle, wired)
     }
     let hit = if compact { 36. } else { 24. };
-    let label = format!("Connect {title}");
+    let label = t!("Connect {name}", name = title);
     let spot = ui
         .row()
         .absolute()
@@ -774,7 +797,7 @@ fn port(ui: &mut Ui<'_>, look: &Look, x: f32, y: f32, on: bool) {
 
 fn model_name<'a>(s: &'a State, step: &'a Step) -> &'a str {
     if step.model.is_empty() {
-        return "Default model";
+        return t!("Default model");
     }
     shown_model(s, step.agent, &step.model)
 }
@@ -848,13 +871,15 @@ fn step_popup(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
         let mut links = w.links.iter().zip(w.loops());
         links.all(|(l, back)| back || l.to != step.id)
     });
-    if s.flow.menu.is_none() && ui.take_key(Key::Escape) || outside_dialog(ui, look) && same {
+    if s.flow.menu.is_none() && ui.take_key(Key::Escape)
+        || veil(ui, look, t!("Close dialog")).clicked() && same
+    {
         s.send(Msg::Dismiss)
     }
     let top = ((h - if starts { 380. } else { 330. }) / 2.).max(MENU_TOP);
     popup(ui, look, (w - width) / 2., top, width, false, |ui| {
         ui.column().w_fill().p(12).gap(10).children(|ui| {
-            let r = text_box(ui, look, "Name", &step.name, 1, |name| {
+            let r = text_box(ui, look, t!("Name"), &step.name, 1, |name| {
                 s.send(change(&|step| step.name.clone_from(&name)))
             });
             claim(ui, s, &r, Focus::Menu("step"));
@@ -864,37 +889,37 @@ fn step_popup(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 let name = step.agent.label();
                 let menu = FlowMenu::Agent;
-                if let Some(at) = picker(ui, s, look, menu, ("Agent", name), Some(step.agent)) {
+                if let Some(at) = picker(ui, s, look, menu, (t!("Agent"), name), Some(step.agent)) {
                     agent_menu(ui, s, look, step, at)
                 }
                 if let Some(accounts) = accounts {
                     account_picker(ui, s, look, step, accounts)
                 }
                 let name = model_name(s, step);
-                if let Some(at) = picker(ui, s, look, FlowMenu::Model, ("Model", name), None) {
+                if let Some(at) = picker(ui, s, look, FlowMenu::Model, (t!("Model"), name), None) {
                     model_menu(ui, s, look, step, at)
                 }
                 let levels = models_of(s, step.agent).levels(&step.model);
                 let effort = !levels.is_empty() || !step.effort.is_empty();
                 let name = if step.effort.is_empty() {
-                    "Default effort"
+                    t!("Default effort")
                 } else {
                     effort_label(&step.effort)
                 };
                 let menu = FlowMenu::Effort;
-                if effort && let Some(at) = picker(ui, s, look, menu, ("Effort", name), None) {
+                if effort && let Some(at) = picker(ui, s, look, menu, (t!("Effort"), name), None) {
                     inner_menu(ui, s, look, at, 160., |ui| {
                         let ids = levels
                             .iter()
                             .map(|l| (l.id.as_str(), effort_label(&l.name)));
-                        for (id, name) in std::iter::once(("", "Default")).chain(ids) {
+                        for (id, name) in std::iter::once(("", t!("Default"))).chain(ids) {
                             let r = ui.key(id, |ui| choice_row(ui, look, name, step.effort == id));
                             on(s, r, || change(&|step| step.effort = id.into()))
                         }
                     })
                 }
                 let open = s.flow.menu == Some(FlowMenu::Ranks);
-                let r = toggle(ui, look, "medal", "Compare models", open, SOFT);
+                let r = toggle(ui, look, "medal", t!("Compare models"), open, SOFT);
                 on(s, r, || Msg::Flow(FlowMsg::Menu(Some(FlowMenu::Ranks))));
                 if open {
                     let at = right_aligned(r.rect(), RANKS_W);
@@ -921,29 +946,29 @@ fn step_popup(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
                 }
             });
             skills(ui, s, look, step);
-            let hint = "What this step should do";
+            let hint = t!("What this step should do");
             named_box(
                 ui,
                 look,
-                "Instructions",
+                t!("Instructions"),
                 hint,
                 &step.instructions,
                 if h < 540. { 4 } else { 6 },
                 |text| s.send(change(&|step| step.instructions.clone_from(&text))),
             );
             if starts {
-                let r = switch_row(ui, look, "Continue the chat session", step.chat);
+                let r = switch_row(ui, look, t!("Continue the chat session"), step.chat);
                 if r.changed() {
                     s.send(change(&|step| step.chat = !step.chat))
                 }
             }
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                let r = icon_button(ui, look, "trash", "Remove step");
+                let r = icon_button(ui, look, "trash", t!("Remove step"));
                 on(s, r, || Msg::Flow(FlowMsg::RemoveStep));
                 ui.spacer();
-                let r = chip(ui, look, "Cancel", |_| {});
+                let r = chip(ui, look, t!("Cancel"), |_| {});
                 on(s, r, || Msg::Dismiss);
-                let r = main_button(ui, look, "Save", INK);
+                let r = main_button(ui, look, t!("Save"), INK);
                 on(s, r, || Msg::Flow(FlowMsg::SaveStep))
             })
         })
@@ -984,8 +1009,8 @@ fn step_accounts<'a>(s: &'a State, step: &Step) -> Option<(Vec<Member>, &'a str)
     let chosen = step.account.map(|account| Member { agent, account });
     let gone = chosen.is_some_and(|m| !s.settings.members(agent).contains(&m));
     let name = match chosen {
-        None => "Default account",
-        Some(_) if gone => "Removed account",
+        None => t!("Default account"),
+        Some(_) if gone => t!("Removed account"),
         Some(m) => s.settings.label(m),
     };
     (members.len() > 1 || gone).then_some((members, name))
@@ -998,7 +1023,7 @@ fn account_picker(
     step: &Step,
     (members, name): (Vec<Member>, &str),
 ) {
-    let Some(at) = picker(ui, s, look, FlowMenu::Account, ("Account", name), None) else {
+    let Some(at) = picker(ui, s, look, FlowMenu::Account, (t!("Account"), name), None) else {
         return;
     };
     let choose = |account| {
@@ -1008,7 +1033,7 @@ fn account_picker(
         }))
     };
     inner_menu(ui, s, look, at, 200., |ui| {
-        let r = choice_row(ui, look, "Default", step.account.is_none());
+        let r = choice_row(ui, look, t!("Default"), step.account.is_none());
         on(s, r, || choose(None));
         for m in members {
             let name = s.settings.label(m);
@@ -1031,7 +1056,7 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step, at: Rect) {
         Msg::Flow(FlowMsg::Change(next))
     };
     inner_menu(ui, s, look, at, 240., |ui| {
-        let r = choice_row(ui, look, "Default", step.model.is_empty());
+        let r = choice_row(ui, look, t!("Default"), step.model.is_empty());
         on(s, r, || choose(""));
         let rows = list.names.len().min(8);
         if rows > 0 {
@@ -1051,7 +1076,7 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step, at: Rect) {
             .pl(8)
             .items_center()
             .children(|ui| {
-                let r = field(ui, look, "Other model", &s.flow.typed, |text| {
+                let r = field(ui, look, t!("Other model"), &s.flow.typed, |text| {
                     s.send(Msg::Flow(FlowMsg::Typed(text)))
                 });
                 if r.submitted() {
@@ -1097,8 +1122,8 @@ pub fn ranked(
     ui.row().w_fill().h(list_h).gap(8).children(|ui| {
         ui.column().w(124).children(|ui| {
             for aspect in Aspect::ALL {
-                let (name, chosen) = (aspect.label(), aspect == ranks.aspect);
-                let r = ui.key(name, |ui| {
+                let (name, chosen) = (tr(aspect.label()), aspect == ranks.aspect);
+                let r = ui.key(aspect.label(), |ui| {
                     menu_row(ui, look, chosen).children(|ui| {
                         menu_text(
                             ui,
@@ -1126,28 +1151,28 @@ pub fn ranked(
                 let agents = s.stage.agents().into_iter();
                 let names: Vec<_> = agents.map(|agent| agent.label()).collect();
                 let note = if names.is_empty() {
-                    "No agent is ready.".into()
+                    t!("No agent is ready.").into()
                 } else {
-                    format!("No scores for {}.", names.join(", "))
+                    t!("No scores for {names}.", names = names.join(", "))
                 };
                 meter_note(ui, look, &note);
-                let r = add_item(ui, look, "Add");
+                let r = add_item(ui, look, t!("Add"));
                 on(s, r, || Msg::Settings(true));
                 return;
             }
             let cost = |m: &RankedModel| m.cost.map(|c| format!("${c:.2}"));
             meter_row(ui, 24.).children(|ui| {
-                caption(ui, look, "Model", 12., Face::Medium, SOFT).w_fill();
+                caption(ui, look, t!("Model"), 12., Face::Medium, SOFT).w_fill();
                 let name = if ranks.aspect == Aspect::Cost {
-                    Aspect::Coding.label()
+                    tr(Aspect::Coding.label())
                 } else {
-                    "Score"
+                    t!("Score")
                 };
                 ui.row().w(BAR_W).justify_end().children(|ui| {
                     caption(ui, look, name, 12., Face::Regular, FAINT);
                 });
                 ui.row().w(COST).justify_end().children(|ui| {
-                    caption(ui, look, "Per task", 12., Face::Regular, FAINT);
+                    caption(ui, look, t!("Per task"), 12., Face::Regular, FAINT);
                 });
             });
             ui.key(ranks.aspect, |ui| {
@@ -1156,7 +1181,7 @@ pub fn ranked(
                         let chosen = now == Some(&m.choice());
                         let label = [m.name.as_str(), effort_label(&m.effort)].join(" ");
                         let label = format!("{}, {}", label.trim(), m.agent.label());
-                        let score = m.score.map(|n| format!("Score {n:.0}"));
+                        let score = m.score.map(|n| t!("Score {n}", n = format!("{n:.0}")));
                         let score = score.unwrap_or_default();
                         let spoken = [label.as_str(), &score].join(", ");
                         let r = ui.key(&label, |ui| {
@@ -1216,11 +1241,11 @@ pub fn ranked(
         if let Some(level) = ranks.loading {
             let level = ui.animate("loading", level);
             let r = level_bar(ui, look, Some(level), FAINT, BAR_W);
-            hint_label(ui, look, &r, "Loading new rankings", "");
+            hint_label(ui, look, &r, t!("Loading new rankings"), "");
         } else if searching {
             pulse(ui, look, FAINT, 12.)
         }
-        let r = icon_button(ui, look, "arrow.up.right", "Open the data of Arena");
+        let r = icon_button(ui, look, "arrow.up.right", t!("Open the data of Arena"));
         on(s, r, || Msg::Meter(MeterMsg::Page(RANKINGS_URL)))
     });
 }
@@ -1237,12 +1262,14 @@ fn skills(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
                     .children(|ui| {
                         caption(ui, look, name, 12., Face::Medium, INK);
                         symbol(ui, look, "xmark", 8., FAINT);
-                        action(ui, &format!("Remove skill {name}"), false, 26.)
+                        action(ui, &t!("Remove skill {name}", name), false, 26.)
                     });
                 on(s, r, || Msg::Flow(FlowMsg::Skill(name.clone())))
             })
         }
-        let r = chip(ui, look, "Skills", |ui| symbol(ui, look, "plus", 11., SOFT));
+        let r = chip(ui, look, t!("Skills"), |ui| {
+            symbol(ui, look, "plus", 11., SOFT)
+        });
         on(s, r, || Msg::Flow(FlowMsg::Menu(Some(FlowMenu::Skills))));
         if s.flow.menu != Some(FlowMenu::Skills) {
             return;
@@ -1255,7 +1282,7 @@ fn skills(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
                 .px(8)
                 .items_center()
                 .children(|ui| {
-                    let r = field(ui, look, "Name of a skill", &s.flow.typed, |text| {
+                    let r = field(ui, look, t!("Name of a skill"), &s.flow.typed, |text| {
                         s.send(Msg::Flow(FlowMsg::Typed(text)))
                     });
                     claim(ui, s, &r, Focus::Menu("flow"));
@@ -1283,7 +1310,7 @@ fn skills(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
         })
     });
     if step.skills.is_empty() && step.instructions.is_empty() && s.flow.menu.is_none() {
-        let note = "The step also gets the prompt and the results of the steps before it.";
+        let note = t!("The step also gets the prompt and the results of the steps before it.");
         ink(ui, look, note, 12., Face::Regular, SOFT, false).w_fill();
     }
 }

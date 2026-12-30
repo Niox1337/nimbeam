@@ -1,7 +1,8 @@
 use crate::*;
+use nimbeam_locale::t;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 
 pub(crate) fn document<T: Serialize>(x: &T) -> serde_json::Result<Value> {
     serde_json::to_value(x)
@@ -26,6 +27,20 @@ fn agent_name(value: &Value, writing: bool) -> Value {
         return variant::<Agent>(value, &[], true);
     }
     variant(value, &ENSEMBLE, writing)
+}
+
+/// Whether a row names an agent that this version does not know.
+fn unknown_agent(section: &str, row: &Value) -> bool {
+    let unknown = |name: &Value| name.is_string() && agent_name(name, false).is_null();
+    match section {
+        "agents" => unknown(row),
+        "accounts" | "choices" | "favourites" => unknown(&row["agent"]),
+        "workflows" => {
+            let mut steps = row["steps"].as_array().into_iter().flatten();
+            steps.any(|step| unknown(&step["agent"]))
+        }
+        _ => false,
+    }
 }
 
 fn contains_word(value: &Value, words: &[&str]) -> bool {
@@ -53,6 +68,11 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
                 proxy_address(text).into()
             };
         }
+        ("prefs", "relay_address") => {
+            let text = value.as_str().unwrap_or_default().trim();
+            // A wrong address stays, so that the relay of Nimbeam does not take its place.
+            return relay_address(text).unwrap_or_else(|| text.into()).into();
+        }
         ("prefs", "text_size") if !matches!(value.as_u64(), Some(12..=18)) => return Value::Null,
         ("appearance", "density")
             if !writing && !contains_word(value, &["compact", "normal", "roomy"]) =>
@@ -79,6 +99,9 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
         ("", _) if value.is_array() => {
             let mut rows = Vec::new();
             for row in value.as_array().into_iter().flatten() {
+                if !writing && unknown_agent(name, row) {
+                    continue;
+                }
                 if name == "agents" {
                     rows.push(agent_name(row, writing));
                     continue;
@@ -122,6 +145,38 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
     value.clone()
 }
 
+/// The rows of a list that can be used, and those that only stay in the file.
+fn split_rows(name: &str, raw: &Value) -> (Vec<Value>, Vec<Value>) {
+    let rows = raw[name].as_array().map_or(&[][..], Vec::as_slice);
+    let numbered = matches!(name, "accounts" | "custom_agents");
+    let accounts = match name {
+        "custom_agents" => split_rows("accounts", raw).0,
+        _ => Vec::new(),
+    };
+    let accounts: Vec<Account> = serde_json::from_value(accounts.into()).unwrap_or_default();
+    let (mut good, mut rest) = (Vec::new(), Vec::new());
+    let mut agents = Vec::new();
+    for row in rows {
+        let twice = numbered && rows.iter().filter(|r| r["id"] == row["id"]).count() > 1;
+        let field = config_value("", name, &json!([row]), false);
+        let trial = Value::Object(Map::from_iter([(name.to_owned(), field.clone())]));
+        let fits = !twice
+            && serde_json::from_value::<Settings>(trial).is_ok_and(|s| {
+                agents.extend(s.custom_agents);
+                let mut ids = s.accounts.iter().map(|a| a.id);
+                ids.all(|id| (1..u64::MAX / 256).contains(&id)) && sound(&agents, &accounts)
+            });
+        match field {
+            Value::Array(field) if fits && !field.is_empty() => good.extend(field),
+            _ => {
+                agents.truncate(good.len());
+                rest.push(row.clone())
+            }
+        }
+    }
+    (good, rest)
+}
+
 /// Validate each setting separately so one bad value cannot discard the other changes.
 fn overlay<T: Default + Serialize + DeserializeOwned>(
     input: &Value,
@@ -154,6 +209,12 @@ fn overlay<T: Default + Serialize + DeserializeOwned>(
                     "pictures" => document(&overlay::<Pictures>(raw, &name, invalid)?)?,
                     _ => raw.clone(),
                 }
+            } else if section.is_empty() && default.is_array() && raw.is_array() {
+                let (good, rest) = split_rows(&name, input);
+                if !rest.is_empty() {
+                    invalid.push(name.clone())
+                }
+                good.into()
             } else {
                 config_value(section, &name, raw, false)
             };
@@ -172,23 +233,15 @@ fn overlay<T: Default + Serialize + DeserializeOwned>(
 
 pub(crate) fn read_config(raw: &Value, notice: &mut String) -> serde_json::Result<Settings> {
     let mut invalid = Vec::new();
-    let mut settings = overlay::<Settings>(raw, "", &mut invalid)?;
-    let mut ids = HashSet::new();
-    if settings
-        .accounts
-        .iter()
-        .any(|a| a.id == 0 || a.id >= u64::MAX / 256 || !ids.insert(a.id))
-    {
-        invalid.push("accounts".into());
-        settings.accounts.clear();
-    }
-    if !sound(&settings.custom_agents, &settings.accounts) {
-        invalid.push("custom_agents".into());
-        settings.custom_agents.clear();
-    }
+    let settings = overlay::<Settings>(raw, "", &mut invalid)?;
     if !invalid.is_empty() {
-        let verb = if invalid.len() == 1 { "is" } else { "are" };
-        *notice = format!("config.json: {} {verb} not valid", invalid.join(", "));
+        let names = invalid.join(", ");
+        let text = if invalid.len() == 1 {
+            t!("{names} is not valid", names)
+        } else {
+            t!("{names} are not valid", names)
+        };
+        *notice = format!("config.json: {text}");
     }
     Ok(settings)
 }
@@ -272,7 +325,10 @@ pub(crate) fn merge_config(
                 continue;
             }
             if changed && remote != before && remote != value {
-                *notice = format!("config.json: kept your Settings change to {name}");
+                *notice = format!(
+                    "config.json: {}",
+                    t!("kept your Settings change to {name}", name)
+                );
             }
             let kept = !changed && raw.get(name).is_some();
             let chosen = if changed {
@@ -301,6 +357,16 @@ pub(crate) fn merge_config(
                 && let Some(rows) = field.as_array_mut()
             {
                 keep_row_fields(name, rows, previous);
+            }
+            if changed
+                && section.is_empty()
+                && let Some(rows) = field.as_array_mut()
+            {
+                let mut rest = split_rows(name, raw).1;
+                if matches!(name.as_str(), "accounts" | "custom_agents") {
+                    rest.retain(|old| rows.iter().all(|row| row["id"] != old["id"]))
+                }
+                rows.extend(rest)
             }
             out.insert(name.clone(), field);
         }
