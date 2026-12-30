@@ -1,4 +1,6 @@
-use super::{Computer, Notify, app_tool, appearance::unknown_names, config::adopt};
+use super::{
+    Computer, Notify, app_tool, appearance::unknown_names, change_language, config::adopt,
+};
 use crate::{
     Focus, State,
     terminal::{
@@ -8,9 +10,10 @@ use crate::{
     },
 };
 use nimbeam_core::{
-    Ask, Event, Mode, ProjectCommand, Seat, ServiceAction, ServiceCall, Settings, explain_settings,
-    propose_settings, still_fits,
+    Ask, Event, LANGUAGES, Mode, ProjectCommand, Seat, ServiceAction, ServiceCall, Settings,
+    explain_settings, known_id, propose_settings, read_language, still_fits,
 };
+use nimbeam_locale::{mark, t};
 use std::{
     mem::take,
     path::Path,
@@ -20,15 +23,15 @@ use std::{
 /// How long a new service may write before its agent hears back.
 const START_WAIT: Duration = Duration::from_secs(2);
 
-/// A call that waits for the user, with what the agent wants, the settings at that time and what
-/// the user was shown.
+/// A call that waits for the user, with what the agent wants and the settings at that time.
 struct Asked {
     id: String,
     seat: Seat,
     mode: Mode,
     action: ServiceAction,
     settings: Settings,
-    detail: String,
+    /// What the user was asked, in English.
+    detail: Option<String>,
     call: ServiceCall,
 }
 
@@ -85,13 +88,16 @@ impl ServiceWork {
                 call,
                 ..
             } = self.asks.remove(at);
+            let same = self.question(s, (seat, mode), &action) == detail;
             match (answer, action) {
                 (None, _) => call.reply("The user declined this.", true),
                 (Some(_), ServiceAction::Start(command)) => {
                     self.launch(s, terminals, notify, seat.thread, command, call)
                 }
                 (Some(_), ServiceAction::ChangeSettings(change)) => match propose(s, &change) {
-                    Ok((settings, _)) if still_fits(&shown, &s.settings, &change) => {
+                    Ok((settings, _))
+                        if same && still_fits(&shown, &s.settings, &change) =>
+                    {
                         adopt(s, &settings);
                         s.save_settings = true;
                         call.reply("The settings were changed.", false)
@@ -104,7 +110,7 @@ impl ServiceWork {
                 },
                 (Some(_), ServiceAction::App(action)) => {
                     match app_tool::approval(s, seat, mode, &action) {
-                        Ok(Some(ask)) if ask.detail == detail => {
+                        Ok(Some(_)) if same => {
                             app_tool::run(s, dir, notify, (seat, mode), action, call)
                         }
                         Ok(_) => call.reply(
@@ -116,9 +122,7 @@ impl ServiceWork {
                 }
                 (Some(_), ServiceAction::Computer(act)) => match self.computer.approval(seat, &act) {
                     Ok(None) => self.computer.run(seat, act, call, notify),
-                    Ok(Some(ask)) if ask.detail == detail => {
-                        self.computer.run(seat, act, call, notify)
-                    }
+                    Ok(Some(_)) if same => self.computer.run(seat, act, call, notify),
                     Ok(_) => call.reply("Another app has this name now. Ask again.", true),
                     Err(why) => call.reply(&why, true),
                 },
@@ -179,10 +183,10 @@ impl ServiceWork {
                 let at = s.stage.find(seat.thread);
                 let mut detail = command.clone();
                 if at.is_none_or(|at| s.stage.threads[at].folder != call.folder) {
-                    detail.push_str(&format!("\n\nIn {}", call.folder))
+                    detail.push_str(&format!("\n\n{}", t!("In {folder}", folder = call.folder)))
                 }
                 let ask = Ask {
-                    tool: "Background service".into(),
+                    tool: mark!("Background service").into(),
                     detail,
                     ..Ask::default()
                 };
@@ -190,7 +194,7 @@ impl ServiceWork {
             }
             ServiceAction::Ask(question) => {
                 let ask = Ask {
-                    tool: "Question".into(),
+                    tool: t!("Question").into(),
                     questions: vec![*question.clone()],
                     ..Ask::default()
                 };
@@ -199,27 +203,26 @@ impl ServiceWork {
             ServiceAction::ReadSettings(topic) => {
                 let at = s.stage.find(seat.thread);
                 let folder = at.map_or("", |at| &s.stage.threads[at].folder);
-                let text = explain_settings(&topic, &s.settings, &s.stage.offers, folder);
+                let data = &s.page.data;
+                let text = explain_settings(&topic, &s.settings, &s.stage.offers, folder, data);
                 call.reply(&text, false)
+            }
+            ServiceAction::ChangeSettings(change) if change.get(LANGUAGES).is_some() => {
+                change_language(s, notify, seat.thread, &change, call)
             }
             ServiceAction::ChangeSettings(change) => match propose(s, &change) {
                 Ok((_, text)) if text.is_empty() => {
                     call.reply("These settings already have these values.", false)
                 }
+                Ok((settings, _)) if only_language(&change) => {
+                    adopt(s, &settings);
+                    s.save_settings = true;
+                    call.reply("The settings were changed.", false)
+                }
                 Ok((_, detail)) => {
-                    let ask = Ask {
-                        tool: "Change settings".into(),
-                        detail,
-                        lasting: true,
-                        ..Ask::default()
-                    };
-                    self.ask(
-                        s,
-                        (seat, mode),
-                        ask,
-                        ServiceAction::ChangeSettings(change),
-                        call,
-                    )
+                    let ask = change_ask(detail);
+                    let action = ServiceAction::ChangeSettings(change);
+                    self.ask(s, (seat, mode), ask, action, call)
                 }
                 Err(why) => call.reply(&why, true),
             },
@@ -257,6 +260,23 @@ impl ServiceWork {
         }
     }
 
+    /// What the user has to know about an action now, in English.
+    fn question(
+        &self,
+        s: &State,
+        (seat, mode): (Seat, Mode),
+        action: &ServiceAction,
+    ) -> Option<String> {
+        nimbeam_locale::in_english(|| match action {
+            ServiceAction::ChangeSettings(change) => Some(propose(s, change).ok()?.1),
+            ServiceAction::App(action) => {
+                Some(app_tool::approval(s, seat, mode, action).ok()??.detail)
+            }
+            ServiceAction::Computer(act) => Some(self.computer.approval(seat, act).ok()??.detail),
+            _ => None,
+        })
+    }
+
     fn ask(
         &mut self,
         s: &mut State,
@@ -265,6 +285,7 @@ impl ServiceWork {
         action: ServiceAction,
         call: ServiceCall,
     ) {
+        let detail = self.question(s, (seat, mode), &action);
         self.asked += 1;
         let id = format!("service {}", self.asked);
         let ask = Ask {
@@ -278,7 +299,7 @@ impl ServiceWork {
             mode,
             action,
             settings: s.settings.clone(),
-            detail: ask.detail.clone(),
+            detail,
             call,
         });
         s.stage.hear(seat, Event::Ask(ask))
@@ -382,6 +403,22 @@ impl ServiceWork {
     }
 }
 
+fn change_ask(detail: String) -> Ask {
+    Ask {
+        tool: mark!("Change settings").into(),
+        detail,
+        lasting: true,
+        ..Ask::default()
+    }
+}
+
+/// Whether a change only chooses the language of the interface.
+fn only_language(change: &serde_json::Value) -> bool {
+    let fields = |value: &serde_json::Value| value.as_object().map_or(0, |rows| rows.len());
+    let prefs = &change["prefs"];
+    fields(change) == 1 && fields(prefs) == 1 && prefs.get("language").is_some()
+}
+
 /// The settings after a change of an agent, with the text the user approves.
 fn propose(s: &State, change: &serde_json::Value) -> Result<(Settings, String), String> {
     if !s.page.config.problem.is_empty() {
@@ -390,7 +427,16 @@ fn propose(s: &State, change: &serde_json::Value) -> Result<(Settings, String), 
             s.page.config.problem
         ));
     }
-    let (settings, text) = propose_settings(&s.settings, change)?;
+    let (mut settings, text) = propose_settings(&s.settings, change)?;
+    let id = &mut settings.prefs.language;
+    if *id != s.settings.prefs.language && !id.is_empty() {
+        *id = known_id(&s.page.data, id);
+        read_language(&s.page.data, id).map_err(|_| {
+            format!(
+                "Nothing was changed: there is no language {id}. Make it under languages first."
+            )
+        })?;
+    }
     let known = unknown_names(s, &s.settings.appearance);
     let mut unknown = unknown_names(s, &settings.appearance);
     unknown.retain(|name| !known.contains(name));

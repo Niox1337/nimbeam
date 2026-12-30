@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() -> std::process::ExitCode {
+    let _ = nimbeam_core::own_program();
     if let Some(code) = nimbeam_core::run_if_askpass() {
         return code.into();
     }

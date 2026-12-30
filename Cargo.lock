@@ -1773,7 +1773,7 @@ dependencies = [
 
 [[package]]
 name = "nimbeam"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "async-channel",
  "cc",
@@ -1785,6 +1785,7 @@ dependencies = [
  "limn-hl",
  "nimbeam-core",
  "nimbeam-link",
+ "nimbeam-locale",
  "nimbeam-style",
  "plinth-markdown",
  "qrcodegen",
@@ -1805,12 +1806,13 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "blake3",
  "getrandom 0.4.4",
  "libc",
  "nimbeam-git",
+ "nimbeam-locale",
  "serde",
  "serde_json",
  "winc-backend",
@@ -1820,50 +1822,71 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-git"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "libc",
+ "nimbeam-locale",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "nimbeam-link"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cpui",
  "getrandom 0.4.4",
+ "nimbeam-locale",
+ "rustls",
  "serde",
  "serde_json",
  "sha1",
  "snow",
+ "webpki-roots",
+]
+
+[[package]]
+name = "nimbeam-locale"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
 name = "nimbeam-phone"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cpui",
  "cpui-test",
  "jni",
  "libc",
  "nimbeam-link",
+ "nimbeam-locale",
  "nimbeam-style",
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "nimbeam-relay"
+version = "0.0.1"
+dependencies = [
+ "nimbeam-link",
+ "nimbeam-style",
+]
+
+[[package]]
 name = "nimbeam-server"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "nimbeam-core",
 ]
 
 [[package]]
 name = "nimbeam-style"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cpui",
+ "nimbeam-locale",
  "serde_json",
  "zeno",
 ]
@@ -2638,6 +2661,40 @@ dependencies = [
  "libc",
  "linux-raw-sys 0.12.1",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "rustls"
+version = "0.23.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
+dependencies = [
+ "once_cell",
+ "ring",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "rustls-pki-types"
+version = "1.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "rustls-webpki"
+version = "0.103.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+dependencies = [
+ "ring",
+ "rustls-pki-types",
+ "untrusted",
 ]
 
 [[package]]
@@ -3588,6 +3645,15 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

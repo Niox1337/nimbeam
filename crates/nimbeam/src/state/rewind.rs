@@ -55,7 +55,7 @@ pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
     if end == Some(0) {
         let setup = t.setup();
         if s.has_draft(&setup.folder) {
-            s.notice = "The new thread in this folder already has a prompt.".into();
+            s.notice = t!("The new thread in this folder already has a prompt.").into();
             return;
         }
         s.page.launch = Some(setup.folder.clone());
@@ -66,7 +66,7 @@ pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
             return;
         };
         let Some(next) = s.stage.fork(i, end, new).filter(|t| !t.entries.is_empty()) else {
-            s.notice = "There is no finished reply to fork from yet.".into();
+            s.notice = t!("There is no finished reply to fork from yet.").into();
             return;
         };
         s.stage.restore(next);
@@ -80,7 +80,7 @@ pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
 /// Whether the conversation can lose its last prompts. The reason is shown if not.
 fn can_cut(s: &mut State) -> bool {
     if s.composer.has_prompt() || s.sending.revision.is_some() {
-        s.notice = "Clear the prompt before rewinding the conversation.".into();
+        s.notice = t!("Clear the prompt before rewinding the conversation.").into();
         return false;
     }
     true
@@ -91,7 +91,7 @@ pub fn update_rewind(s: &mut State, msg: RewindMsg) {
     let thread = t.id;
     if s.stage.busy(thread) {
         s.history.menu = None;
-        s.notice = "Wait for the agent to finish before rewinding.".into();
+        s.notice = t!("Wait for the agent to finish before rewinding.").into();
         return;
     }
     let cut = |entry, ready| Cut {
@@ -143,7 +143,7 @@ pub fn rewind_work(s: &mut State, dir: &str) {
         .is_err()
     {
         s.notice =
-            "The conversation could not be saved in the archive. Nothing was removed.".into();
+            t!("The conversation could not be saved in the archive. Nothing was removed.").into();
         return;
     }
     let (id, end) = (cut.thread, cut.entry);
@@ -164,9 +164,10 @@ pub fn rewind_work(s: &mut State, dir: &str) {
     };
     s.pick = Pick::default();
     s.open_part = None;
+    keep_comment(s);
     s.review.close();
     s.history.cuts += 1;
     s.to_end = true;
     write_again(s, prompt);
-    s.notice = "The full conversation is in Settings, Archive.".into()
+    s.notice = t!("The full conversation is in Settings, Archive.").into()
 }

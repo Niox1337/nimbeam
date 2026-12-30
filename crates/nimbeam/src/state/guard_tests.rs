@@ -8,7 +8,7 @@ fn a_blocked_dependency_prevents_play_and_its_replacement_keeps_its_own_account(
         account: 0,
     };
     let work = Member { account: 8, ..m };
-    s.stage.available = vec![s.setup.lead(), m, work];
+    s.stage.available = vec![s.setup.lead(), m];
     s.stage.signed.insert(m.key(), false);
     s.stage.threads[0].push(EntryKind::Score, Agent::Claude, "Plan");
     s.stage.threads[0].score = vec![
@@ -28,6 +28,7 @@ fn a_blocked_dependency_prevents_play_and_its_replacement_keeps_its_own_account(
     ];
     s.stage.play(7);
     assert!(s.stage.jobs.is_empty() && s.stage.threads[0].phase == Phase::Idle);
+    s.stage.available.push(work);
     s.update(Msg::Guard(GuardMsg::Choose(1)));
     assert_eq!(s.focus, Some(Focus::Member(s.setup.lead())));
     s.update(Msg::Dismiss);

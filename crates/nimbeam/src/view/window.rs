@@ -17,6 +17,7 @@ use super::{
 };
 use crate::*;
 use cpui::{Color, Container, Key, KeyCode, Place, Shortcut, Side, Sizing, Ui};
+use nimbeam_locale::{mark, t, tr};
 use std::collections::HashSet;
 
 /// Draws the whole window.
@@ -117,7 +118,7 @@ fn side_handle(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let r = handle.children(|ui| {
         ui.canvas(7, Sizing::FILL)
             .aria_role(cpui::accesskit::Role::Splitter)
-            .aria_label("Resize sidebar")
+            .aria_label(t!("Resize sidebar"))
             .paint(|_| {})
     });
     if r.hovered() || r.pressed() {
@@ -245,16 +246,20 @@ pub fn bar_menu(s: &State, at: cpui::Rect, width: f32) -> f32 {
 fn window_buttons(ui: &mut Ui<'_>, look: &Look) {
     let maximized = ui.window_maximized();
     let tone = if ui.window_focused() { SOFT } else { FAINT };
-    let size = if maximized { "Restore" } else { "Maximize" };
+    let (size, label) = if maximized {
+        ("Restore", t!("Restore" @ "window"))
+    } else {
+        ("Maximize", t!("Maximize"))
+    };
     ui.overlay(Place::Edge(Side::Right)).children(|ui| {
         ui.row().children(|ui| {
-            if window_button(ui, look, "minus", "Minimize", tone) {
+            if window_button(ui, look, "minus", t!("Minimize"), tone) {
                 ui.minimize_window()
             }
-            if window_button(ui, look, size, size, tone) {
+            if window_button(ui, look, size, label, tone) {
                 ui.set_window_maximized(!maximized)
             }
-            if window_button(ui, look, "xmark", "Close", tone) {
+            if window_button(ui, look, "xmark", t!("Close"), tone) {
                 ui.request_close()
             }
         })
@@ -266,13 +271,13 @@ fn window_button(ui: &mut Ui<'_>, look: &Look, icon: &str, label: &str, tone: To
         control_height: BAR_H,
         ..ui.theme()
     };
-    ui.key(label, |ui| {
-        let close = label == "Close";
+    ui.key(icon, |ui| {
+        let close = icon == "xmark";
         let lit = ui.local("lit", || false);
         let (hover, held) = if close {
             (Color::hex(0xc42b1c), Color::hex(0xb3271a))
         } else {
-            (look.color(HOVER), look.color(LINE))
+            (look.color(HOVER), look.color(look.chosen()))
         };
         let button = ui
             .row()
@@ -293,7 +298,7 @@ fn window_button(ui: &mut Ui<'_>, look: &Look, icon: &str, label: &str, tone: To
                 ui.with_theme(theme, |ui| {
                     let button = ui.button("").link().w_fill().aria_label(label);
                     let button = button.tab_stop(false);
-                    let sizes = matches!(label, "Maximize" | "Restore");
+                    let sizes = matches!(icon, "Maximize" | "Restore");
                     button.when(sizes, |b| b.maximize_button()).response()
                 })
             })
@@ -320,7 +325,7 @@ fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
     let Some(i) = s.at() else {
         let look = &scene.look;
         top_bar(ui, s, look, column_pad(look, 0., 0., 0.)).children(|ui| {
-            bar_title(ui, look, "New thread", &[]);
+            bar_title(ui, look, t!("New thread"), &[]);
             if s.timeline.hidden {
                 waiting_button(ui, s, look);
                 settings_button(ui, s, look)
@@ -446,14 +451,14 @@ fn waiting_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let r = menu_item(ui, look, false, 8.).h(26).gap(6).children(|ui| {
         pulse(ui, look, WAIT, 6.);
         digits(ui, look, &count, 12., Face::Medium, INK);
-        action(ui, &format!("Next question, {count} waiting"), false, 26.)
+        action(ui, &t!("Next question, {count} waiting", count), false, 26.)
     });
-    hint_label(ui, look, &r, "Next question", "");
+    hint_label(ui, look, &r, t!("Next question"), "");
     on(s, r, || Msg::Timeline(TimelineMsg::Question))
 }
 
 fn settings_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let r = icon_button(ui, look, "gearshape", "Settings");
+    let r = icon_button(ui, look, "gearshape", t!("Settings"));
     on(s, r, || {
         Msg::Preference(Preference::Show(s.settings_section()))
     })
@@ -483,23 +488,30 @@ fn header(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
             ui.row().size(look.spacing(4.), 1).children(|_| {});
         }
         pages(ui, s, look);
-        let r = toggle(ui, look, "folder", "Folder actions", s.reading.menu, SOFT);
+        let r = toggle(
+            ui,
+            look,
+            "folder",
+            t!("Folder actions"),
+            s.reading.menu,
+            SOFT,
+        );
         on(s, r, || Msg::Read(Read::Menu));
         if s.reading.menu {
             folder_menu(ui, s, look, t.home(), r.rect())
         }
         command_button(ui, s, look, i);
         if s.can_apply() && s.review.undo.is_some() {
-            let r = icon_button(ui, look, "arrow.counterclockwise", "Undo reject");
+            let r = icon_button(ui, look, "arrow.counterclockwise", t!("Undo reject"));
             on(s, r, || Msg::UndoReject)
         }
         let open = s.terminals.contains(&t.id);
         let tone = if open { ACCENT } else { SOFT };
-        let r = toggle(ui, look, "terminal", "Terminal", open, tone);
+        let r = toggle(ui, look, "terminal", t!("Terminal"), open, tone);
         on(s, r, || Msg::Terminal);
         let open = s.review.open;
         let tone = if open { ACCENT } else { SOFT };
-        let r = toggle(ui, look, "plusminus", "Changes", open, tone);
+        let r = toggle(ui, look, "plusminus", t!("Changes"), open, tone);
         on(s, r, || Msg::Changes);
     });
 }
@@ -527,23 +539,27 @@ fn folder_menu(ui: &mut Ui<'_>, s: &State, look: &Look, home: &str, at: cpui::Re
         for (mark, label, msg, keys) in [
             (
                 "square.and.pencil",
-                "Open in Editor",
+                mark!("Open in Editor"),
                 Read::Open(Destination::Editor),
                 editor.as_str(),
             ),
             (
                 "terminal",
-                "Open in Terminal",
+                mark!("Open in Terminal"),
                 Read::Open(Destination::Terminal),
                 "",
             ),
             ("folder", crate::REVEAL, Read::Open(Destination::Finder), ""),
-            ("doc.on.doc", "Copy path", Read::Path, ""),
+            ("doc.on.doc", mark!("Copy path"), Read::Path, ""),
         ] {
-            let r = ui.key(label, |ui| menu_line(ui, look, mark, label, keys));
+            if matches!(msg, Read::Open(Destination::Editor)) && s.settings.prefs.editor.is_empty()
+            {
+                continue;
+            }
+            let r = ui.key(label, |ui| menu_line(ui, look, mark, tr(label), keys));
             on(s, r, || Msg::Read(msg))
         }
-        let r = menu_line(ui, look, "gearshape", "Project settings", "");
+        let r = menu_line(ui, look, "gearshape", t!("Project settings"), "");
         on(s, r, || Msg::Project(ProjectMsg::Open(home.into())))
     })
 }
@@ -587,7 +603,7 @@ fn find_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
             .center()
             .children(|ui| {
                 let r = panel(ui, look, 1.)
-                    .children(|ui| icon_button(ui, look, "arrow.down", "Jump to end"));
+                    .children(|ui| icon_button(ui, look, "arrow.down", t!("Jump to end")));
                 on(s, r, || Msg::Read(Read::End))
             });
     }
@@ -605,7 +621,7 @@ fn find_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 .w(332)
                 .pl(12)
                 .children(|ui| {
-                    let r = field(ui, look, "Find in thread", &f.field, |text| {
+                    let r = field(ui, look, t!("Find in thread"), &f.field, |text| {
                         s.send(Msg::Read(Read::Query(text)))
                     });
                     claim(ui, s, &r, Focus::Menu("find"));
@@ -618,15 +634,15 @@ fn find_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     }
                     let count = match (f.field.is_empty(), f.count) {
                         (true, _) => String::new(),
-                        (_, 0) => "0 of 0".into(),
-                        (_, n) => format!("{} of {n}", f.current + 1),
+                        (_, 0) => t!("{at} of {n}", at = 0, n = 0),
+                        (_, n) => t!("{at} of {n}", at = f.current + 1, n),
                     };
                     digits(ui, look, &count, 13., Face::Regular, SOFT);
-                    let r = icon_button(ui, look, "chevron.up", "Previous match");
+                    let r = icon_button(ui, look, "chevron.up", t!("Previous match"));
                     on(s, r, || Msg::Read(Read::Move(true)));
-                    let r = icon_button(ui, look, "chevron.down", "Next match");
+                    let r = icon_button(ui, look, "chevron.down", t!("Next match"));
                     on(s, r, || Msg::Read(Read::Move(false)));
-                    let r = icon_button(ui, look, "xmark", "Close find");
+                    let r = icon_button(ui, look, "xmark", t!("Close find"));
                     on(s, r, || Msg::Read(Read::Close))
                 });
         });
@@ -641,7 +657,7 @@ fn trust_dialog(ui: &mut Ui<'_>, s: &State, look: &Look, repository: &nimbeam_co
         ui.clear_focus()
     }
     // The second click of a double click belongs to the dialog before this one.
-    if veil(ui, look, "Close dialog").clicks() == 1 || ui.take_key(Key::Escape) {
+    if veil(ui, look, t!("Close dialog")).clicks() == 1 || ui.take_key(Key::Escape) {
         s.send(Msg::Dismiss)
     }
     popup(ui, look, (w - width) / 2., h / 4., width, false, |ui| {
@@ -649,7 +665,7 @@ fn trust_dialog(ui: &mut Ui<'_>, s: &State, look: &Look, repository: &nimbeam_co
             caption(
                 ui,
                 look,
-                &format!("Trust {}?", folder_name(&repository.root)),
+                &t!("Trust {folder}?", folder = folder_name(&repository.root)),
                 14.,
                 Face::Semibold,
                 INK,
@@ -661,7 +677,7 @@ fn trust_dialog(ui: &mut Ui<'_>, s: &State, look: &Look, repository: &nimbeam_co
             ink(
                 ui,
                 look,
-                "Its settings or hooks start programs during Git operations:",
+                t!("Its settings or hooks start programs during Git operations:"),
                 13.,
                 Face::Regular,
                 SOFT,
@@ -680,10 +696,10 @@ fn trust_dialog(ui: &mut Ui<'_>, s: &State, look: &Look, repository: &nimbeam_co
                     });
                 });
             ui.row().w_fill().justify_end().gap(8).children(|ui| {
-                if chip(ui, look, "Cancel", |_| {}).clicks() == 1 {
+                if chip(ui, look, t!("Cancel"), |_| {}).clicks() == 1 {
                     s.send(Msg::Dismiss)
                 }
-                if main_button(ui, look, "Trust", INK).clicks() == 1 {
+                if main_button(ui, look, t!("Trust"), INK).clicks() == 1 {
                     s.send(Msg::Git(GitMsg::Trust))
                 }
             });

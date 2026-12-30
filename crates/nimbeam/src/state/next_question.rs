@@ -31,7 +31,7 @@ pub fn next_question(s: &mut State) {
     }
     let Some(q) = first else {
         s.timeline.close();
-        s.notice = "No other questions waiting.".into();
+        s.notice = t!("No other questions waiting.").into();
         return;
     };
     let id = q.seat.thread;

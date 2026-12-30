@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::valid_token;
+use nimbeam_locale::t;
 
 pub fn wipe(bytes: &mut Vec<u8>) {
     bytes.fill(0);
@@ -162,14 +163,8 @@ fn key_target(s: &State) -> &'static str {
         _ => "field",
     }
 }
-pub fn poll_keys(
-    s: &mut State,
-    running: &mut Option<Worker<KeyWork>>,
-    ui: &cpui::Ui<'_>,
-    notify: &Notify,
-) {
-    let open = s.key_popup();
-    if !open {
+pub fn paste_key(s: &mut State, ui: &cpui::Ui<'_>) {
+    if !s.key_popup() {
         s.keys.dismiss()
     }
     if std::mem::take(&mut s.keys.paste) {
@@ -178,9 +173,13 @@ pub fn poll_keys(
             key_text(s, &bytes);
             wipe(&mut bytes)
         } else {
-            s.notice = "Could not paste the API key.".into()
+            s.notice = t!("Could not paste the API key.").into()
         }
     }
+}
+/// Takes in what the credential store answered and starts the next access.
+pub fn poll_keys(s: &mut State, running: &mut Option<Worker<KeyWork>>, notify: &Notify) {
+    let open = s.key_popup();
     if let Some(worker) = running {
         let work = match worker.result() {
             Ok(v) => v,

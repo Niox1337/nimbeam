@@ -2,6 +2,7 @@ use super::{palettes::*, theme::*, widgets::*};
 use crate::{Shelf, Sight};
 use cpui::Ui;
 use nimbeam_core::Media;
+use nimbeam_locale::t;
 
 /// Draws a picture or a frame of a video, or a card with the name of any other file.
 /// Tells whether it was clicked.
@@ -28,7 +29,7 @@ pub fn draw_media(
         Sight::Picture(_, (_, h)) | Sight::Loading((_, h)) => h,
         Sight::Missing => 34.,
     };
-    let label = format!("Open {name}");
+    let label = t!("Open {name}", name);
     let line = look.color(LINE);
     // The frame lies on a row of the full width, so that it never widens the conversation.
     let row = ui.row().w_fill().h(height);
@@ -84,7 +85,7 @@ impl<'a> super::feed::Sheet<'a, '_> {
         row: usize,
     ) -> Option<&'a str> {
         use super::{markdown::Kind, reply::render_row};
-        use crate::{ActivityMsg, Export, Msg};
+        use crate::{ActivityMsg, Msg};
         let reply = self.texts[at].reply();
         let Kind::Media(kind, link) = &reply.blocks[row].kind else {
             return None;
@@ -110,12 +111,12 @@ impl<'a> super::feed::Sheet<'a, '_> {
                 }
             };
             let save = match kind {
-                Media::Picture => "Save picture",
-                Media::Video => "Save video",
-                Media::Audio => "Save audio",
+                Media::Picture => t!("Save picture"),
+                Media::Video => t!("Save video"),
+                Media::Audio => t!("Save audio"),
             };
             let buttons = [
-                ("doc.on.doc", "Copy picture"),
+                ("doc.on.doc", t!("Copy picture")),
                 ("square.and.arrow.down", save),
             ];
             let start = usize::from(picture.is_none());
@@ -142,18 +143,9 @@ impl<'a> super::feed::Sheet<'a, '_> {
                 } else {
                     self.s.send(Msg::Activity(ActivityMsg::MediaError))
                 }
-            } else if let Some(file) = if link.starts_with("data:") {
-                nimbeam_core::media_file(&self.t.folder, link)
             } else {
-                nimbeam_core::media_path(&self.t.folder, link)
-            } && let Some(bytes) = nimbeam_core::read_media(&file)
-            {
-                self.s.send(Msg::Export(Export {
-                    name: crate::folder_name(&file).into(),
-                    bytes,
-                }))
-            } else {
-                self.s.send(Msg::Activity(ActivityMsg::MediaError))
+                let folder = self.t.folder.clone();
+                self.s.send(Msg::SaveMedia(folder, link.clone()))
             }
             None
         });

@@ -10,6 +10,8 @@ pub struct Match {
 pub struct Hit {
     pub id: u64,
     pub title: String,
+    /// The English name of an action.
+    pub name: String,
     pub folder: String,
     pub found: Match,
     pub mark: &'static str,
@@ -41,9 +43,9 @@ pub fn visit(h: &Hit) -> Msg {
         return Msg::Open(h.id);
     }
     Msg::Commands(if let Some(id) = h.target {
-        CommandMsg::Thread(id, h.title.clone())
+        CommandMsg::Thread(id, h.name.clone())
     } else {
-        CommandMsg::Run(h.title.clone())
+        CommandMsg::Run(h.name.clone())
     })
 }
 pub enum SearchMsg {
@@ -60,7 +62,6 @@ pub struct Search {
     pub filters: Vec<Filter>,
     pub shown: Vec<Filter>,
     pub filtered: Vec<u64>,
-    pub scroll: f32,
     pub field: String,
     pub hits: Vec<Hit>,
     pub selected: usize,
@@ -183,8 +184,8 @@ pub fn begin_search(s: &mut State) {
                         item.msg,
                         Msg::New | Msg::Timeline(TimelineMsg::Question | TimelineMsg::Prompts)
                     )
-                    && item.title != "Settings"
-                    && item.title != context
+                    && item.name != "Settings"
+                    && item.name != context
                 {
                     continue;
                 }
@@ -193,13 +194,14 @@ pub fn begin_search(s: &mut State) {
                 continue;
             };
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            item.title.hash(&mut hasher);
+            item.name.hash(&mut hasher);
             top(
                 &mut q.actions,
                 Hit {
                     id: hasher.finish(),
-                    folder: shortcut(s, &item.title),
+                    folder: shortcut(s, &item.name),
                     title: item.title,
+                    name: item.name,
                     mark: item.mark,
                     found,
                     target: s.current,

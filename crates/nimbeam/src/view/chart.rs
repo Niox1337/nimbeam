@@ -4,6 +4,7 @@ use super::{
     theme::{Face, Look},
 };
 use cpui::{Date, Font, Key, Painter, Rect, Sizing, Ui};
+use nimbeam_locale::t;
 use std::cell::{Cell, RefCell};
 
 fn sign(s: &str) -> (&str, f64) {
@@ -283,7 +284,11 @@ impl Chart {
                 .items_center()
                 .children(|ui| {
                     let name = if self.series.len() == 1 {
-                        format!("{} by {}", rows[0].cells[self.series[0].column].text, title)
+                        t!(
+                            "{name} by {title}",
+                            name = rows[0].cells[self.series[0].column].text,
+                            title
+                        )
                     } else {
                         title.clone()
                     };
@@ -444,7 +449,10 @@ impl Chart {
         let height = pitch * self.series.len() as f32;
         let pointer = ui.pointer();
         let selected = self.cursor.get().min(last);
-        let mut name = format!("Line chart by {}", rows[0].cells[self.label].text);
+        let mut name = t!(
+            "Line chart by {title}",
+            title = rows[0].cells[self.label].text
+        );
         let mut value = label(selected).clone();
         for s in &self.series {
             name.push_str(&format!(", {}", rows[0].cells[s.column].text));

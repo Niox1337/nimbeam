@@ -10,6 +10,7 @@ use super::{
 use crate::*;
 use cpui::{Color, Shortcut, Sizing, Ui};
 use nimbeam_core::{Answer, FormAction, Question};
+use nimbeam_locale::t;
 
 /// The changes a request shows, with the text they were read from.
 #[derive(Default)]
@@ -150,22 +151,23 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
     let head = ui.row().w_fill().h(42).px(12).gap(8).items_center();
     head.children(|ui| {
         face(ui, s, look, q.seat.agent, 18.);
+        let tool = asked_tool(&q.ask);
         let label = if script.is_some() && asked.marked {
-            format!("{}, review the underlined command parts", q.ask.tool)
+            t!("{tool}, review the underlined command parts", tool)
         } else {
-            q.ask.tool.clone()
+            tool.to_owned()
         };
-        caption(ui, look, &q.ask.tool, 13., Face::Medium, INK).aria_label(label);
+        caption(ui, look, tool, 13., Face::Medium, INK).aria_label(label);
         if script.is_some() && asked.marked {
             let (_, r) = ui.row().size(20, 20).center().children_with_response(|ui| {
                 symbol(ui, look, "exclamationmark.circle.fill", 14., WAIT)
             });
-            hint_label(ui, look, &r, "Review the underlined command parts", "");
+            hint_label(ui, look, &r, t!("Review the underlined command parts"), "");
         } else {
             halo(ui, look, WAIT);
         }
         if q.changed_ns.is_some() {
-            caption(ui, look, "Changed", 12., Face::Medium, WAIT);
+            caption(ui, look, t!("Changed"), 12., Face::Medium, WAIT);
         }
         ui.row()
             .w(Sizing::FILL)
@@ -239,7 +241,7 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
         } else if confirmation == scope {
             scope.clone()
         } else {
-            format!("Always: {scope}")
+            t!("Always: {scope}", scope)
         };
         let tone = if q.confirming { INK } else { FAINT };
         ui.scroll().w_fill().max_h(62).px(12).pb(8).children(|ui| {
@@ -256,7 +258,7 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
     if !q.ask.permits.is_empty() {
         foot.flex_wrap().children(|ui| {
             if !(q.ask.permits.iter()).any(|p| p.kind.starts_with("reject")) {
-                let r = answer_button(ui, look, "", "Deny", false);
+                let r = answer_button(ui, look, "", t!("Deny"), false);
                 on(s, r, || answer(Answer::Deny))
             }
             for (k, permit) in q.ask.permits.iter().enumerate() {
@@ -277,22 +279,22 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
     foot.children(|ui| {
         if q.confirming {
             if q.ask.confirmation.is_empty() {
-                let text = "The agent did not say how long this lasts";
+                let text = t!("The agent did not say how long this lasts");
                 caption(ui, look, text, 12., Face::Regular, INK).w_fill();
             }
-            let r = answer_button(ui, look, "", "Back", false);
+            let r = answer_button(ui, look, "", t!("Back"), false);
             on(s, r, || confirm(false));
-            let r = answer_button(ui, look, "", "Always allow", true);
+            let r = answer_button(ui, look, "", t!("Always allow"), true);
             on(s, r, || answer(Answer::Always));
             return;
         }
-        let r = answer_button(ui, look, "deny", "Deny", false);
+        let r = answer_button(ui, look, "deny", t!("Deny"), false);
         on(s, r, || answer(Answer::Deny));
         if !q.ask.rules.is_empty() {
-            let r = answer_button(ui, look, "", "Always allow", false);
+            let r = answer_button(ui, look, "", t!("Always allow"), false);
             on(s, r, || confirm(true))
         }
-        let r = answer_button(ui, look, "allow", "Allow", true);
+        let r = answer_button(ui, look, "allow", t!("Allow"), true);
         on(s, r, || answer(Answer::Allow))
     })
 }
@@ -308,9 +310,13 @@ fn answer_button(
     let (rest, over, down, tone) = match (main, mark) {
         (true, _) => (INK, INK_HOVER, SOFT, PAPER),
         (_, "deny") => (HOVER, REMOVED, MIST, SOFT),
-        _ => (HOVER, LINE, MIST, INK),
+        _ => (HOVER, look.chosen(), MIST, INK),
     };
-    let keys = look.shortcuts.get(&format!("{label} request"));
+    let keys = look.shortcuts.get(match mark {
+        "allow" => "Allow request",
+        "deny" => "Deny request",
+        _ => "",
+    });
     let keys = keys.map_or("", String::as_str);
     let round = !mark.is_empty() && keys.is_empty();
     let button = ui.row().h(28).gap(6).center().rounded(look.radius(14.));
@@ -355,15 +361,15 @@ fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look) {
         ui.spacer();
         let send = |action| Msg::Activity(ActivityMsg::Send(q.seat, q.ask.id.clone(), action));
         if q.ask.form {
-            let r = answer_button(ui, look, "", "Decline", false);
+            let r = answer_button(ui, look, "", t!("Decline"), false);
             on(s, r, || send(FormAction::Decline));
-            let r = answer_button(ui, look, "", "Cancel", false);
+            let r = answer_button(ui, look, "", t!("Cancel"), false);
             on(s, r, || send(FormAction::Cancel))
         }
         // Without a text field, a single choice is sent as it is made.
         if !q.ask.takes_one_choice() || q.ask.questions[0].custom {
             let ready = q.ask.questions.iter().all(|item| item.ready());
-            let r = answer_button(ui, look, "", "Send", ready);
+            let r = answer_button(ui, look, "", t!("Send"), ready);
             on(s, r, || send(FormAction::Accept))
         }
     })
@@ -410,9 +416,9 @@ fn enquiry(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) {
         return;
     }
     let hint = match item.kind.as_str() {
-        "integer" => "Whole number",
-        "number" => "Number",
-        _ => "Your answer",
+        "integer" => t!("Whole number"),
+        "number" => t!("Number"),
+        _ => t!("Your answer"),
     };
     let line = ui.row().w_fill().h(30).px(4).items_center();
     line.rounded(look.radius(7.))
@@ -441,7 +447,6 @@ fn options(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) -> O
             (HOVER, SOFT)
         };
         let corner = if item.multiple { 6. } else { 10. };
-        let verb = if item.multiple { "Toggle" } else { "Choose" };
         let height = if option.description.is_empty() {
             28.
         } else {
@@ -450,7 +455,12 @@ fn options(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) -> O
         let r = ui.key(k, |ui| {
             let row = menu_item(ui, look, chosen, 6.).w_fill().gap(8).py(4);
             row.children(|ui| {
-                let label = format!("{verb} {} {}", option.label, option.description);
+                let text = format!("{} {}", option.label, option.description);
+                let label = if item.multiple {
+                    t!("Toggle {text}", text)
+                } else {
+                    t!("Choose {text}", text)
+                };
                 let r = action(ui, label.trim_end(), chosen, height);
                 let mark = ui.row().size(20, 20).center().rounded(look.radius(corner));
                 mark.bg(look.color(ground)).children(|ui| {

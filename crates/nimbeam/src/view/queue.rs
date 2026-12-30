@@ -6,6 +6,7 @@ use super::{
 use crate::*;
 use cpui::{Key, Shortcut, Sizing, Ui};
 use nimbeam_core::headline;
+use nimbeam_locale::t;
 
 /// Prompts that wait for the running turn, and timed ones. They can be dragged into another order.
 pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
@@ -75,7 +76,7 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                                         .children(|_| {})
                                 }
                             }
-                            let label = format!("Edit queued prompt: {text}");
+                            let label = t!("Edit queued prompt: {text}", text);
                             action(ui, &label, editing, QUEUE_H)
                         });
                         if !sending && !editing {
@@ -88,8 +89,10 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                             .focus_within(|r| r.opacity(1.))
                             .children(|ui| {
                                 if s.stage.can_steer(t.id, item) {
-                                    let label =
-                                        format!("Steer {}", s.settings.label(item.setup.lead()));
+                                    let label = t!(
+                                        "Steer {name}",
+                                        name = s.settings.label(item.setup.lead())
+                                    );
                                     let r = icon_button(ui, look, "arrow.turn.down.right", &label);
                                     on(s, r, || Msg::Prompt(PromptMsg::Steer(t.id, item.id)))
                                 } else {
@@ -98,7 +101,8 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                                 if sending || editing {
                                     ui.row().size(28, 1).children(|_| {})
                                 } else {
-                                    let r = icon_button(ui, look, "xmark", "Remove queued prompt");
+                                    let r =
+                                        icon_button(ui, look, "xmark", t!("Remove queued prompt"));
                                     on(s, r, || {
                                         Msg::Compose(Writing::Remove(Removal::Queued(item.id)))
                                     })
@@ -199,11 +203,11 @@ pub fn attachments(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         .rounded(look.radius(7.))
                         .bg(look.color(MIST))
                         .hover(|s| s.bg(look.color(HOVER)))
-                        .active(|s| s.bg(look.color(LINE)))
+                        .active(|s| s.bg(look.color(look.chosen())))
                         .children(|ui| {
                             caption(ui, look, folder_name(path), 12., Face::Regular, SOFT);
                             symbol(ui, look, "xmark", 10., SOFT);
-                            action(ui, &format!("Remove attachment: {path}"), false, 24.)
+                            action(ui, &t!("Remove attachment: {path}", path), false, 24.)
                         })
                 });
                 on(s, r, || {
@@ -234,14 +238,14 @@ pub fn revision_tools(ui: &mut Ui<'_>, s: &State, look: &Look, ticket: u64) {
     } else {
         ui.spacer()
     }
-    let r = icon_button(ui, look, "paperclip", "Attach files");
+    let r = icon_button(ui, look, "paperclip", t!("Attach files"));
     on(s, r, || Msg::Compose(Writing::Attach));
     if s.stage.busy(t.id) {
-        let r = icon_button(ui, look, "stop.fill", "Stop");
+        let r = icon_button(ui, look, "stop.fill", t!("Stop"));
         on(s, r, || Msg::Stop)
     }
-    let r = icon_button(ui, look, "xmark", "Cancel edit");
+    let r = icon_button(ui, look, "xmark", t!("Cancel edit"));
     on(s, r, || Msg::Prompt(PromptMsg::Cancel));
-    let r = icon_button(ui, look, "checkmark", "Save queued prompt");
+    let r = icon_button(ui, look, "checkmark", t!("Save queued prompt"));
     on(s, r, || Msg::Send)
 }

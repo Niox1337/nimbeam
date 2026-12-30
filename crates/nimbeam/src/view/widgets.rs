@@ -3,6 +3,7 @@ pub use super::logos::{LOGO, agent_mark};
 use super::palettes::*;
 use super::theme::{CLOSE, Face, Look, PANEL, QUICK, caption, ease_out};
 use cpui::{Align, Color, Container, Edges, Key, Place, Rect, Response, Side, Sizing, Ui};
+use nimbeam_locale::t;
 use std::time::Duration;
 
 pub const MENU_H: f32 = 30.;
@@ -220,7 +221,7 @@ pub fn menu_item<'u, 'a>(
     active: bool,
     inset: f32,
 ) -> Container<'u, 'a> {
-    let line = look.color(LINE);
+    let line = look.color(look.chosen());
     let hover = if active { line } else { look.color(HOVER) };
     ui.row()
         .items_center()
@@ -242,7 +243,7 @@ pub fn action(ui: &mut Ui<'_>, label: &str, on: bool, height: f32) -> Response {
                 .link()
                 .w_fill()
                 .aria_label(label)
-                .when(on, |b| b.aria_value("selected"))
+                .when(on, |b| b.aria_value(t!("selected")))
                 .response()
         })
     })
@@ -343,6 +344,7 @@ pub fn on_off(ui: &mut Ui<'_>, look: &Look, label: &str, mut on: bool) -> Respon
                 .size(30, 18)
                 .rounded(look.radius(9.))
                 .bg(look.color(if on { ACCENT } else { OFF }))
+                .when(!on, |s| s.border(1, look.color(FAINT)))
                 .p(2)
                 .when(on, |s| s.justify_end())
                 .children(|ui| {
@@ -455,11 +457,11 @@ pub(super) fn veil_color(look: &Look) -> Color {
 }
 /// Takes the clicks beside a menu.
 pub fn outside(ui: &mut Ui<'_>) -> bool {
-    cover(ui, 0., Color::hex(0).alpha(0.), "Close menu").clicked() || ui.take_key(Key::Escape)
+    cover(ui, 0., Color::hex(0).alpha(0.), t!("Close menu")).clicked() || ui.take_key(Key::Escape)
 }
 /// Like `outside`, for a dialog.
 pub fn outside_dialog(ui: &mut Ui<'_>, look: &Look) -> bool {
-    veil(ui, look, "Close dialog").clicked() || ui.take_key(Key::Escape)
+    veil(ui, look, t!("Close dialog")).clicked() || ui.take_key(Key::Escape)
 }
 /// Gives a box a ground with a border that fades in as one.
 /// A border below a full ground would shine through it until the fade ends.
@@ -552,6 +554,15 @@ pub fn menu_check(ui: &mut Ui<'_>, look: &Look, on: bool) {
             .size(symbol_box("checkmark", 11.), 1)
             .children(|_| {});
     }
+}
+/// A path in one line, whose folder is cut before its name.
+pub fn path_text(ui: &mut Ui<'_>, look: &Look, path: &str, size: f32) {
+    let parent = path.trim_end_matches(['/', '\\']).rfind(['/', '\\']);
+    let (folder, name) = path.split_at(parent.unwrap_or(0));
+    ui.row().w_fill().min_w(0).children(|ui| {
+        caption(ui, look, folder, size, Face::Mono, INK);
+        caption(ui, look, name, size, Face::Mono, INK).layout_priority(1.);
+    })
 }
 pub fn menu_text(ui: &mut Ui<'_>, look: &Look, name: &str, tone: Tone, face: Face) {
     caption(ui, look, name, 13., face, tone).w_fill();

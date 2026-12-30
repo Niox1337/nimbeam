@@ -10,7 +10,7 @@ pub enum ModeMsg {
 }
 pub fn offered_modes(s: &State, defaults: bool) -> Vec<Mode> {
     let mut modes = vec![Mode::ReadOnly, Mode::Ask];
-    if s.stage.has_auto(s.setup.conductor) {
+    if defaults || s.stage.has_auto(s.setup.conductor) {
         modes.push(Mode::Auto)
     }
     if !defaults && s.stage.allow_bypass {
@@ -19,14 +19,10 @@ pub fn offered_modes(s: &State, defaults: bool) -> Vec<Mode> {
     modes
 }
 pub fn current_mode(s: &State, defaults: bool) -> Mode {
-    s.stage.effective_mode(
-        if defaults {
-            s.settings.prefs.mode.allowed(false)
-        } else {
-            s.setup.mode
-        },
-        s.setup.conductor,
-    )
+    if defaults {
+        return s.settings.prefs.mode.allowed(false);
+    }
+    s.stage.effective_mode(s.setup.mode, s.setup.conductor)
 }
 pub fn update_mode(s: &mut State, action: ModeMsg) {
     if s.in_settings {
@@ -66,6 +62,10 @@ pub fn update_mode(s: &mut State, action: ModeMsg) {
 pub fn allow_bypass(s: &mut State, on: bool) {
     s.settings.prefs.allow_bypass = on;
     s.stage.allow_bypass = on;
+    let bypassed = |t: &nimbeam_core::Thread| t.mode == Mode::Bypass && s.stage.busy(t.id);
+    if !on && s.stage.threads.iter().any(bypassed) {
+        s.notice = t!("Running agents keep Bypass until they finish.").into()
+    }
     if !on && s.setup.mode == Mode::Bypass {
         s.setup.mode = Mode::Ask;
         if s.current.is_none() {

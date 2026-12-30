@@ -1,6 +1,7 @@
 use crate::*;
 use cpui::Rect;
 use nimbeam_core::*;
+use nimbeam_locale::{mark, t, tr};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::mem::take;
 use std::{fs, io};

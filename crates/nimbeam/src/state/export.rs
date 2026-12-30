@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::steps::step_words;
 use std::fmt::Write;
 /// A file that the user chooses a place for.
 pub struct Export {
@@ -26,7 +27,7 @@ pub fn timeline_files(
             }
             forget_draft(s, dir, id)
         } else {
-            s.notice = "The thread could not be deleted.".into()
+            s.notice = t!("The thread could not be deleted.").into()
         }
         return true;
     }
@@ -36,39 +37,46 @@ pub fn timeline_files(
         if !ensure_entries(s, dir, i) {
             return true;
         }
-        match save_file(&format!("Thread {id}.md"), "md") {
+        match save_file(&format!("{}.md", t!("Thread {id}", id)), "md") {
             Ok(Some(path)) => {
                 if atomic_file(&path, markdown_thread(&s.stage.threads[i]).as_bytes(), true)
                     .is_err()
                 {
-                    s.notice = format!("The thread could not be saved to {path}.")
+                    s.notice = t!("The thread could not be saved to {path}.", path)
                 }
             }
             Ok(None) => {}
-            Err(_) => s.notice = "The save dialogue could not be opened.".into(),
+            Err(_) => s.notice = t!("The save dialogue could not be opened.").into(),
         }
         return true;
     }
     false
 }
 pub fn markdown_thread(t: &Thread) -> String {
-    let mut out = format!("# {}\n\nFolder  \n{}\n", t.title, t.folder);
+    let mut out = format!("# {}\n\n{}  \n{}\n", t.title, t!("Folder"), t.folder);
     for e in &t.entries {
         let agent = e.agent.label();
         let _ = match e.kind {
             EntryKind::Prompt if e.from.is_some() => {
-                writeln!(out, "\n## Another thread to {agent}\n\n{}", e.text)
+                let head = t!("Another thread to {agent}", agent);
+                writeln!(out, "\n## {head}\n\n{}", e.text)
             }
-            EntryKind::Prompt => writeln!(out, "\n## You to {agent}\n\n{}", e.text),
-            EntryKind::Reply => writeln!(out, "\n## {agent}\n\n{}", e.text),
-            EntryKind::Fault => writeln!(out, "\n## {agent} error\n\n{}", e.text),
+            EntryKind::Prompt => {
+                let head = t!("You to {agent}", agent);
+                writeln!(out, "\n## {head}\n\n{}", e.text)
+            }
+            EntryKind::Reply => writeln!(out, "\n## {agent}\n\n{}", e.reply()),
+            EntryKind::Fault => {
+                let head = t!("{agent} error", agent);
+                writeln!(out, "\n## {head}\n\n{}", tr(&e.text))
+            }
             EntryKind::Step => writeln!(
                 out,
                 "\n- **{agent}** {}",
-                headline(&e.text, 120).replace(['\n', '\r'], " ")
+                headline(&step_words(&e.text), 120).replace(['\n', '\r'], " ")
             ),
             EntryKind::Score => {
-                let _ = writeln!(out, "\n## {}", e.text);
+                let _ = writeln!(out, "\n## {}", step_words(&e.text));
                 for part in &t.score {
                     let _ = writeln!(
                         out,
@@ -78,7 +86,11 @@ pub fn markdown_thread(t: &Thread) -> String {
                         part.prompt
                     );
                     if !part.result.is_empty() {
-                        let _ = writeln!(out, "\n{}", part.result);
+                        let result = match part.status {
+                            PartStatus::Failed => tr(&part.result),
+                            _ => &part.result,
+                        };
+                        let _ = writeln!(out, "\n{result}");
                     }
                 }
                 Ok(())
@@ -103,7 +115,9 @@ pub fn atomic_file(path: &str, bytes: &[u8], replace: bool) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut f = options.write(true).create_new(true).open(&tmp)?;
-    let result = f.write_all(bytes).and_then(|()| f.sync_all());
+    let result = f
+        .write_all(bytes)
+        .and_then(|()| nimbeam_core::flush_file(&f));
     drop(f);
     let result = result.and_then(|()| {
         if replace {

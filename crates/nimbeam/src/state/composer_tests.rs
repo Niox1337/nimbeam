@@ -18,9 +18,10 @@ fn switching_and_restarting_keep_each_draft_with_its_own_files() -> Result {
     s.update(Msg::Open(7));
     assert!(!s.composer.has_prompt());
     s.composer.show("old");
-    s.composer.add_files(["/two".into()]);
     keep_drafts(&mut s, dir, 1, false);
     assert!(!std::path::Path::new(&format!("{}/drafts.json", temp.0)).exists());
+    keep_drafts(&mut s, dir, 1_000_000_001, false);
+    s.composer.add_files(["/two".into()]);
     keep_drafts(&mut s, dir, 2, true);
     let mut next = State::default();
     read_drafts(&mut next, dir);

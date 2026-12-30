@@ -1,6 +1,7 @@
 use crate::*;
 use cpui::{Bitmap, FileDialog, FileDialogOutcome, Ui};
-use nimbeam_core::{ENSEMBLE, Pictures};
+use nimbeam_core::{ENSEMBLE, Pictures, flush_file};
+use nimbeam_locale::t;
 use std::{
     fs,
     io::Write,
@@ -83,7 +84,8 @@ fn copy_picture(data: &str, path: &str, bytes: &[u8], use_for: PictureUse) -> Op
         opts.mode(0o600);
     }
     let mut file = opts.open(&target).ok()?;
-    if file.write_all(bytes).and_then(|_| file.sync_all()).is_err() {
+    let written = file.write_all(bytes);
+    if written.and_then(|()| flush_file(&file)).is_err() {
         drop(file);
         let _ = fs::remove_file(target);
         return None;
@@ -333,7 +335,7 @@ pub fn finish_picture(s: &mut State, work: PictureWork, scale: f32) {
     let use_for = work.spec.use_for;
     if let Some(old) = work.original {
         if work.pixels.is_empty() {
-            s.notice = "Could not import the picture.".into();
+            s.notice = t!("Could not import the picture.").into();
             return;
         }
         let p = &mut s.settings.pictures;
@@ -359,7 +361,7 @@ pub fn finish_picture(s: &mut State, work: PictureWork, scale: f32) {
         .loaded
         .retain(|item| item.spec.use_for != use_for);
     if image.is_none() {
-        s.notice = "Could not open a picture.".into()
+        s.notice = t!("Could not open a picture.").into()
     }
     s.pictures.loaded.push(LoadedPicture {
         spec: work.spec,
@@ -397,7 +399,7 @@ pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify
         match worker.result() {
             Ok(work) => finish_picture(s, work, scale),
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => s.notice = "Could not open a picture.".into(),
+            Err(_) => s.notice = t!("Could not open a picture.").into(),
         }
         job.running = None;
         s.pictures.busy = false
@@ -414,8 +416,8 @@ pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify
         ui.show_file_dialog(
             "pictures",
             FileDialog::open_file()
-                .title("Choose")
-                .filter("Pictures", &known),
+                .title(t!("Choose"))
+                .filter(t!("Pictures"), &known),
         )
     }
     let mut next = None;
@@ -430,7 +432,7 @@ pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify
                 }
             }
             FileDialogOutcome::Unavailable => {
-                s.notice = "Could not open the picture picker.".into()
+                s.notice = t!("Could not open the picture picker.").into()
             }
             _ => {}
         }
@@ -470,6 +472,6 @@ pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify
             job.running = Some(worker);
             s.pictures.busy = true
         }
-        Err(_) => s.notice = "Could not open a picture.".into(),
+        Err(_) => s.notice = t!("Could not open a picture.").into(),
     }
 }

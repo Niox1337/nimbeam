@@ -50,15 +50,15 @@ pub fn attach_files(s: &mut State, dir: &str, input: Attachment) {
                 {
                     absolute.push(file)
                 } else {
-                    s.notice = format!("Could not attach {path}.")
+                    s.notice = t!("Could not attach {path}.", path)
                 }
             }
             s.composer.add_files(absolute)
         }
-        Attachment::FilesFailed => s.notice = "Could not read the files.".into(),
+        Attachment::FilesFailed => s.notice = t!("Could not read the files.").into(),
         Attachment::Png(png) if !choose => match store_image(dir, &png, s.now_ms) {
             Ok(path) => s.composer.add_files([path]),
-            Err(_) => s.notice = "The pasted image could not be saved.".into(),
+            Err(_) => s.notice = t!("The pasted image could not be saved.").into(),
         },
         Attachment::Text(text) if !choose && !text.is_empty() => {
             s.composer.insert(&text);

@@ -55,7 +55,7 @@ pub fn keep_commands(s: &mut State, dir: &str) {
             .iter()
             .any(|l| l.matches(s.setup.conductor, &s.setup.folder));
     if !s.stage.commands.keep(dir, updates) {
-        s.notice = "Commands could not be saved.".into()
+        s.notice = t!("Commands could not be saved.").into()
     }
     if refresh {
         s.composer.dismiss();

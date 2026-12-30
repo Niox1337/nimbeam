@@ -86,7 +86,7 @@ pub fn spinner(ui: &mut Ui<'_>, look: &Look, size: f32, tone: Tone, label: &str)
 }
 fn picture_opacity(s: &State) -> f32 {
     let p = &s.settings.pictures;
-    if s.in_settings && p.background_area != "window" || s.background(s.is_dark()).is_none() {
+    if s.background(s.is_dark()).is_none() {
         return 0.;
     }
     p.opacity() as f32
@@ -99,7 +99,8 @@ pub fn sidebar_paper(s: &State, look: &Look) -> Color {
     if s.settings.pictures.background_area != "window" {
         return mist;
     }
-    mist.alpha(mist.a * (1. - picture_opacity(s).min(text_opacity(look))))
+    let most = if look.dark { 0.08 } else { 0.2 };
+    mist.alpha(mist.a * (1. - picture_opacity(s).min(most)))
 }
 /// A second sheet of paper behind text when the picture is strong.
 pub fn picture_paper(s: &State, look: &Look) -> Option<Color> {
@@ -353,7 +354,12 @@ pub fn digits<'u, 'a>(
 }
 /// Takes a key bound in one of the smaller scopes.
 pub fn pressed(ui: &mut Ui<'_>, s: &State, id: &str) -> bool {
+    // A focused field claims Enter for itself, and an input method uses it to end a composition.
+    let field = id.starts_with("field_");
+    if field && !ui.input().preedit.is_empty() {
+        return false;
+    }
     let keys: Vec<cpui::Shortcut> = ui.input().shortcuts.clone();
     keys.into_iter()
-        .any(|key| scoped_key(s, id, key, false) && ui.shortcut_pressed(key))
+        .any(|key| scoped_key(s, id, key, false) && (field || ui.shortcut_pressed(key)))
 }

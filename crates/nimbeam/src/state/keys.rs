@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::{Agent, Member, prepare_codex_account, valid_token};
+use nimbeam_locale::t;
 pub enum KeyMsg {
     Open,
     Type(Vec<u8>),
@@ -66,7 +67,7 @@ pub fn key_text(s: &mut State, text: &[u8]) {
     }
     if !valid_token(text) || s.keys.input.len() + text.len() > 4096 {
         wipe(&mut s.keys.input);
-        s.notice = "Invalid API key.".into();
+        s.notice = t!("Invalid API key.").into();
         return;
     }
     if s.keys.input.is_empty() {
@@ -111,7 +112,7 @@ pub fn update_keys(s: &mut State, msg: KeyMsg) {
                 return;
             }
             if s.keys.input.is_empty() {
-                s.notice = "Enter an API key.".into();
+                s.notice = t!("Enter an API key.").into();
                 return;
             }
             s.keys.action = Some(KeyAction::Save)
@@ -139,20 +140,20 @@ pub fn finish_key(s: &mut State, mut work: KeyWork) {
             s.keys.status = KeyStatus::Unavailable
         }
         s.notice = match err {
-            CredentialError::InvalidSecret => "Invalid API key.",
-            CredentialError::AccessDenied => "Credential store locked or access denied.",
+            CredentialError::InvalidSecret => t!("Invalid API key."),
+            CredentialError::AccessDenied => t!("Credential store locked or access denied."),
             CredentialError::Unsupported => {
                 if cfg!(target_os = "linux") {
-                    "libsecret is unavailable."
+                    t!("libsecret is unavailable.")
                 } else {
-                    "Credential store unavailable."
+                    t!("Credential store unavailable.")
                 }
             }
             _ => {
                 if cfg!(target_os = "linux") {
-                    "Secret Service unavailable or locked."
+                    t!("Secret Service unavailable or locked.")
                 } else {
-                    "Could not access the credential store."
+                    t!("Could not access the credential store.")
                 }
             }
         }
@@ -190,6 +191,6 @@ pub fn prepare_account(s: &mut State) {
         s.settings.accounts.retain(|a| a.id != id);
         s.naming = None;
         s.offer();
-        s.notice = "Could not prepare secure sign-in for Codex.".into()
+        s.notice = t!("Could not prepare secure sign-in for Codex.").into()
     }
 }

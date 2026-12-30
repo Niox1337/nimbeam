@@ -82,6 +82,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
     <key>CFBundleName</key><string>Nimbeam</string>
     <key>CFBundleDisplayName</key><string>Nimbeam</string>
     <key>CFBundleIdentifier</key><string>dev.nimbeam.app</string>
@@ -90,6 +92,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>
+    <key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>Nimbeam connects to your SSH hosts and paired phones.</string>
@@ -97,6 +100,12 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>NSSpeechRecognitionUsageDescription</key><string>Nimbeam turns the prompt you speak into text.</string>
 </dict>
 </plist>
+EOF
+mkdir "$app/Contents/Resources/zh-Hans.lproj"
+cat > "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<EOF
+NSLocalNetworkUsageDescription = "Nimbeam 需要连接你的 SSH 主机和已配对的手机。";
+NSMicrophoneUsageDescription = "Nimbeam 会在你口述提示词时使用麦克风。";
+NSSpeechRecognitionUsageDescription = "Nimbeam 会把你口述的提示词转成文字。";
 EOF
 codesign --force --sign - "$app"
 echo "$app"

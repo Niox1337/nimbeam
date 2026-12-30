@@ -6,6 +6,7 @@ use super::{
 use crate::*;
 use cpui::{Key, Ui};
 use nimbeam_core::News;
+use nimbeam_locale::{mark, t, tr};
 use std::time::Duration;
 
 const SEARCH_HEADING: f32 = 26.;
@@ -22,13 +23,13 @@ pub(super) fn store<T: Default + 'static>(ui: &mut Ui<'_>, key: &str, value: T) 
 
 fn hit_group(hit: &Hit) -> &'static str {
     if hit.prompt.is_some() {
-        "Prompts"
+        mark!("Prompts")
     } else if !hit.mark.is_empty() {
-        "Actions"
+        mark!("Actions")
     } else if hit.excerpt.is_empty() {
-        "Threads"
+        mark!("Threads")
     } else {
-        "In conversations"
+        mark!("In conversations")
     }
 }
 
@@ -52,7 +53,7 @@ fn has_heading(q: &Search, i: usize) -> bool {
 /// Draws the search and prompt-jump palette over the window.
 pub fn search_box(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let q = &s.timeline.search;
-    sheet(ui, s, look, "Close search", |ui, width, room| {
+    sheet(ui, s, look, t!("Close search"), |ui, width, room| {
         search_field(ui, s, look, room);
         if q.hits.is_empty() && q.pending {
             return;
@@ -112,9 +113,9 @@ fn search_field(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
     let q = &s.timeline.search;
     let visited = search_keys(ui, s, q, room);
     let hint = if q.prompts.is_some() {
-        "Jump to prompt"
+        t!("Jump to prompt")
     } else {
-        "Search threads and actions"
+        t!("Search threads and actions")
     };
     ui.row()
         .w_fill()
@@ -144,16 +145,16 @@ fn search_field(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
             store(ui, "search_caret", caret);
 
             if pending_spinner(ui, q.pending) {
-                spinner(ui, look, 12., SOFT, "Searching");
+                spinner(ui, look, 12., SOFT, t!("Searching"));
             } else {
                 ui.row().size(12, 12).children(|_| {});
             }
             if q.prompts.is_none() {
                 ui.row().w(84).items_center().children(|ui| {
                     for (f, mark, label) in [
-                        (Filter::Running, "play.fill", "Running"),
-                        (Filter::Waiting, "pause.circle", "Waiting"),
-                        (Filter::Failed, "exclamationmark.circle.fill", "Failed"),
+                        (Filter::Running, "play.fill", t!("Running")),
+                        (Filter::Waiting, "pause.circle", t!("Waiting")),
+                        (Filter::Failed, "exclamationmark.circle.fill", t!("Failed")),
                     ] {
                         if q.shown.contains(&f) {
                             let active = q.filters.contains(&f);
@@ -234,7 +235,7 @@ fn search_results(ui: &mut Ui<'_>, s: &State, look: &Look, width: f32, room: f32
                         .px(8)
                         .items_center()
                         .children(|ui| {
-                            caption(ui, look, name, 12., Face::Semibold, SOFT)
+                            caption(ui, look, tr(name), 12., Face::Semibold, SOFT)
                                 .w_fill()
                                 .aria_role(cpui::accesskit::Role::Heading);
                         });
@@ -285,7 +286,7 @@ fn search_row(
         + if time_w > 0. { time_w + 8. } else { 0. }
         + if hit.news.is_some() { 24. } else { 0. };
     let room = (width - 56. - used).max(24.);
-    let hover = look.color(LINE);
+    let hover = look.color(look.chosen());
     let bg = hover.alpha(if selected { hover.a } else { 0. });
 
     let (_, row_r) = ui
@@ -421,20 +422,20 @@ fn search_page(q: &Search, room: f32, down: bool) -> usize {
 
 pub(super) fn thread_age(now: u64, id: u64) -> String {
     match now.saturating_sub(id) / 60_000 {
-        0 => "now".into(),
-        m if m < 60 => format!("{m}m"),
-        m if m < 1440 => format!("{}h", m / 60),
-        m => format!("{}d", m / 1440),
+        0 => t!("now").into(),
+        m if m < 60 => t!("{minutes}m", minutes = m),
+        m if m < 1440 => t!("{hours}h", hours = m / 60),
+        m => t!("{days}d", days = m / 1440),
     }
 }
 
 pub(super) fn search_news(news: Option<News>) -> (Tone, &'static str) {
     match news {
-        Some(News::Asks) => (WAIT, "Waiting for an answer"),
-        Some(News::Failed) => (FAULT, "Failed"),
-        Some(News::Finished) => (DONE, "Finished"),
-        Some(News::Ready) => (DONE, "Score ready"),
-        Some(News::Unread) => (ACCENT, "Unread"),
+        Some(News::Asks) => (WAIT, t!("Waiting for an answer")),
+        Some(News::Failed) => (FAULT, t!("Failed")),
+        Some(News::Finished) => (DONE, t!("Finished")),
+        Some(News::Ready) => (DONE, t!("Score ready")),
+        Some(News::Unread) => (ACCENT, t!("Unread")),
         None => (SOFT, ""),
     }
 }
@@ -442,9 +443,9 @@ pub(super) fn search_news(news: Option<News>) -> (Tone, &'static str) {
 fn search_label(q: &Search, i: usize) -> String {
     if q.hits.is_empty() {
         return if q.prompts.is_some() && q.query.is_empty() {
-            "No prompts".into()
+            t!("No prompts").into()
         } else {
-            format!("No results for “{}”", q.field.trim())
+            t!("No results for “{query}”", query = q.field.trim())
         };
     }
     let hit = &q.hits[i];
@@ -463,11 +464,11 @@ fn search_label(q: &Search, i: usize) -> String {
     if !hit.excerpt.is_empty() {
         parts.push(hit.excerpt.clone());
     }
-    parts.push(hit_group(hit).into());
+    parts.push(tr(hit_group(hit)).into());
     parts.push(if q.hits.len() == 1 {
-        "1 result".into()
+        t!("1 result").into()
     } else {
-        format!("{} of {} results", i + 1, q.hits.len())
+        t!("{at} of {n} results", at = i + 1, n = q.hits.len())
     });
     parts.join(", ")
 }

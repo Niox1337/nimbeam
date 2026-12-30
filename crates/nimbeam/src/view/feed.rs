@@ -3,7 +3,7 @@ pub(super) mod console;
 use super::{
     markdown::{Kind, MarkdownCache, Shown, Source, Text, read_all},
     question::Asked,
-    reply::{piece_at, pieces, render_row},
+    reply::{GROUP, piece_at, pieces, render_row},
     review::collect_comments,
     score::score_card,
     steps::{group_row, step_row},
@@ -17,7 +17,8 @@ use crate::{
 };
 use console::{Detail, Step, expand_id};
 use cpui::{Response, Ui};
-use nimbeam_core::{Entry, EntryKind, Part, Phase, Thread, Tool, ToolLog};
+use nimbeam_core::{Entry, EntryKind, Part, PartStatus, Phase, Thread, Tool, ToolLog};
+use nimbeam_locale::{t, tr};
 use std::{collections::HashMap, ops::Range};
 
 /// What the transcript of the open thread keeps between two passes.
@@ -67,7 +68,9 @@ pub enum Row {
     Head(usize),
     /// A row of the reply at the first position.
     Text(u32, u32, Option<(f32, u32)>),
-    Prompt(usize, usize),
+    /// Lines of the prompt at the first position with the text at the second, the part of a long
+    /// line, and whether the prompt ends here.
+    Prompt(usize, usize, Range<usize>, Option<(f32, u32)>, bool),
     Restored(usize),
     Fault(usize),
     /// The button that goes on with an interrupted run.
@@ -79,8 +82,8 @@ pub enum Row {
 impl Row {
     fn entry(&self) -> Option<usize> {
         match self {
-            Row::Head(e) | Row::Prompt(e, _) | Row::Restored(e) | Row::Fault(e) => Some(*e),
-            Row::Step(e, ..) => Some(*e),
+            Row::Head(e) | Row::Restored(e) | Row::Fault(e) => Some(*e),
+            Row::Prompt(e, ..) | Row::Step(e, ..) => Some(*e),
             _ => None,
         }
     }
@@ -89,6 +92,9 @@ impl Row {
 const PARTS: u64 = 1 << 24;
 const PART: u64 = 1 << 40;
 const DETAIL: u64 = 1 << 41;
+/// The most room for the text of a prompt, and the room beside it.
+const BUBBLE: f32 = 532.;
+const BESIDE: f32 = 90. + 28.;
 
 /// The identifier of a step or a group of steps that can be opened.
 pub fn fold_id(thread: u64, first: usize, group: bool) -> u64 {
@@ -128,7 +134,7 @@ impl Feed {
                 }
                 EntryKind::Prompt | EntryKind::Fault => {
                     self.plain(id, item.rev ^ files.generation << 32, || {
-                        Shown::lines(id, &item.text)
+                        Shown::lines(id, entry_text(item), item.kind == EntryKind::Prompt)
                     })
                 }
                 EntryKind::Step => {
@@ -229,8 +235,18 @@ impl Feed {
 fn part_text(part: &Part) -> &str {
     if part.result.is_empty() {
         &part.prompt
+    } else if part.status == PartStatus::Failed {
+        tr(&part.result)
     } else {
         &part.result
+    }
+}
+/// The text of a prompt or a fault. Some faults are kept in English.
+fn entry_text(item: &Entry) -> &str {
+    if item.kind == EntryKind::Fault {
+        tr(&item.text)
+    } else {
+        &item.text
     }
 }
 pub(crate) fn has_detail(call: &Tool) -> bool {
@@ -241,7 +257,7 @@ pub(crate) fn has_detail(call: &Tool) -> bool {
 }
 /// The part of a reply that has run in so far.
 fn shown_text(t: &Thread, e: usize, newest: Option<usize>, shown: f32) -> &str {
-    let text = &t.entries[e].text;
+    let text = t.entries[e].reply();
     if newest == Some(e) {
         &text[..text.floor_char_boundary(shown as usize)]
     } else {
@@ -284,7 +300,7 @@ impl<'a> Plan<'a> {
             (self.text.get(id)?, Source::Markdown(text, files))
         } else {
             let tone = if kind == EntryKind::Fault { FAULT } else { INK };
-            let text = &t.entries[e].text;
+            let text = entry_text(&t.entries[e]);
             (&self.plain.get(&id)?.1, Source::Lines(text, files, tone))
         };
         self.texts.push(text.text(source, self.pass));
@@ -389,7 +405,23 @@ impl<'a> Plan<'a> {
             match item.kind {
                 EntryKind::Prompt => {
                     if let Some(at) = self.reply(id) {
-                        self.rows.push(Row::Prompt(e, at))
+                        let rows = &mut self.rows;
+                        let inner = (width - BESIDE).min(BUBBLE);
+                        pieces(ui, look, self.texts[at], inner, |row, part| {
+                            if part.is_none()
+                                && let Some(Row::Prompt(of, _, lines, None, _)) = rows.last_mut()
+                                && *of == e
+                                && lines.len() < GROUP
+                            {
+                                lines.end = row + 1;
+                                return;
+                            }
+                            let part = part.map(|(width, part)| (width, part as u32));
+                            rows.push(Row::Prompt(e, at, row..row + 1, part, false))
+                        });
+                        if let Some(Row::Prompt(.., last)) = rows.last_mut() {
+                            *last = true
+                        }
                     }
                 }
                 EntryKind::Reply => {
@@ -437,7 +469,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         .entries
         .iter()
         .rposition(|e| e.kind == EntryKind::Reply);
-    let length = newest.map_or(0, |e| s.stage.threads[i].entries[e].text.len());
+    let length = newest.map_or(0, |e| s.stage.threads[i].entries[e].reply().len());
     if feed.newest != newest {
         // Text that was there before the thread was opened does not run in.
         feed.shown = if feed.shown == f32::MAX {
@@ -516,6 +548,9 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         for item in &t.entries {
             mix(&mut stamp, item.rev)
         }
+        for text in &texts {
+            mix(&mut stamp, text.id())
+        }
     }
     if feed
         .found
@@ -591,22 +626,16 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     } else if (s.reading.search.reveal || found.is_some())
         && let Some((node, hit)) = pick.hits.get(pick.current)
     {
+        let holds = |at: usize, part: Option<(f32, u32)>| {
+            at == node.entry
+                && part.is_none_or(|(width, part)| {
+                    let reply = texts[at].reply();
+                    part == piece_at(ui, look, reply, node.row, width, hit.start) as u32
+                })
+        };
         let row = rows.iter().position(|row| match row {
-            &Row::Text(at, row, part) => {
-                at as usize == node.entry
-                    && row as usize == node.row
-                    && part.is_none_or(|(width, part)| {
-                        part == piece_at(
-                            ui,
-                            look,
-                            texts[at as usize].reply(),
-                            row as usize,
-                            width,
-                            hit.start,
-                        ) as u32
-                    })
-            }
-            Row::Prompt(_, at) => *at == node.entry,
+            &Row::Text(at, row, part) => row as usize == node.row && holds(at as usize, part),
+            Row::Prompt(_, at, lines, part, _) => lines.contains(&node.row) && holds(*at, *part),
             Row::Score(at) => *at == Some(node.entry),
             _ => false,
         });
@@ -667,7 +696,10 @@ fn row_key(row: &Row, texts: &[Text<'_>], k: usize) -> (u8, u64, usize, usize) {
             let part = part.map_or(0, |(_, part)| part as usize);
             (2, texts[at as usize].id(), row as usize, part)
         }
-        Row::Prompt(e, _) => (3, *e as u64, 0, 0),
+        Row::Prompt(e, _, lines, part, _) => {
+            let part = part.map_or(0, |(_, part)| part as usize);
+            (3, *e as u64, lines.start, part)
+        }
         Row::Restored(e) => (4, *e as u64, 0, 0),
         Row::Fault(e) => (5, *e as u64, 0, 0),
         Row::Group(batch, _) => (6, batch[0] as u64, 0, 0),
@@ -734,11 +766,11 @@ impl<'a> Sheet<'a, '_> {
                                     ui,
                                     look,
                                     pick.over(spot),
-                                    &[("doc.on.doc", "Copy error")],
+                                    &[("doc.on.doc", t!("Copy error"))],
                                 )
                                 .is_some()
                             {
-                                ui.copy_text(&self.t.entries[reply.id as usize].text)
+                                ui.copy_text(entry_text(&self.t.entries[reply.id as usize]))
                             }
                             link
                         });
@@ -754,19 +786,19 @@ impl<'a> Sheet<'a, '_> {
                 return (link, r.hovered().then_some(reply.id as usize));
             }
             Row::Head(e) => return (None, self.head(ui, *e).then_some(*e)),
-            Row::Prompt(e, at) => return self.prompt(ui, pick, *e, *at),
+            Row::Prompt(..) => return self.prompt(ui, pick, row),
             Row::Restored(e) => {
                 ui.row().h(26).gap(6).items_center().children(|ui| {
                     caption(
                         ui,
                         look,
-                        &self.t.entries[*e].text,
+                        tr(&self.t.entries[*e].text),
                         12.,
                         Face::Regular,
                         FAINT,
                     );
                     if s.can_restore(&self.t.folder) {
-                        let r = icon_button(ui, look, "arrow.counterclockwise", "Undo restore");
+                        let r = icon_button(ui, look, "arrow.counterclockwise", t!("Undo restore"));
                         on(s, r, || Msg::Review(ReviewMsg::Ask(*e)))
                     }
                 });
@@ -794,11 +826,11 @@ impl<'a> Sheet<'a, '_> {
                         self.look,
                         self.hovered == Some(e),
                         &[
-                            ("doc.on.doc", "Copy reply"),
-                            ("arrow.triangle.branch", "Fork from here"),
+                            ("doc.on.doc", t!("Copy reply")),
+                            ("arrow.triangle.branch", t!("Fork from here")),
                         ],
                     ) {
-                        Some(0) => ui.copy_text(&item.text),
+                        Some(0) => ui.copy_text(item.reply()),
                         Some(1) => self.s.send(Msg::Fork(self.t.id, Some(e))),
                         _ => (),
                     }
@@ -810,31 +842,39 @@ impl<'a> Sheet<'a, '_> {
         &self,
         ui: &mut Ui<'_>,
         pick: &mut Pick,
-        e: usize,
-        at: usize,
+        row: &Row,
     ) -> (Option<&'a str>, Option<usize>) {
+        let &Row::Prompt(e, at, ref lines, part, last) = row else {
+            return (None, None);
+        };
+        let first = lines.start == 0 && part.is_none_or(|(_, part)| part == 0);
+        let part = part.map(|(width, part)| (width, part as usize));
         let (s, look) = (self.s, self.look);
         let reply = self.texts[at].reply();
         let font = look.font(look.size, Face::Regular, true);
-        let most = 532.;
-        let mut width = 8.0_f32;
-        for body in reply.blocks.iter().filter_map(|b| b.cells.first()) {
-            // A line this long fills the bubble at every text size.
-            width = if body.text.len() > 400 {
-                most
-            } else {
-                width.max(ui.font_system().measure(font, &body.text).ceil() + 4.)
-            };
-            if width >= most {
-                break;
+        let known = (BUBBLE, font.size, look.revision);
+        let mut width = self.texts[at].width(known, |reply| {
+            let mut width = 8.0_f32;
+            for body in reply.blocks.iter().filter_map(|b| b.cells.first()) {
+                // A line this long fills the bubble at every text size.
+                width = if body.text.len() > 400 {
+                    BUBBLE
+                } else {
+                    width.max(ui.font_system().measure(font, &body.text).ceil() + 4.)
+                };
+                if width >= BUBBLE {
+                    break;
+                }
             }
-        }
+            width
+        });
         let from = self.t.entries[e].from.map(|id| (id, s.sender(id)));
         if let Some((_, name)) = from {
             let font = look.font(12., Face::Medium, false);
             width = width.max(ui.font_system().measure(font, name).ceil() + 22.)
         }
         let mut opened = None;
+        let radius = look.radius(14.);
         let menu = s.history.menu == Some(e);
         let shown = if self.hovered == Some(e) || menu {
             1.
@@ -849,14 +889,18 @@ impl<'a> Sheet<'a, '_> {
             .children_with_response(|ui| {
                 ui.row()
                     .w(90)
-                    .h(34)
+                    // A first part of one line is lower than the buttons beside it.
+                    .when(first, |r| r.h(34).mb(if last { 0. } else { -16. }))
                     .pr(60)
                     .items_center()
                     .justify_end()
                     .opacity(shown)
                     .focus_within(|s| s.opacity(1.))
                     .children(|ui| {
-                        let r = square(ui, look, "Rewind to here", menu, |ui| {
+                        if !first {
+                            return;
+                        }
+                        let r = square(ui, look, t!("Rewind to here"), menu, |ui| {
                             symbol(ui, look, "arrow.uturn.backward", 12., FAINT)
                         });
                         on(s, r, || Msg::Rewind(RewindMsg::Open(e)));
@@ -868,8 +912,8 @@ impl<'a> Sheet<'a, '_> {
                             look,
                             shown > 0.,
                             &[
-                                ("doc.on.doc", "Copy prompt"),
-                                ("arrow.triangle.branch", "Fork from here"),
+                                ("doc.on.doc", t!("Copy prompt")),
+                                ("arrow.triangle.branch", t!("Fork from here")),
                             ],
                         ) {
                             Some(0) => ui.copy_text(&self.t.entries[e].text),
@@ -879,23 +923,23 @@ impl<'a> Sheet<'a, '_> {
                     });
                 ui.column()
                     .w_fill()
-                    .max_w(width.min(most) + 28.)
+                    .max_w(width.min(BUBBLE) + 28.)
                     .px(14)
-                    .py(look.spacing(9.))
-                    .rounded(look.radius(14.))
+                    .when(first, |c| c.rounded_t(radius).pt(look.spacing(9.)))
+                    .when(last, |c| c.rounded_b(radius).pb(look.spacing(9.)))
                     .bg(look.color(MIST))
                     .children(|ui| {
-                        if let Some((id, name)) = from {
+                        if let Some((id, name)) = from.filter(|_| first) {
                             let r = ui.row().h(20).gap(5).items_center().children(|ui| {
                                 symbol(ui, look, "arrow.turn.down.right", 11., FAINT);
                                 caption(ui, look, name, 12., Face::Medium, SOFT);
-                                action(ui, &format!("From {name}"), false, 20.)
+                                action(ui, &t!("From {name}", name), false, 20.)
                             });
                             on(s, r, || Msg::Open(id))
                         }
-                        for row in 0..reply.blocks.len() {
+                        for row in lines.clone() {
                             let link =
-                                ui.key(row, |ui| render_row(ui, look, pick, at, reply, row, None));
+                                ui.key(row, |ui| render_row(ui, look, pick, at, reply, row, part));
                             opened = link.or(opened)
                         }
                     })
@@ -913,13 +957,13 @@ impl<'a> Sheet<'a, '_> {
             .items_center()
             .rounded(look.radius(14.))
             .bg(look.color(MIST))
-            .hover(|s| s.bg(look.color(LINE)))
+            .hover(|s| s.bg(look.color(look.chosen())))
             .children(|ui| {
                 symbol(ui, look, "play.fill", 10., ACCENT);
-                caption(ui, look, "Continue", 12., Face::Medium, INK);
-                action(ui, "Continue the interrupted run", false, 28.)
+                caption(ui, look, t!("Continue"), 12., Face::Medium, INK);
+                action(ui, t!("Continue the interrupted run"), false, 28.)
             });
-        hint_label(ui, look, &r, "The run was interrupted", "");
+        hint_label(ui, look, &r, t!("The run was interrupted"), "");
         on(self.s, r, || Msg::Guard(GuardMsg::Resume(self.t.id)))
     }
     fn fault(&self, ui: &mut Ui<'_>, e: usize) {
@@ -937,20 +981,20 @@ impl<'a> Sheet<'a, '_> {
             .items_center()
             .children(|ui| {
                 if restore {
-                    let r = icon_button(ui, look, "arrow.counterclockwise", "Undo restore");
+                    let r = icon_button(ui, look, "arrow.counterclockwise", t!("Undo restore"));
                     on(s, r, || Msg::Review(ReviewMsg::Ask(e)))
                 }
                 if !retry {
                     return;
                 }
-                let r = icon_button(ui, look, "arrow.clockwise", "Try again");
+                let r = icon_button(ui, look, "arrow.clockwise", t!("Try again"));
                 on(s, r, || Msg::Read(Read::Retry));
                 if t.limit_reset(&g.usage).is_some() {
-                    let r = icon_button(ui, look, "clock", "Continue when the limit resets");
+                    let r = icon_button(ui, look, "clock", t!("Continue when the limit resets"));
                     on(s, r, || Msg::Cue(CueMsg::Resume(t.id)))
                 }
                 for m in g.alternatives(self.i) {
-                    let label = format!("Continue with {}", s.settings.label(m));
+                    let label = t!("Continue with {name}", name = s.settings.label(m));
                     let r = ui.key(member_key(m), |ui| {
                         square(ui, look, &label, false, |ui| {
                             face(ui, s, look, m.agent, 18.);
@@ -973,19 +1017,19 @@ fn rewind_menu(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, e: usize, at: cpui::Rect)
                 ui,
                 look,
                 "arrow.uturn.backward",
-                "Conversation and files",
+                t!("Conversation and files"),
                 "",
             );
             claim(ui, s, &r, Focus::Menu("rewind"));
             on(s, r, || Msg::Rewind(RewindMsg::Both(e)));
         }
-        let r = menu_line(ui, look, "text.bubble", "Conversation", "");
+        let r = menu_line(ui, look, "text.bubble", t!("Conversation"), "");
         if !files {
             claim(ui, s, &r, Focus::Menu("rewind"))
         }
         on(s, r, || Msg::Rewind(RewindMsg::Conversation(e)));
         if files {
-            let r = menu_line(ui, look, "doc", "Files", "");
+            let r = menu_line(ui, look, "doc", t!("Files"), "");
             on(s, r, || Msg::Rewind(RewindMsg::Files(e)))
         }
     })
@@ -1010,13 +1054,31 @@ pub fn working(ui: &mut Ui<'_>, look: &Look, text: &str) {
         .opacity(alpha)
         .children(|ui| lead_mark(ui, |ui| spinner(ui, look, 11., ACCENT, text)))
 }
+/// Tells that an agent goes on without a connection to its host.
+fn parted(ui: &mut Ui<'_>, s: &State, look: &Look, folder: &str) {
+    let Some(host) = nimbeam_core::host_of(folder) else {
+        return;
+    };
+    let name = host.display_name();
+    let asks = s.redialing.asking.contains(&host);
+    let text = if asks {
+        t!("Reconnect")
+    } else {
+        t!("Reconnecting")
+    };
+    let r = chip(ui, look, text, |ui| symbol(ui, look, "server", 12., WAIT));
+    let hint = t!("No connection to {name}. The agent goes on there.", name);
+    hint_label(ui, look, &r, &hint, "");
+    on(s, r, || Msg::Host(HostMsg::Again))
+}
 /// A line below the transcript that shows whether agents are at work. It keeps its place while it is empty.
 pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let t = &s.stage.threads[i];
     let busy = s.stage.busy(t.id);
     let at_work = busy && s.stage.question(t.id).is_none();
     let preparing = s.project.preparing(t.id);
-    let shown = !t.plan.is_empty() || at_work || preparing || s.review.open;
+    let cut_off = s.stage.parted.contains(&t.id);
+    let shown = !t.plan.is_empty() || at_work || preparing || s.review.open || cut_off;
     let edge = paper_edge(s, look);
     let pad = column_pad(look, 0., 0., 0.);
     let paper = picture_paper(s, look).filter(|_| shown);
@@ -1034,10 +1096,10 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 if at_work && !retry_button(ui, s, look, t.id) {
                     let name = t.conductor.label();
                     let text = match t.phase {
-                        Phase::Planning => format!("{name} is writing the score"),
-                        Phase::Playing => "The ensemble is playing".into(),
-                        Phase::Finale => format!("{name} is checking the result"),
-                        Phase::Idle => format!("{name} is working"),
+                        Phase::Planning => t!("{name} is writing the score", name),
+                        Phase::Playing => t!("The ensemble is playing").into(),
+                        Phase::Finale => t!("{name} is checking the result", name),
+                        Phase::Idle => t!("{name} is working", name),
                     };
                     working(ui, look, &text)
                 }
@@ -1045,15 +1107,17 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                     let time = run_time(s.meters.elapsed);
                     digits(ui, look, &time, 12., Face::Regular, FAINT);
                 }
-                if at_work && s.meters.thread == Some(t.id) && s.meters.quiet > 0 {
+                if cut_off {
+                    parted(ui, s, look, &t.folder)
+                } else if at_work && s.meters.thread == Some(t.id) && s.meters.quiet > 0 {
                     quiet_time(ui, look, s.meters.quiet)
                 }
                 if preparing {
-                    let text = "Setting up the copy";
+                    let text = t!("Setting up the copy");
                     working(ui, look, text);
                     caption(ui, look, text, 12., Face::Regular, SOFT);
                     ui.row().size(8, 1).children(|_| {});
-                    let r = chip(ui, look, "Stop", |_| {});
+                    let r = chip(ui, look, t!("Stop"), |_| {});
                     on(s, r, || Msg::Project(ProjectMsg::Stop(t.id)))
                 }
                 ui.spacer();

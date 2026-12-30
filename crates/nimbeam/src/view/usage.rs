@@ -7,6 +7,7 @@ use super::{
 use crate::*;
 use cpui::{Container, LineCap, Path, Rect, StrokeStyle, Ui};
 use nimbeam_core::{Agent, Billing, Context, Member, Reading};
+use nimbeam_locale::{t, tr};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub(super) use super::menus::DETAIL_W as METER_W;
@@ -119,9 +120,9 @@ pub fn meters(ui: &mut Ui<'_>, s: &State, look: &Look) {
     {
         let level = fullness(&c);
         let label = if c.size == 0 {
-            "Context".into()
+            t!("Context").into()
         } else {
-            format!("Context, {} full", percent(level))
+            t!("Context, {percent} full", percent = percent(level))
         };
         let open = s.meters.open == Some(Meter::Context);
         let r = square(ui, look, &label, open, |ui| context_mark(ui, look, level));
@@ -162,15 +163,15 @@ fn usage_label(
     paid: bool,
 ) -> String {
     if !data.balance.amounts.is_empty() {
-        format!("Usage, {}", data.balance.amounts.join(", "))
+        t!("Usage, {amount}", amount = data.balance.amounts.join(", "))
     } else if let Some(n) = share {
-        format!("Usage, {}% left", 100u64.saturating_sub(n))
+        t!("Usage, {n}% left", n = 100u64.saturating_sub(n))
     } else if paid && let Some((here, _, _)) = s.stage.usage.totals(m, s.current) {
-        format!("Usage, {}", usd(here))
+        t!("Usage, {amount}", amount = usd(here))
     } else if let Some(n) = c.tokens {
-        format!("Usage, {} tokens", tokens(n))
+        t!("Usage, {n} tokens", n = tokens(n))
     } else {
-        "Usage".into()
+        t!("Usage").into()
     }
 }
 
@@ -253,13 +254,13 @@ fn age(now: u64, at: u64) -> String {
     if at == 0 {
         String::new()
     } else if m == 0 {
-        "Just now".into()
+        t!("Just now").into()
     } else if m < 60 {
-        format!("{m}m ago")
+        t!("{m}m ago", m)
     } else if m < 1440 {
-        format!("{}h ago", m / 60)
+        t!("{h}h ago", h = m / 60)
     } else {
-        format!("{}d ago", m / 1440)
+        t!("{d}d ago", d = m / 1440)
     }
 }
 
@@ -280,11 +281,11 @@ fn refreshing(s: &State, m: Member) -> bool {
 /// When the usage of an account was read, or why it is missing.
 fn usage_age(s: &State, m: Member, a: &nimbeam_core::Allowance) -> String {
     if refreshing(s, m) {
-        "Refreshing…".into()
+        t!("Refreshing…").into()
     } else if a.failed && s.stage.signed.get(&m.key()) == Some(&false) {
-        "Not signed in".into()
+        t!("Not signed in").into()
     } else if a.failed {
-        "Refresh failed".into()
+        t!("Refresh failed").into()
     } else {
         age(s.now_ms, a.at)
     }
@@ -300,21 +301,27 @@ fn usage_balance(
     if data.balance.missing {
         let r = menu_row(ui, look, false).children(|ui| {
             menu_mark(ui, look, "key", SOFT);
-            menu_text(ui, look, "Add API key", INK, Face::Regular);
-            action(ui, "Add API key", false, MENU_H)
+            menu_text(ui, look, t!("Add API key"), INK, Face::Regular);
+            action(ui, t!("Add API key"), false, MENU_H)
         });
         on(s, r, || Msg::Keys(KeyMsg::Open));
     }
     if !data.balance.amounts.is_empty() {
-        usage_value(ui, look, "Balance", &data.balance.amounts.join(", "), copy);
+        usage_value(
+            ui,
+            look,
+            t!("Balance"),
+            &data.balance.amounts.join(", "),
+            copy,
+        );
     }
 }
 
 fn resets_label(count: u64) -> String {
     match count {
-        0 => "No resets".into(),
-        1 => "1 reset".into(),
-        n => format!("{n} resets"),
+        0 => t!("No resets").into(),
+        1 => t!("1 reset").into(),
+        n => t!("{n} resets", n),
     }
 }
 
@@ -332,7 +339,7 @@ fn expiry(
         return;
     };
     let (_, r) = ui.row().h(26).items_center().children_with_response(|ui| {
-        let text = format!("Expires {first}");
+        let text = t!("Expires {date}", date = first);
         if let Some(out) = copy {
             out.push_str(&format!(" · {text}"));
         }
@@ -340,7 +347,13 @@ fn expiry(
     });
     if dates.len() > 1 {
         let all: Vec<_> = dates.iter().filter(|d| !d.is_empty()).copied().collect();
-        hint_label(ui, look, &r, &format!("Expire {}", all.join(", ")), "");
+        hint_label(
+            ui,
+            look,
+            &r,
+            &t!("Expire {dates}", dates = all.join(", ")),
+            "",
+        );
     }
 }
 
@@ -354,7 +367,7 @@ fn desktop_row(
     copy: &mut Option<String>,
 ) {
     meter_row(ui, MENU_H).pr(0).children(|ui| {
-        let label = saved.map_or("Resets".into(), |r| resets_label(r.count));
+        let label = saved.map_or(t!("Resets").into(), |r| resets_label(r.count));
         if let Some(out) = &mut *copy {
             out.push_str(&format!("\n{label}"));
         }
@@ -369,13 +382,13 @@ fn desktop_row(
                 }
                 digits(ui, look, &text, 12., Face::Regular, SOFT);
             });
-            hint_label(ui, look, &r, "Last seen in Claude Desktop", "");
+            hint_label(ui, look, &r, t!("Last seen in Claude Desktop"), "");
         }
         ui.spacer();
         if let Some(saved) = saved {
             expiry(ui, s, look, saved, copy)
         }
-        let r = icon_button(ui, look, "arrow.up.right", "Open Usage on claude.ai");
+        let r = icon_button(ui, look, "arrow.up.right", t!("Open Usage on claude.ai"));
         on(s, r, || Msg::Meter(MeterMsg::Page(RESETS_URL)));
     });
 }
@@ -402,8 +415,8 @@ fn reset_row(
     if let Some(out) = &mut *copy {
         out.push_str(&format!("\n{label}"));
         if running {
-            out.push_str(" · Resetting…")
-        } else if let Some(note) = attempt.and_then(|a| a.note) {
+            out.push_str(&format!(" · {}", t!("Resetting…")))
+        } else if let Some(note) = attempt.and_then(|a| a.note).map(tr) {
             out.push_str(&format!(" · {note}"))
         }
     }
@@ -417,10 +430,10 @@ fn reset_row(
             return;
         }
         if running {
-            caption(ui, look, "Resetting…", 12., Face::Regular, SOFT);
+            caption(ui, look, t!("Resetting…"), 12., Face::Regular, SOFT);
             return;
         }
-        if let Some(note) = attempt.and_then(|a| a.note) {
+        if let Some(note) = attempt.and_then(|a| a.note).map(tr) {
             caption(ui, look, note, 12., Face::Regular, WAIT);
         } else {
             expiry(ui, s, look, saved, copy)
@@ -429,7 +442,7 @@ fn reset_row(
         let (r, whole) = menu_item(ui, look, false, 8.)
             .h(26)
             .children_with_response(|ui| {
-                caption(ui, look, "Use", 13., Face::Medium, tone);
+                caption(ui, look, t!("Use"), 13., Face::Medium, tone);
                 let theme = cpui::Theme {
                     control_height: 26.,
                     ..ui.theme()
@@ -440,7 +453,7 @@ fn reset_row(
                             .link()
                             .w_fill()
                             .disabled(!ready)
-                            .aria_label("Use a reset")
+                            .aria_label(t!("Use a reset"))
                             .response()
                     })
                 })
@@ -448,7 +461,7 @@ fn reset_row(
         if ready {
             on(s, r, || Msg::Meter(MeterMsg::UseReset(m)));
         } else {
-            hint_label(ui, look, &whole, "Needs less than 80% left", "");
+            hint_label(ui, look, &whole, t!("Needs less than 80% left"), "");
         }
     });
 }
@@ -485,7 +498,7 @@ pub(super) fn account_usage(
                 .as_ref()
                 .is_none_or(|c| c.tokens.is_none() && c.credits.is_empty());
         if missing && note.is_empty() {
-            note = "No usage data yet".into();
+            note = t!("No usage data yet").into();
         }
         let mut copy = meter_row(ui, 34.).pr(4).children(|ui| {
             face(ui, s, look, m.agent, 20.);
@@ -494,14 +507,14 @@ pub(super) fn account_usage(
                 .aria_role(cpui::accesskit::Role::Heading);
             caption(ui, look, &note, 12., Face::Regular, SOFT);
             let clicked = ui.row().size(32, 34).children(|ui| {
-                let name = format!("Copy usage for {label}");
+                let name = t!("Copy usage for {name}", name = label);
                 block_corner(ui, look, shown, &[("doc.on.doc", &name)]).is_some()
             });
             if m.can_read() {
                 let hint = if popup {
-                    "Refresh usage".into()
+                    t!("Refresh usage").into()
                 } else {
-                    format!("Refresh {label}")
+                    t!("Refresh {name}", name = label)
                 };
                 let r = icon_button(ui, look, "arrow.clockwise", &hint);
                 on(s, r, || Msg::Meter(MeterMsg::Refresh(m)));
@@ -524,25 +537,25 @@ pub(super) fn account_usage(
                 && let Some(n) = c.tokens
             {
                 let name = if m.agent == Agent::WorkBuddy {
-                    "Context tokens"
+                    t!("Context tokens")
                 } else {
-                    "Tokens"
+                    t!("Tokens")
                 };
                 usage_value(ui, look, name, &tokens(n), &mut copy)
             }
             if m.agent == Agent::WorkBuddy {
                 if !c.credits.is_empty() {
-                    usage_value(ui, look, "Credits used", &c.credits, &mut copy);
+                    usage_value(ui, look, t!("Credits used"), &c.credits, &mut copy);
                 }
                 if let Some((here, _, _)) = totals {
-                    usage_value(ui, look, "This conversation", &usd(here), &mut copy);
+                    usage_value(ui, look, t!("This conversation"), &usd(here), &mut copy);
                 }
                 meter_action(
                     ui,
                     s,
                     look,
                     "arrow.up.right",
-                    "Credits",
+                    t!("Credits"),
                     MeterMsg::Page(CREDITS_URL),
                     false,
                 );
@@ -552,10 +565,10 @@ pub(super) fn account_usage(
             && let Some((here, today, month)) = costs
         {
             if popup && s.current.is_some() {
-                usage_value(ui, look, "This conversation", &usd(here), &mut copy);
+                usage_value(ui, look, t!("This conversation"), &usd(here), &mut copy);
             }
-            usage_value(ui, look, "Today", &usd(today), &mut copy);
-            usage_value(ui, look, "This month", &usd(month), &mut copy);
+            usage_value(ui, look, t!("Today"), &usd(today), &mut copy);
+            usage_value(ui, look, t!("This month"), &usd(month), &mut copy);
         }
         if let Some(text) = copy {
             ui.copy_text(text)
@@ -580,14 +593,15 @@ fn usage_limits(
             group = &l.group;
             if !group.is_empty() {
                 if let Some(out) = &mut *copy {
-                    out.push_str(&format!("\n{group}"));
+                    out.push_str(&format!("\n{}", tr(group)));
                 }
                 meter_row(ui, 26.).children(|ui| {
-                    caption(ui, look, group, 12., Face::Medium, SOFT).w_fill();
+                    caption(ui, look, tr(group), 12., Face::Medium, SOFT).w_fill();
                 });
             }
         }
         ui.key(i, |ui| {
+            let name = &*l.label();
             let left = 100u64.saturating_sub(l.used);
             let reset = s
                 .meters
@@ -595,17 +609,17 @@ fn usage_limits(
                 .get(&l.reset)
                 .map(String::as_str)
                 .unwrap_or("");
-            let amount = format!("{left}% left");
+            let amount = t!("{left}% left", left);
             if let Some(out) = &mut *copy {
-                out.push_str(&format!("\n{}: {amount}", l.name));
+                out.push_str(&format!("\n{name}: {amount}"));
                 if !reset.is_empty() {
-                    out.push_str(&format!(" · Resets {reset}"));
+                    out.push_str(&format!(" · {}", t!("Resets {date}", date = reset)));
                 }
             }
             let bar = (ui.available_width() * 0.25).round().clamp(60., 140.);
             let tone = warning(l.used as f32 / 100., ACCENT);
             let (_, row) = meter_row(ui, MENU_H).children_with_response(|ui| {
-                caption(ui, look, &l.name, 13., Face::Regular, INK).w_fill();
+                caption(ui, look, name, 13., Face::Regular, INK).w_fill();
                 ui.row()
                     .size(bar, 5)
                     .rounded(look.radius(2.))
@@ -634,9 +648,9 @@ fn usage_limits(
                     });
             });
             let hint = if reset.is_empty() {
-                l.name.clone()
+                name.into()
             } else {
-                format!("{} · Resets {reset}", l.name)
+                format!("{name} · {}", t!("Resets {date}", date = reset))
             };
             hint_label(ui, look, &row, &hint, "");
         });

@@ -13,6 +13,7 @@ use crate::{
 };
 use cpui::{Color, Ui};
 use nimbeam_core::{Tool, media, stored_media};
+use nimbeam_locale::t;
 use std::{collections::HashMap, ops::Range};
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -21,19 +22,33 @@ pub struct Tests {
     failed: usize,
 }
 
+/// The counts in the result line of one test program.
+fn result_counts(line: &str) -> Option<Tests> {
+    let line = plain_console(line);
+    let result = line.trim().strip_prefix("test result: ")?;
+    let counts = result
+        .strip_prefix("ok. ")
+        .or_else(|| result.strip_prefix("FAILED. "))?;
+    let mut fields = counts.split("; ");
+    let passed = fields.next()?.strip_suffix(" passed")?.parse().ok()?;
+    let failed = fields.next()?.strip_suffix(" failed")?.parse().ok()?;
+    Some(Tests { passed, failed })
+}
+
 fn summary(output: &str) -> Option<Tests> {
     for raw in output.lines().rev().take(16) {
         let line = plain_console(raw);
         let line = line.trim().trim_matches('=').trim();
         let mut total = None;
-        let fields = if let Some(result) = line.strip_prefix("test result: ") {
-            let counts = result
-                .strip_prefix("ok. ")
-                .or_else(|| result.strip_prefix("FAILED. "))?;
-            let mut fields = counts.split("; ");
-            let passed = fields.next()?.strip_suffix(" passed")?.parse().ok()?;
-            let failed = fields.next()?.strip_suffix(" failed")?.parse().ok()?;
-            return Some(Tests { passed, failed });
+        let fields = if line.starts_with("test result: ") {
+            return output
+                .lines()
+                .filter(|line| line.contains("test result: "))
+                .filter_map(result_counts)
+                .reduce(|a, b| Tests {
+                    passed: a.passed.saturating_add(b.passed),
+                    failed: a.failed.saturating_add(b.failed),
+                });
         } else if let Some(counts) = line.strip_prefix("Tests:") {
             counts.trim()
         } else if let Some(counts) = line.strip_prefix("Tests ") {
@@ -92,7 +107,11 @@ impl Tests {
             let w = look.spacing(72.);
             let split = w * self.passed as f32 / total as f32;
             ui.canvas(w, 3)
-                .aria_label(format!("{} passed, {} failed", self.passed, self.failed))
+                .aria_label(t!(
+                    "{passed} passed, {failed} failed",
+                    passed = self.passed,
+                    failed = self.failed
+                ))
                 .paint(|p| {
                     for (x, width, tone) in [(0., split, DONE), (split, w - split, FAULT)] {
                         if width > 0. {
@@ -105,15 +124,24 @@ impl Tests {
                     }
                 });
         }
-        for (value, name, icon, tone) in [
-            (self.passed, "passed", "checkmark", DONE),
-            (self.failed, "failed", "xmark", FAULT),
+        for (value, label, icon, tone) in [
+            (
+                self.passed,
+                t!("{n} passed", n = self.passed),
+                "checkmark",
+                DONE,
+            ),
+            (
+                self.failed,
+                t!("{count} failed", count = self.failed),
+                "xmark",
+                FAULT,
+            ),
         ] {
             let tone = if value == 0 { FAINT } else { tone };
             ui.row().gap(3).items_center().children(|ui| {
                 symbol(ui, look, icon, 10., tone);
-                caption(ui, look, &value.to_string(), 12., Face::Mono, tone)
-                    .aria_label(format!("{value} {name}"));
+                caption(ui, look, &value.to_string(), 12., Face::Mono, tone).aria_label(label);
             });
         }
     }
@@ -267,7 +295,7 @@ impl Style {
                 palette.fg
             }
         }
-        (readable(fg, bg, 4.5), bg)
+        (readable(fg, bg), bg)
     }
 }
 
@@ -523,16 +551,11 @@ fn tools(
     sheet: &Sheet<'_, '_>,
     shown: bool,
     what: &str,
+    [copy, save]: [&str; 2],
     source: impl FnOnce() -> String,
 ) {
-    let buttons = [
-        ("doc.on.doc", format!("Copy {what}")),
-        ("square.and.arrow.down", format!("Save {what}")),
-    ];
-    let actions = buttons
-        .each_ref()
-        .map(|(icon, label)| (*icon, label.as_str()));
-    if let Some(button) = corner(ui, sheet.look, shown, &actions) {
+    let buttons = [("doc.on.doc", copy), ("square.and.arrow.down", save)];
+    if let Some(button) = corner(ui, sheet.look, shown, &buttons) {
         let text = source();
         if button == 0 {
             ui.copy_text(text)
@@ -576,34 +599,41 @@ impl<'a> Sheet<'a, '_> {
                 .when(output.is_empty(), |r| r.rounded_b(look.radius(8.)))
                 .children_with_response(|ui| {
                     let (label, tone) = if call.pending {
-                        ("Pending".into(), WAIT)
+                        (t!("Pending").into(), WAIT)
                     } else if call.unreported {
-                        ("Unreported".into(), FAINT)
+                        (t!("Unreported").into(), FAINT)
                     } else if !call.done {
-                        ("Running".into(), SOFT)
+                        (t!("Running").into(), SOFT)
                     } else if let Some(code) = call.bad_code() {
-                        (format!("Exit code {code}"), FAULT)
+                        (t!("Exit code {code}", code), FAULT)
                     } else if self.t.entries[e].failed {
-                        ("Failed".into(), FAULT)
+                        (t!("Failed").into(), FAULT)
                     } else if status == 0 || call.code.is_none() {
-                        ("Output".into(), SOFT)
+                        (t!("Output").into(), SOFT)
                     } else {
-                        ("Exit code 0".into(), SOFT)
+                        (t!("Exit code 0").into(), SOFT)
                     };
                     caption(ui, look, &label, 12., Face::Medium, tone);
                     if let Some(tests) = step.tests {
                         tests.draw(ui, look, true)
                     }
                     if !output.is_empty() && status > 0 {
-                        tools(ui, self, pick.over(both), "command and output", || {
-                            format!(
-                                "{}\n{}",
-                                plain_console(&call.command),
-                                plain_console(&call.output)
-                            )
-                        });
+                        tools(
+                            ui,
+                            self,
+                            pick.over(both),
+                            "command and output",
+                            [t!("Copy command and output"), t!("Save command and output")],
+                            || {
+                                format!(
+                                    "{}\n{}",
+                                    plain_console(&call.command),
+                                    plain_console(&call.output)
+                                )
+                            },
+                        );
                     } else if output.is_empty() && call.done && status > 0 {
-                        caption(ui, look, "No output", 12., Face::Regular, FAINT);
+                        caption(ui, look, t!("No output"), 12., Face::Regular, FAINT);
                     }
                 });
             if r.hovered() {
@@ -626,8 +656,13 @@ impl<'a> Sheet<'a, '_> {
                     .items_center()
                     .children_with_response(|ui| {
                         caption(ui, look, &body.text, 12., Face::Mono, SOFT).w_fill();
-                        if corner(ui, look, pick.over(spot), &[("doc.on.doc", "Copy patch")])
-                            .is_some()
+                        if corner(
+                            ui,
+                            look,
+                            pick.over(spot),
+                            &[("doc.on.doc", t!("Copy patch"))],
+                        )
+                        .is_some()
                         {
                             ui.copy_text(patch_text(call))
                         }
@@ -646,16 +681,15 @@ impl<'a> Sheet<'a, '_> {
             return link;
         }
         if detail.hidden > 0 && row == status + FIRST {
-            let label = format!("Show {} more lines", detail.hidden);
-            let r = menu_item(ui, look, false, 12.)
-                .w_fill()
-                .h(28)
-                .gap(6)
-                .children(|ui| {
+            let label = t!("Show {n} more lines", n = detail.hidden);
+            let r = ui.row().w_fill().bg(look.color(MIST)).children(|ui| {
+                let line = menu_item(ui, look, false, 12.).w_fill().h(28).gap(6);
+                line.children(|ui| {
                     symbol(ui, look, "chevron.down", 10., SOFT);
                     caption(ui, look, &label, 12., Face::Medium, SOFT);
                     action(ui, &label, false, 28.)
-                });
+                })
+            });
             on(self.s, r, || {
                 Msg::Activity(ActivityMsg::Fold(expand_id(self.t.id, e)))
             })
@@ -685,13 +719,23 @@ impl<'a> Sheet<'a, '_> {
                 let link = console_line(ui, look, pick, node, body, detail.styles.get(&row));
                 if row == top {
                     if command {
-                        tools(ui, self, pick.over(spot), "command", || {
-                            plain_console(&call.command).into_owned()
-                        })
+                        tools(
+                            ui,
+                            self,
+                            pick.over(spot),
+                            "command",
+                            [t!("Copy command"), t!("Save command")],
+                            || plain_console(&call.command).into_owned(),
+                        )
                     } else {
-                        tools(ui, self, pick.over(spot), "output", || {
-                            plain_console(&call.output).into_owned()
-                        })
+                        tools(
+                            ui,
+                            self,
+                            pick.over(spot),
+                            "output",
+                            [t!("Copy output"), t!("Save output")],
+                            || plain_console(&call.output).into_owned(),
+                        )
                     }
                 }
                 link
@@ -818,9 +862,27 @@ mod tests {
         }
     }
     #[test]
+    fn an_address_ends_at_any_space_or_wide_comma() {
+        for line in [
+            "See https://example.com/a\u{a0}ok",
+            "https://docs.rs/foo\u{3000}src/main.rs:12",
+            "https://a.com/x，然后",
+        ] {
+            let shown = diagnostic(line);
+            assert_eq!(shown.text, line);
+            assert!(
+                shown
+                    .runs
+                    .iter()
+                    .all(|r| !r.link.contains(|c: char| c.is_whitespace() || c == '，'))
+            )
+        }
+    }
+    #[test]
     fn counts_require_a_summary_at_the_end() {
         for text in [
             "test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+            "test result: FAILED. 7 passed; 2 failed; 0 ignored\n\ntest result: ok. 0 passed; 0 failed; 0 ignored",
             "==== 2 failed, 7 passed in 0.12s ====",
             "Tests:       2 failed, 7 passed, 9 total",
             " Tests  \x1b[31m2 failed\x1b[0m | 7 passed (9)",

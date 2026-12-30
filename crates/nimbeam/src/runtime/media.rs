@@ -1,6 +1,6 @@
 use crate::*;
 use cpui::{Bitmap, Ui};
-use nimbeam_core::{Media, is_remote, media, media_path, read_media};
+use nimbeam_core::{Media, is_remote, media, media_file, media_path, read_media};
 use std::{collections::HashMap, path::Path};
 use winc_preview::{image, svg};
 
@@ -185,6 +185,39 @@ fn decode(folder: &str, link: &str, width: u32, scale: f32) -> Option<Item> {
         bytes,
         ..Item::default()
     })
+}
+
+fn exported(folder: &str, link: &str) -> Option<Export> {
+    let file = if link.starts_with("data:") {
+        media_file(folder, link)
+    } else {
+        media_path(folder, link)
+    }?;
+    Some(Export {
+        name: folder_name(&file).into(),
+        bytes: read_media(&file)?,
+    })
+}
+
+/// Reads the media to save, one after the other.
+pub fn save_media(s: &mut State, job: &mut Option<Worker<Option<Export>>>, notify: &Notify) {
+    if s.export.is_some() {
+        return;
+    }
+    if let Some(worker) = job {
+        match worker.result() {
+            Ok(Some(file)) => s.export = Some(file),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            _ => s.update(Msg::Activity(ActivityMsg::MediaError)),
+        }
+        *job = None
+    }
+    if let Some((folder, link)) = s.save_media.take() {
+        match Worker::start(notify, move || exported(&folder, &link)) {
+            Ok(worker) => *job = Some(worker),
+            Err(_) => s.update(Msg::Activity(ActivityMsg::MediaError)),
+        }
+    }
 }
 
 /// Decodes the pictures in sight one after the other.

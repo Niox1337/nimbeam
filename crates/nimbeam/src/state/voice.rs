@@ -44,12 +44,13 @@ pub fn hear(s: &mut State, news: Heard) {
     let (words, over) = match news {
         Heard::Words(words, over) => (words, over),
         Heard::Denied => {
-            s.notice = "Allow the microphone and speech recognition in the system settings.".into();
+            s.notice =
+                t!("Allow the microphone and speech recognition in the system settings.").into();
             return;
         }
         Heard::Unavailable => {
             if voice.words.is_empty() {
-                s.notice = "Speech recognition is not available.".into()
+                s.notice = t!("Speech recognition is not available.").into()
             }
             return;
         }

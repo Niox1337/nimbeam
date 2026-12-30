@@ -2,6 +2,7 @@ use crate::*;
 use nimbeam_core::{
     EntryKind, existing_links, file_names, is_remote, media, media_file, read_branch,
 };
+use nimbeam_locale::t;
 #[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
 use std::{collections::HashSet, fs, path::Path};
@@ -52,6 +53,14 @@ fn open_default(path: &str) -> bool {
     #[cfg(target_os = "macos")]
     return open_with(path, "", false);
 }
+/// The resolved file of a media link, and whether that file is media too.
+pub fn media_target(folder: &str, link: &str) -> Option<(String, bool)> {
+    let path = media_file(folder, link)?;
+    let real = fs::canonicalize(&path).ok()?;
+    let real = plain(real.to_str()?);
+    let safe = media(&real).is_some();
+    Some((real.into_owned(), safe))
+}
 fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
     if let Destination::Link(url) = &dest
         && web(url)
@@ -65,7 +74,7 @@ fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
     }
     let Some(mut path) = fs::canonicalize(folder)
         .ok()
-        .and_then(|p| p.to_str().map(|p| plain(p).to_owned()))
+        .and_then(|p| p.to_str().map(|p| plain(p).into_owned()))
     else {
         return false;
     };
@@ -140,7 +149,7 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         let result = match t.worker.result() {
             Ok(r) => r,
             Err(std::sync::mpsc::TryRecvError::Empty) => return true,
-            Err(_) => Notice("Could not finish the folder action."),
+            Err(_) => Notice(t!("Could not finish the folder action.")),
         };
         if t.obsolete {
             return false;
@@ -168,13 +177,19 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         let data = s.page.data.clone();
         let app = s.settings.prefs.editor.clone();
         if !enqueue(running, notify, None, move || {
-            if launch(&data, &app, Destination::Link("config.json".into())) {
+            let file = nimbeam_core::config_path(&data);
+            let file = Path::new(&file);
+            let folder = file.parent().and_then(|p| p.to_str());
+            let name = file.file_name().and_then(|n| n.to_str());
+            if let (Some(folder), Some(name)) = (folder, name)
+                && launch(folder, &app, Destination::Link(name.into()))
+            {
                 Done
             } else {
-                Notice("Could not open config.json.")
+                Notice(t!("Could not open config.json."))
             }
         }) {
-            s.notice = "Could not open config.json.".into()
+            s.notice = t!("Could not open config.json.").into()
         }
     }
     let page = |dest: &mut Destination| matches!(dest, Destination::Link(link) if web(link));
@@ -183,19 +198,19 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             if launch("", "", dest) {
                 Done
             } else {
-                Notice("Could not open the item.")
+                Notice(t!("Could not open the item."))
             }
         })
     {
-        s.notice = "Could not open the item.".into()
+        s.notice = t!("Could not open the item.").into()
     }
     if let Some(i) = s.at() {
         if s.reading.refresh && !is_cut_off(&s.stage.threads[i].folder) {
             let folder = s.stage.threads[i].folder.clone();
             if !enqueue(running, notify, s.current, move || {
-                read_branch(&folder).map_or(Notice("Could not read the Git branch."), Branch)
+                read_branch(&folder).map_or(Notice(t!("Could not read the Git branch.")), Branch)
             }) {
-                s.notice = "Could not read the Git branch.".into()
+                s.notice = t!("Could not read the Git branch.").into()
             }
         }
         if let Some(dest) = s.file.external.take()
@@ -211,10 +226,10 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
                 if local_file(&folder, &link) == Some(path) && launch(&folder, &app, dest) {
                     Done
                 } else {
-                    Notice("Could not open the item.")
+                    Notice(t!("Could not open the item."))
                 }
             }) {
-                s.notice = "Could not open the item.".into()
+                s.notice = t!("Could not open the item.").into()
             }
         }
         if let Some(dest) = s.reading.open.take() {
@@ -229,10 +244,17 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
                 if let Destination::Link(link) = &dest
                     && media(link).is_some()
                 {
-                    if media_file(&folder, link).is_some_and(|path| open_default(&path)) {
+                    let open = |(path, safe): (String, bool)| {
+                        if safe {
+                            open_default(&path)
+                        } else {
+                            reveal(&path)
+                        }
+                    };
+                    if media_target(&folder, link).is_some_and(open) {
                         Done
                     } else {
-                        Notice("Could not open the item.")
+                        Notice(t!("Could not open the item."))
                     }
                 } else if let Destination::Link(link) = &dest
                     && (remote
@@ -243,17 +265,17 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
                     if open_file(&mut f, &folder, link) {
                         Opened(f)
                     } else {
-                        Notice("Could not read the file.")
+                        Notice(t!("Could not read the file."))
                     }
                 } else if remote {
-                    Notice("This folder is on another computer.")
+                    Notice(t!("This folder is on another computer."))
                 } else if launch(&folder, &app, dest) {
                     Done
                 } else {
-                    Notice("Could not open the item.")
+                    Notice(t!("Could not open the item."))
                 }
             }) {
-                s.notice = "Could not open the item.".into()
+                s.notice = t!("Could not open the item.").into()
             }
         }
     }

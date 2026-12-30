@@ -91,8 +91,14 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
             }
             return;
         }
-        ReviewMsg::Keep => keep_comment(s),
-        ReviewMsg::Cancel => s.review.writing = None,
+        ReviewMsg::Keep => {
+            keep_comment(s);
+            s.focus = Some(Focus::Composer)
+        }
+        ReviewMsg::Cancel => {
+            s.review.writing = None;
+            s.focus = Some(Focus::Composer)
+        }
         ReviewMsg::Remove(k) => {
             if s.history
                 .comments
@@ -123,7 +129,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
             s.composer.selection = end..end;
             s.composer.insert(&text);
             s.history.comments.retain(|c| c.line.thread != thread);
-            s.focus = Some(Focus::Menu("composer"))
+            s.focus = Some(Focus::Composer)
         }
     }
     s.layout_review()

@@ -1,15 +1,16 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "relay"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 publish = false
 
 [workspace.dependencies]
 nimbeam-core = { path = "crates/nimbeam-core" }
 nimbeam-link = { path = "crates/nimbeam-link" }
+nimbeam-locale = { path = "crates/nimbeam-locale" }
 nimbeam-style = { path = "crates/nimbeam-style" }
 cpui = "0.4.3"
 cpui-render = "0.4.3"

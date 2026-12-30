@@ -9,6 +9,8 @@ mod desktop;
 pub use desktop::*;
 mod keys;
 pub use keys::*;
+mod language;
+pub use language::*;
 mod keychain;
 pub use keychain::*;
 mod attachments;

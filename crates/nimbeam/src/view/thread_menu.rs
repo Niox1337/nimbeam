@@ -6,6 +6,7 @@ use super::{
 use crate::*;
 use cpui::{Key, Rect, Response, Ui};
 use nimbeam_core::{DAY_MS, HOUR_MS, News, Place};
+use nimbeam_locale::t;
 
 const EVENING_MS: u64 = 18 * HOUR_MS;
 
@@ -21,7 +22,7 @@ pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
         .border(1, look.color(LINE))
         .focus_within(|s| s.ring(1, look.color(ACCENT)))
         .children(|ui| {
-            let r = field(ui, look, "Thread title", &s.timeline.field, |text| {
+            let r = field(ui, look, t!("Thread title"), &s.timeline.field, |text| {
                 s.send(Msg::Timeline(TimelineMsg::Edit(text)));
             });
             claim(ui, s, &r, Focus::Thread(id, true));
@@ -75,7 +76,7 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
             look,
             ActionRow::new(
                 if pin { "pin.slash" } else { "pin" },
-                if pin { "Unpin" } else { "Pin" },
+                if pin { t!("Unpin") } else { t!("Pin") },
             ),
             || Msg::Timeline(TimelineMsg::Pin),
         );
@@ -84,7 +85,7 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
         }
         let place = s.stage.threads[i].inbox.place;
         if matches!(place, Place::Snoozed(_)) {
-            thread_action(ui, s, look, ActionRow::new("clock", "Wake"), || {
+            thread_action(ui, s, look, ActionRow::new("clock", t!("Wake")), || {
                 Msg::Inbox(InboxMsg::Wake(id))
             });
         } else {
@@ -93,18 +94,18 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
                     ui,
                     s,
                     look,
-                    ActionRow::new("arrow.uturn.backward", "Reopen"),
+                    ActionRow::new("arrow.uturn.backward", t!("Reopen")),
                     || Msg::Inbox(InboxMsg::Reopen(id)),
                 );
             } else {
                 let keys = shortcut(s, "Settle");
-                let row = ActionRow::new("checkmark", "Settle")
+                let row = ActionRow::new("checkmark", t!("Settle"))
                     .disabled(!can_settle(s, id))
                     .hint(&keys);
                 thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Settle(id)));
             }
             let keys = shortcut(s, "Snooze");
-            let row = ActionRow::new("clock", "Snooze")
+            let row = ActionRow::new("clock", t!("Snooze"))
                 .disabled(s.stage.question(id).is_some())
                 .hint(&keys);
             let snooze_r = thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Times));
@@ -116,24 +117,24 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
             ui,
             s,
             look,
-            ActionRow::new("circle", "Mark as unread"),
+            ActionRow::new("circle", t!("Mark as unread")),
             || Msg::Inbox(InboxMsg::Unread(id)),
         );
-        thread_action(ui, s, look, ActionRow::new("pencil", "Rename"), || {
+        thread_action(ui, s, look, ActionRow::new("pencil", t!("Rename")), || {
             Msg::Timeline(TimelineMsg::Rename)
         });
-        let fork = ActionRow::new("arrow.triangle.branch", "Fork")
+        let fork = ActionRow::new("arrow.triangle.branch", t!("Fork"))
             .disabled(s.stage.threads[i].entry_count() == 0);
         thread_action(ui, s, look, fork, || Msg::Fork(id, None));
         thread_action(
             ui,
             s,
             look,
-            ActionRow::new("square.and.arrow.down", "Export"),
+            ActionRow::new("square.and.arrow.down", t!("Export")),
             || Msg::Timeline(TimelineMsg::Export),
         );
         let keys = shortcut(s, "Archive thread");
-        let archive = ActionRow::new("archivebox", "Archive")
+        let archive = ActionRow::new("archivebox", t!("Archive"))
             .disabled(busy)
             .hint(&keys);
         thread_action(ui, s, look, archive, || Msg::Archive(id));
@@ -141,40 +142,48 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
             ui,
             s,
             look,
-            ActionRow::new("trash", "Delete").disabled(busy),
+            ActionRow::new("trash", t!("Delete")).disabled(busy),
             || Msg::Timeline(TimelineMsg::Delete),
         );
     });
 }
 
 fn snooze_choices(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let r = thread_action(ui, s, look, ActionRow::new("clock", "In 1 hour"), || {
-        Msg::Inbox(InboxMsg::Snooze(Snooze::Hour))
-    });
+    let r = thread_action(
+        ui,
+        s,
+        look,
+        ActionRow::new("clock", t!("In 1 hour")),
+        || Msg::Inbox(InboxMsg::Snooze(Snooze::Hour)),
+    );
     if let Some(r) = r {
         claim(ui, s, &r, Focus::Menu("hour"));
     }
     let evening =
-        ActionRow::new("clock", "This evening").disabled(s.cue.local % DAY_MS >= EVENING_MS);
+        ActionRow::new("clock", t!("This evening")).disabled(s.cue.local % DAY_MS >= EVENING_MS);
     thread_action(ui, s, look, evening, || {
         Msg::Inbox(InboxMsg::Snooze(Snooze::Evening))
     });
-    thread_action(ui, s, look, ActionRow::new("clock", "Tomorrow"), || {
+    thread_action(ui, s, look, ActionRow::new("clock", t!("Tomorrow")), || {
         Msg::Inbox(InboxMsg::Snooze(Snooze::Tomorrow))
     });
-    thread_action(ui, s, look, ActionRow::new("clock", "Next week"), || {
-        Msg::Inbox(InboxMsg::Snooze(Snooze::Week))
-    });
+    thread_action(
+        ui,
+        s,
+        look,
+        ActionRow::new("clock", t!("Next week")),
+        || Msg::Inbox(InboxMsg::Snooze(Snooze::Week)),
+    );
 }
 
 fn confirm_delete(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, busy: bool) {
-    let title = format!("Delete “{name}”?");
+    let title = t!("Delete “{name}”?", name);
     ui.row().w_fill().p(8).children(|ui| {
         super::theme::ink(ui, look, &title, 14., Face::Semibold, INK, false)
             .w_fill()
             .aria_role(cpui::accesskit::Role::Heading);
     });
-    let r = thread_action(ui, s, look, ActionRow::new("xmark", "Cancel"), || {
+    let r = thread_action(ui, s, look, ActionRow::new("xmark", t!("Cancel")), || {
         Msg::Dismiss
     });
     if let Some(r) = r {
@@ -184,7 +193,7 @@ fn confirm_delete(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, busy: boo
         ui,
         s,
         look,
-        ActionRow::new("trash", "Delete permanently").disabled(busy),
+        ActionRow::new("trash", t!("Delete permanently")).disabled(busy),
         || Msg::Timeline(TimelineMsg::Confirm),
     );
 }
@@ -261,8 +270,8 @@ fn thread_action(
 /// Names the status mark of a thread row, empty when the row has none.
 pub(super) fn mark_name(s: &State, id: u64, busy: bool, has_cues: bool) -> &'static str {
     match news_for(s, id) {
-        None if busy => "Working",
-        None if has_cues => "Cue set",
+        None if busy => t!("Working"),
+        None if has_cues => t!("Cue set"),
         news => search_news(news).1,
     }
 }
@@ -301,19 +310,19 @@ pub(super) fn thread_buttons(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize, 
     let more = t.inbox.place == Place::Active && !can_settle(s, id);
     let mut focused = false;
     if two && !more {
-        let r = icon_button(ui, look, "ellipsis", "More");
+        let r = icon_button(ui, look, "ellipsis", t!("More"));
         focused |= r.focused();
         on(s, r, || Msg::Timeline(TimelineMsg::More(id)));
     }
     let (icon, label, msg) = match t.inbox.place {
         Place::Settled(_) => (
             "arrow.uturn.backward",
-            "Reopen",
+            t!("Reopen"),
             Msg::Inbox(InboxMsg::Reopen(id)),
         ),
-        Place::Snoozed(_) => ("clock", "Wake", Msg::Inbox(InboxMsg::Wake(id))),
-        Place::Active if more => ("ellipsis", "More", Msg::Timeline(TimelineMsg::More(id))),
-        Place::Active => ("checkmark", "Settle", Msg::Inbox(InboxMsg::Settle(id))),
+        Place::Snoozed(_) => ("clock", t!("Wake"), Msg::Inbox(InboxMsg::Wake(id))),
+        Place::Active if more => ("ellipsis", t!("More"), Msg::Timeline(TimelineMsg::More(id))),
+        Place::Active => ("checkmark", t!("Settle"), Msg::Inbox(InboxMsg::Settle(id))),
     };
     let r = icon_button(ui, look, icon, label);
     on(s, r, || msg);
@@ -334,11 +343,16 @@ pub(super) fn away_group(
     } else {
         s.inbox.settled
     };
-    let name = if snoozed { "Snoozed" } else { "Settled" };
-    let click_label = if expanded {
-        format!("Collapse {name}, {count}")
+    let name = if snoozed {
+        t!("Snoozed")
     } else {
-        format!("Expand {name}, {count}")
+        t!("Settled")
+    };
+    let click_label = match (snoozed, expanded) {
+        (true, true) => t!("Collapse Snoozed, {count}", count),
+        (true, false) => t!("Expand Snoozed, {count}", count),
+        (false, true) => t!("Collapse Settled, {count}", count),
+        (false, false) => t!("Expand Settled, {count}", count),
     };
     let mut main_r = None;
     let (_, row_r) = menu_item(ui, look, false, 8.)
@@ -375,10 +389,10 @@ pub(super) fn away_group(
 /// Draws the timed undo pill in the sidebar footer.
 pub(super) fn undo_pill(ui: &mut Ui<'_>, s: &State, look: &Look, item: Undo) {
     let label = match item.action {
-        PutAway::Settled => "Settled",
-        PutAway::Snoozed => "Snoozed",
-        PutAway::Archived => "Archived",
-        PutAway::Unpinned => "Unpinned",
+        PutAway::Settled => t!("Settled"),
+        PutAway::Snoozed => t!("Snoozed"),
+        PutAway::Archived => t!("Archived"),
+        PutAway::Unpinned => t!("Unpinned"),
     };
     let alpha = arriving(ui);
     surface(ui.row(), look, 13., alpha)
@@ -390,8 +404,8 @@ pub(super) fn undo_pill(ui: &mut Ui<'_>, s: &State, look: &Look, item: Undo) {
         .children(|ui| {
             caption(ui, look, label, 12., Face::Regular, SOFT);
             let r = menu_item(ui, look, false, 6.).h(22).children(|ui| {
-                caption(ui, look, "Undo", 12., Face::Medium, ACCENT);
-                action(ui, "Undo", false, 22.)
+                caption(ui, look, t!("Undo"), 12., Face::Medium, ACCENT);
+                action(ui, t!("Undo"), false, 22.)
             });
             on(s, r, || Msg::Inbox(InboxMsg::Undo));
         });

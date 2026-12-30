@@ -6,6 +6,7 @@ use super::{
 use crate::*;
 use cpui::{Color, Key, Place, Ui};
 use nimbeam_core::Conversation;
+use nimbeam_locale::t;
 
 pub const ROW: f32 = MENU_H;
 
@@ -88,18 +89,18 @@ pub fn import_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if !m.open {
         return;
     }
-    sheet(ui, s, look, "Close import", |ui, _, room| {
+    sheet(ui, s, look, t!("Close import"), |ui, _, room| {
         query(ui, s, look, room);
         let note = if !m.problem.is_empty() {
             &m.problem
         } else if m.list.is_none() {
-            "Reading conversations"
+            t!("Reading conversations")
         } else if !m.hits.is_empty() {
             ""
         } else if m.query.trim().is_empty() {
-            "No conversations to import"
+            t!("No conversations to import")
         } else {
-            "No matching conversations"
+            t!("No matching conversations")
         };
         ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
         if !note.is_empty() {
@@ -127,7 +128,7 @@ fn query(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
             .center()
             .children(|ui| symbol(ui, look, "magnifyingglass", 15., SOFT));
         let mut query = m.query.clone();
-        let r = query_field(ui, look, "Import a conversation", &mut query);
+        let r = query_field(ui, look, t!("Import a conversation"), &mut query);
         if query != m.query {
             s.send(Msg::Import(ImportMsg::Query(query)))
         }
@@ -136,7 +137,7 @@ fn query(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
             s.send(Msg::Import(ImportMsg::Choose))
         }
         if pending_spinner(ui, m.list.is_none() || m.chosen.is_some()) {
-            spinner(ui, look, 12., SOFT, "Reading")
+            spinner(ui, look, 12., SOFT, t!("Reading"))
         } else {
             ui.row().size(12, 12).children(|_| {});
         }
@@ -165,7 +166,7 @@ fn results(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
 
 fn row(ui: &mut Ui<'_>, s: &State, look: &Look, c: &Conversation, k: usize, moved: bool) {
     let chosen = s.import.selected == k;
-    let hover = look.color(LINE);
+    let hover = look.color(look.chosen());
     let ago = thread_age(s.now_ms, c.at_ms);
     let agent = s.settings.label(c.member);
     let folder = folder_name(&c.folder);
@@ -200,7 +201,7 @@ fn row(ui: &mut Ui<'_>, s: &State, look: &Look, c: &Conversation, k: usize, move
             ui.row()
                 .max_w(160)
                 .children(|ui| caption(ui, look, folder, 12., Face::Regular, SOFT).response());
-            digits(ui, look, &ago, 12., Face::Regular, SOFT).w(34);
+            digits(ui, look, &ago, 12., Face::Regular, SOFT);
         });
     if moved && area.hovered() && !chosen {
         s.send(Msg::Import(ImportMsg::Select(k, false)))

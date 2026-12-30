@@ -71,15 +71,21 @@ impl State {
         self.stage.choices.clone_from(&self.settings.choices);
         self.stage.policy = self.settings.prefs.orchestra;
         self.stage.auto_play = self.settings.prefs.orchestra_auto;
+        nimbeam_core::end_with_connection(self.settings.prefs.end_with_connection);
         self.brief();
         nimbeam_core::know_custom_agents(&self.settings.custom_agents);
-        self.stage.available.clear();
+        let before = take(&mut self.stage.available);
         for a in self.settings.ensemble() {
             if self.usable(a) && self.settings.uses(a) {
                 self.stage.available.extend(self.settings.members(a))
             }
         }
-        self.ranks.led = false;
+        // Asks again only for other agents, and for old rankings once an hour.
+        let old = !self.ranks.data.fresh(self.now_ms)
+            && self.now_ms.saturating_sub(self.ranks.asked_ms) >= HOUR_MS;
+        if before != self.stage.available || old {
+            self.ranks.led = false
+        }
         rank_models(self);
         if self.current.is_none() && self.composer.has_prompt() {
             self.take_only_agent();
@@ -135,6 +141,12 @@ pub struct State {
     pub terminals: HashSet<u64>,
     pub services: Vec<crate::terminal::service::ServiceRow>,
     pub service_stops: Vec<u32>,
+    /// Languages in translation, each with the call that waits for it.
+    pub translations: Vec<(
+        nimbeam_core::Translation,
+        nimbeam_core::Translating,
+        nimbeam_core::ServiceCall,
+    )>,
     pub service_shown: Option<u32>,
     pub stage: Stage,
     pub unsaved: HashSet<u64>,
@@ -177,6 +189,7 @@ pub struct State {
     pub flow: FlowState,
     pub import: ImportState,
     pub host: HostState,
+    pub redialing: Redialing,
     pub servers: ServerState,
     pub phones: Phones,
     pub remotes: Remotes,
@@ -192,6 +205,8 @@ pub struct State {
     pub choose_folder: bool,
     pub copy: Option<String>,
     pub export: Option<Export>,
+    /// The folder and the link of media to save.
+    pub save_media: Option<(String, String)>,
     pub to_end: bool,
     pub notice: String,
     pub front: bool,
@@ -208,7 +223,6 @@ pub struct State {
     pub design: Design,
     pub dark: bool,
     pub still: bool,
-    pub appearance: i32,
     pub now_ms: u64,
     pub messages: std::cell::RefCell<VecDeque<Msg>>,
     pub focus: Option<Focus>,
@@ -224,6 +238,7 @@ impl Default for State {
             terminals: HashSet::new(),
             services: vec![],
             service_stops: vec![],
+            translations: vec![],
             service_shown: None,
             stage: Default::default(),
             unsaved: Default::default(),
@@ -262,6 +277,7 @@ impl Default for State {
             flow: Default::default(),
             import: Default::default(),
             host: Default::default(),
+            redialing: Default::default(),
             servers: Default::default(),
             phones: Default::default(),
             remotes: Default::default(),
@@ -277,6 +293,7 @@ impl Default for State {
             choose_folder: Default::default(),
             copy: Default::default(),
             export: Default::default(),
+            save_media: Default::default(),
             to_end: Default::default(),
             notice: Default::default(),
             front: true,
@@ -293,7 +310,6 @@ impl Default for State {
             design: Default::default(),
             dark: Default::default(),
             still: Default::default(),
-            appearance: -1,
             now_ms: Default::default(),
             messages: Default::default(),
             focus: Default::default(),

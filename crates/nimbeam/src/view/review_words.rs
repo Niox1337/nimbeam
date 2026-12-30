@@ -9,6 +9,7 @@ use super::{
 use crate::*;
 use cpui::{Color, Key, Ui};
 use nimbeam_core::LineKind;
+use nimbeam_locale::t;
 
 struct DiffSpan<'a> {
     text: &'a str,
@@ -47,7 +48,7 @@ pub fn diff_cell(
             .bg(look.color(ground))
             .overflow_hidden()
             .children(|ui| {
-                let (from, part) = piece(&source.raw, row, s.review.grid.columns);
+                let (from, part) = source.piece(row.part);
                 let piece = DiffPiece {
                     line: ix,
                     right,
@@ -71,17 +72,12 @@ pub fn diff_cell(
                         pick.mark(ui, look, &piece, step);
                     });
                     let clicked = if comment {
-                        let side = if source.kind == LineKind::Removed {
-                            "removed "
+                        let label = if source.kind == LineKind::Removed {
+                            t!("Comment on removed line {number}, {part}", number, part)
                         } else {
-                            ""
+                            t!("Comment on line {number}, {part}", number, part)
                         };
-                        let r = action(
-                            ui,
-                            &format!("Comment on {side}line {number}, {part}"),
-                            false,
-                            step,
-                        );
+                        let r = action(ui, &label, false, step);
                         if r.hovered() || r.focused() {
                             ui.row()
                                 .absolute()
@@ -136,7 +132,7 @@ pub fn diff_cell(
                                         .w_fill()
                                         .response();
                                     hint_label(ui, look, &note, &c.text, "");
-                                    let r = icon_button(ui, look, "xmark", "Remove comment");
+                                    let r = icon_button(ui, look, "xmark", t!("Remove comment"));
                                     on(s, r, || Msg::Review(ReviewMsg::Remove(k)));
                                 });
                         });
@@ -160,7 +156,7 @@ pub fn diff_cell(
                         .focus_within(|st| st.border(1, look.color(ACCENT)))
                         .children(|ui| {
                             symbol(ui, look, "text.bubble", 13., SOFT);
-                            field(ui, look, "Comment", &note.field, |text| {
+                            field(ui, look, t!("Comment"), &note.field, |text| {
                                 s.send(Msg::Review(ReviewMsg::Edit(text)))
                             })
                         });
@@ -229,18 +225,6 @@ fn changed_words(a: &[&str], b: &[&str]) -> Vec<bool> {
     marked
 }
 
-fn piece(text: &str, row: DiffRow, columns: usize) -> (usize, &str) {
-    let cols = columns.max(1);
-    let from = text.floor_char_boundary(row.part.saturating_mul(cols).min(text.len()));
-    let end = text.floor_char_boundary(
-        row.part
-            .saturating_add(1)
-            .saturating_mul(cols)
-            .min(text.len()),
-    );
-    (from, &text[from..end])
-}
-
 fn diff_spans<'a>(
     ui: &mut Ui<'_>,
     r: &'a Review,
@@ -254,7 +238,7 @@ fn diff_spans<'a>(
         LineKind::Removed => FAULT,
         _ => INK,
     };
-    let (offset, part) = piece(&line.raw, row, r.grid.columns);
+    let (offset, part) = line.piece(row.part);
     let selected = r.find.hits.get(r.find.current).copied();
     let highlight = r.find.open
         && !r.find.field.is_empty()
@@ -275,7 +259,7 @@ fn diff_spans<'a>(
     let changed = if let Some(j) = line.mate
         && let Some(mate) = r.grid.lines.get(j)
     {
-        let (_, other) = piece(&mate.raw, row, r.grid.columns);
+        let (_, other) = mate.piece(row.part);
         ui.local(("changed", part, other), || {
             changed_words(&tokens, &words(other))
         })

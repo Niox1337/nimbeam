@@ -6,6 +6,7 @@ use crate::{ComputerSetup, ComputerWork, Section, State};
 use nimbeam_core::{
     Act, Ask, Deed, Reach, SCREEN, Seat, ServiceCall, Spot, data_dir, reach, use_proxy,
 };
+use nimbeam_locale::{mark, t, tr};
 use serde_json::{Value, json};
 use std::{
     cmp::Reverse,
@@ -150,7 +151,7 @@ impl Driver {
 
     /// Starts it for these applications. `guide` lets it first ask for the permissions it lacks.
     fn start(&self, apps: &[String], guide: bool) -> Result<(), String> {
-        let failed = |_| "The driver could not be started.".to_owned();
+        let failed = |_| mark!("The driver could not be started.").to_owned();
         self.stop();
         fs::DirBuilder::new()
             .mode(0o700)
@@ -215,12 +216,12 @@ impl Driver {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         if !cmd.status().map_err(failed)?.success() {
-            return Err("The driver could not be started.".into());
+            return Err(mark!("The driver could not be started.").into());
         }
         let started = Instant::now();
         while !guide && !self.up() {
             if started.elapsed() > START {
-                return Err("The driver did not start.".into());
+                return Err(mark!("The driver did not start.").into());
             }
             thread::sleep(Duration::from_millis(20))
         }
@@ -248,7 +249,7 @@ impl Driver {
     /// Calls one of its tools. The arguments go through standard input, where other programs do not
     /// see them.
     fn call(&self, tool: &str, arguments: &Value, picture: Option<&Path>) -> Result<Value, String> {
-        let failed = |_| "The driver does not answer.".to_owned();
+        let failed = |_| mark!("The driver does not answer.").to_owned();
         let mut cmd = Command::new(bundle().join("Contents/MacOS/cua-driver"));
         cmd.args(["call", tool, "--socket"]).arg(self.socket());
         if let Some(path) = picture {
@@ -272,7 +273,7 @@ impl Driver {
         let why = answer["refusal"]["message"].as_str().map(str::to_owned);
         let why = why.unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().into());
         Err(if why.is_empty() {
-            "This did not work.".into()
+            mark!("This did not work.").into()
         } else {
             why
         })
@@ -402,22 +403,35 @@ impl Computer {
             return Ok(None);
         }
         let agent = seat.agent.label();
-        let how = match reach {
-            Reach::Full => "see and operate it",
-            Reach::Click => "see it and click, but not type",
-            _ => "see it, but not click or type",
+        let mut detail = match reach {
+            Reach::Full => t!(
+                "{agent} can see and operate it in this thread until Nimbeam quits.",
+                agent
+            ),
+            Reach::Click => t!(
+                "{agent} can see it and click, but not type in this thread until Nimbeam quits.",
+                agent
+            ),
+            _ => t!(
+                "{agent} can see it, but not click or type in this thread until Nimbeam quits.",
+                agent
+            ),
         };
         let risk = match app.id.as_str() {
-            "com.apple.finder" => "\nFinder can move and delete files.",
-            "com.apple.systempreferences" => "\nIts switches decide how this Mac is protected.",
+            "com.apple.finder" => t!("Finder can move and delete files."),
+            "com.apple.systempreferences" => t!("Its switches decide how this Mac is protected."),
             _ => "",
         };
+        let stop = t!("Control-Option-Command-Period stops it from anywhere.");
+        for line in [risk, stop, &app.id] {
+            if !line.is_empty() {
+                detail.push('\n');
+                detail.push_str(line)
+            }
+        }
         Ok(Some(Ask {
-            tool: format!("Use {}", app.name),
-            detail: format!(
-                "{agent} can {how} in this thread until Nimbeam quits.{risk}\nControl-Option-Command-Period stops it from anywhere.\n{}",
-                app.id
-            ),
+            tool: t!("Use {name}", name = app.name),
+            detail,
             lasting: true,
             ..Ask::default()
         }))
@@ -522,7 +536,7 @@ impl Hand {
             self.going()?;
             if !self.driver.granted()? {
                 self.driver.stop();
-                return Err("macOS does not allow this yet. The user sets it up in Nimbeam under Settings, General, Computer use.".into());
+                return Err("macOS does not allow this yet. The user sets it up in Nimbeam under Settings, Threads, Computer use.".into());
             }
             self.apps.clone_from(&job.allowed)
         }
@@ -714,7 +728,7 @@ pub struct SetupJob {
 
 pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
     let on = s.settings.prefs.computer;
-    let general = s.in_settings && s.page.section == Section::General;
+    let general = s.in_settings && s.page.section == Section::Threads;
     let ComputerSetup {
         installed,
         loading,
@@ -729,7 +743,8 @@ pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
                 *loading = Some(count.load(Ordering::Relaxed) as f32 / BYTES as f32)
             }
             result => {
-                let result = result.unwrap_or_else(|_| Err("The installation ended early.".into()));
+                let result =
+                    result.unwrap_or_else(|_| Err(t!("The installation ended early.").into()));
                 *installed = Some(result.is_ok());
                 *problem = result.err().unwrap_or_default();
                 *loading = None;
@@ -747,7 +762,7 @@ pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
                 *asking = false;
                 job.grant = None;
                 if let Err(why) = result {
-                    s.notice = why
+                    s.notice = tr(&why).into()
                 }
             }
         }
@@ -801,19 +816,19 @@ fn install(count: &AtomicU64, notify: &Notify) -> Result<(), String> {
     let target = bundle();
     let place = target
         .parent()
-        .ok_or("There is no folder for the driver.")?;
+        .ok_or(t!("There is no folder for the driver."))?;
     let folder = place.with_extension("new");
     let _ = fs::remove_dir_all(&folder);
     let result = unpack(&folder, count, notify).and_then(|()| {
         let _ = fs::remove_dir_all(place);
-        fs::rename(&folder, place).map_err(|_| "The driver could not be saved.".into())
+        fs::rename(&folder, place).map_err(|_| t!("The driver could not be saved.").into())
     });
     let _ = fs::remove_dir_all(&folder);
     result
 }
 
 fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), String> {
-    let failed = |_: io::Error| "The driver could not be saved.".to_owned();
+    let failed = |_: io::Error| t!("The driver could not be saved.").to_owned();
     fs::create_dir_all(folder).map_err(failed)?;
     let archive = folder.join("archive");
     let mut cmd = Command::new("/usr/bin/curl");
@@ -867,7 +882,7 @@ fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), Strin
     let ended = child.wait().is_ok_and(|status| status.success());
     copied.map_err(failed)?;
     if !ended {
-        return Err("The download failed.".into());
+        return Err(t!("The download failed.").into());
     }
     let mut sum = Command::new("/usr/bin/shasum");
     let sum = sum
@@ -876,7 +891,7 @@ fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), Strin
         .output()
         .map_err(failed)?;
     if !sum.stdout.starts_with(SHA256.as_bytes()) {
-        return Err("The download is damaged and was removed.".into());
+        return Err(t!("The download is damaged and was removed.").into());
     }
     let mut tar = Command::new("/usr/bin/tar");
     tar.arg("-xzf").arg(&archive).arg("-C").arg(folder);
@@ -890,6 +905,6 @@ fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), Strin
     if done && folder.join("CuaDriver.app").is_dir() {
         Ok(())
     } else {
-        Err("The driver could not be unpacked.".into())
+        Err(t!("The driver could not be unpacked.").into())
     }
 }

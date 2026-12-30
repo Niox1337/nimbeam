@@ -64,6 +64,12 @@ fn a_line_comment_survives_a_fresh_diff_and_joins_the_draft_without_sending() {
     s.update(Msg::Review(ReviewMsg::Edit("Why?".into())));
     s.update(write());
     s.update(Msg::Review(ReviewMsg::Cancel));
+    s.update(write());
+    s.update(Msg::Review(ReviewMsg::Edit("Later".into())));
+    s.update(Msg::Preference(Preference::Show(Section::Usage)));
+    escape(&mut s);
+    assert!(!s.in_settings);
+    assert_eq!(s.history.comments.pop().unwrap().text, "Later");
     s.show_report(report(&diff.replace("+8", "+9")));
     assert_eq!(s.history.comments[0].line.number, 9);
     s.update(Msg::Review(ReviewMsg::Collect));

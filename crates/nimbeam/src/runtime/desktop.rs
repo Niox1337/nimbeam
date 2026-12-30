@@ -1,6 +1,9 @@
 use crate::{Note, Notify};
 use std::sync::Mutex;
 
+/// Stands for a thread when the system does not allow notifications.
+pub const REFUSED: u64 = u64::MAX;
+
 static CLICKED: Mutex<(Vec<u64>, Option<Notify>)> = Mutex::new((Vec::new(), None));
 
 extern "C" fn clicked(thread: u64) {
@@ -32,6 +35,13 @@ mod system {
         fn nimbeam_watch_notices(clicked: extern "C" fn(u64));
         fn nimbeam_notify(thread: u64, title: *const c_char, body: *const c_char);
         fn nimbeam_forget_notice(thread: u64);
+        fn nimbeam_allow_notices(refused: extern "C" fn(u64));
+    }
+
+    /// Asks the system for the permission. A refusal arrives as a click on `REFUSED`.
+    pub fn allow_notices() {
+        // SAFETY: The callback is a function that lives as long as the program.
+        unsafe { nimbeam_allow_notices(clicked) }
     }
 
     pub fn watch_notices(notify: Notify) {

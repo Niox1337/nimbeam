@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::{Disk, FileJob, FileOutcome};
+use nimbeam_locale::t;
 impl FilePanel {
     fn unsaved(&self) -> Option<String> {
         self.doc.dirty().then(|| self.doc.text())
@@ -70,7 +71,7 @@ pub fn open_file(f: &mut FilePanel, folder: &str, link: &str) -> bool {
     };
     panel.apply_disk(disk, false);
     if let Some(number) = link
-        .split_once(':')
+        .rsplit_once(':')
         .and_then(|(_, n)| n.parse::<u64>().ok())
         && number > 0
     {
@@ -207,9 +208,9 @@ pub fn file_work(s: &mut State, job: &mut FileWork, ui: &cpui::Ui<'_>, notify: &
 }
 fn file_error(s: &mut State, save: bool) {
     s.notice = if save {
-        "Could not save the file."
+        t!("Could not save the file.")
     } else {
-        "Could not reload the file."
+        t!("Could not reload the file.")
     }
     .into();
     s.file.search.open = false;

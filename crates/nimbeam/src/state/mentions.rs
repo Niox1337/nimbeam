@@ -176,7 +176,7 @@ pub fn listings(
                 m.folder = found.folder;
                 s.composer.match_files()
             } else {
-                s.notice = "Could not read the folder.".into();
+                s.notice = t!("Could not read the folder.").into();
                 m.close()
             }
         }
@@ -195,7 +195,7 @@ pub fn listings(
         })
         .is_ok();
     if !m.loading {
-        s.notice = "Could not search for files.".into();
+        s.notice = t!("Could not search for files.").into();
         m.close()
     }
 }

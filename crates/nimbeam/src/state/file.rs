@@ -1,5 +1,6 @@
 use crate::*;
 use nimbeam_core::position;
+use nimbeam_locale::t;
 pub enum FileMsg {
     Input(EditorMsg),
     Lines(LineEdit),
@@ -217,7 +218,7 @@ fn finish_file(s: &mut State) {
     let quit = s.file.quitting;
     s.file = FilePanel::default();
     if !quit {
-        s.focus = Some(Focus::Menu("composer"))
+        s.focus = Some(Focus::Composer)
     } else if s.asks_to_quit() {
         preference(s, Preference::Ask(Confirmation::Quit))
     } else {
@@ -229,7 +230,7 @@ pub fn saved_document(s: &mut State) -> bool {
         return true;
     }
     s.file.search.open = false;
-    s.notice = "Save changes before opening.".into();
+    s.notice = t!("Save changes before opening.").into();
     false
 }
 pub fn update_file(s: &mut State, msg: FileMsg) {

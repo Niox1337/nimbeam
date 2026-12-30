@@ -2,10 +2,11 @@ use crate::*;
 use nimbeam_core::{
     CheckResult, GitError, PullBranch, PullText, create_pull, headline, look_up_pull,
 };
+use nimbeam_locale::{mark, t, tr};
 use std::sync::mpsc::TryRecvError;
 
-const ASKING: &str = "Asking GitHub";
-const NO_ANSWER: &str = "Could not ask GitHub.";
+const ASKING: &str = mark!("Asking GitHub");
+const NO_ANSWER: &str = mark!("Could not ask GitHub.");
 const PULL_NS: u64 = 30_000_000_000;
 
 pub enum PullMsg {
@@ -107,7 +108,7 @@ pub fn update_pull(s: &mut State, msg: PullMsg) {
         PullMsg::Body(text) => form.text.body = text,
         PullMsg::Base(text) => form.text.base = text,
         PullMsg::Draft(on) => form.text.draft = on,
-        PullMsg::Create if busy => form.error = "Wait for Git to finish in this folder.".into(),
+        PullMsg::Create if busy => form.error = t!("Wait for Git to finish in this folder.").into(),
         PullMsg::Create if form.ready() => {
             form.error.clear();
             s.pull.creating = true;
@@ -126,7 +127,7 @@ impl PullForm {
 /// Opens the dialog, after a question to GitHub when the last answer is out of date.
 fn ask_pull(s: &mut State) {
     if s.pull.creating {
-        s.notice = "The pull request is being created.".into();
+        s.notice = t!("The pull request is being created.").into();
         return;
     }
     if s.at().is_none() {
@@ -148,7 +149,7 @@ fn ask_pull(s: &mut State) {
     }
     s.pull.place = None;
     s.pull.asked = true;
-    s.notice = ASKING.into()
+    s.notice = tr(ASKING).into()
 }
 
 fn open_form(s: &mut State, branch: PullBranch) {
@@ -207,7 +208,7 @@ fn ask_for_fix(s: &mut State) {
         }
     }
     if !s.composer.text().is_empty() {
-        s.notice = "Clear the prompt before asking the agent to fix the checks.".into();
+        s.notice = t!("Clear the prompt before asking the agent to fix the checks.").into();
         return;
     }
     s.composer.insert(text.trim_end());
@@ -242,7 +243,7 @@ fn answered(s: &mut State, reply: PullReply, now: u64) {
                 return;
             }
             let asked = std::mem::take(&mut s.pull.asked);
-            if asked && s.notice == ASKING {
+            if asked && s.notice == tr(ASKING) {
                 s.notice.clear()
             }
             s.pull.due_ns = 0;
@@ -295,7 +296,7 @@ pub fn pull_work(
             Err(TryRecvError::Disconnected) => {
                 s.pull.creating = false;
                 s.pull.asked = false;
-                s.notice = NO_ANSWER.into()
+                s.notice = tr(NO_ANSWER).into()
             }
         }
         *job = None
@@ -311,7 +312,7 @@ pub fn pull_work(
         .ok();
         if job.is_none() {
             s.pull.creating = false;
-            s.notice = NO_ANSWER.into()
+            s.notice = tr(NO_ANSWER).into()
         }
         return None;
     }
@@ -327,7 +328,7 @@ pub fn pull_work(
         if s.pull.asked && !s.review.loading && !s.review.wanted {
             s.pull.asked = false;
             if !s.review.failed {
-                s.notice = "This folder is not a Git repository.".into()
+                s.notice = t!("This folder is not a Git repository.").into()
             }
         }
         return None;
@@ -355,7 +356,7 @@ pub fn pull_work(
     })
     .ok();
     if job.is_none() && std::mem::take(&mut s.pull.asked) {
-        s.notice = NO_ANSWER.into()
+        s.notice = tr(NO_ANSWER).into()
     }
     None
 }

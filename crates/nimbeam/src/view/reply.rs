@@ -11,6 +11,7 @@ use super::{
 use crate::Export;
 use crate::select::{Drawn, Node, Pick};
 use cpui::{CursorIcon, Font, FontSystem, Rect, Sizing, Ui};
+use nimbeam_locale::t;
 use plinth_markdown::{Alert, Align};
 use std::{ops::Range, rc::Rc};
 
@@ -298,13 +299,13 @@ impl<'a> Row<'a, '_> {
             }
             if top {
                 let toggle = if plotted {
-                    ("tablecells", "Show table")
+                    ("tablecells", t!("Show table"))
                 } else {
-                    ("chart.bar", "Show chart")
+                    ("chart.bar", t!("Show chart"))
                 };
                 let buttons = [
-                    ("doc.on.doc", "Copy table"),
-                    ("square.and.arrow.down", "Save CSV"),
+                    ("doc.on.doc", t!("Copy table")),
+                    ("square.and.arrow.down", t!("Save CSV")),
                     toggle,
                 ];
                 let count = if table.chart.is_some() { 3 } else { 2 };
@@ -401,9 +402,9 @@ impl<'a> Row<'a, '_> {
                 .children(|ui| {
                     let height = look.line_height(ui.font_system(), font);
                     let (mark, tone, name) = if done {
-                        ("checkmark.square.fill", ACCENT, "Done")
+                        ("checkmark.square.fill", ACCENT, t!("Done"))
                     } else {
-                        ("square", FAINT, "Open")
+                        ("square", FAINT, t!("Open" @ "state"))
                     };
                     ui.row()
                         .size(font.size.ceil(), height)
@@ -470,10 +471,10 @@ impl<'a> Row<'a, '_> {
                     let tex = source.trim_start_matches("$$\n").trim_end_matches("\n$$");
                     let ink = if block.quotes > 0 { SOFT } else { INK };
                     let ink = Some(look.color(ink));
-                    (typeset::display(&fonts, tex, font), ink, "Copy formula")
+                    (typeset::display(&fonts, tex, font), ink, t!("Copy formula"))
                 } else {
                     let drawing = typeset::diagram(&fonts, look, source, font, width);
-                    (drawing, None, "Copy diagram source")
+                    (drawing, None, t!("Copy diagram source"))
                 };
                 let k = (width / drawing.width.max(1.)).min(1.);
                 let left = (width - drawing.width * k) / 2.;
@@ -502,14 +503,14 @@ impl<'a> Row<'a, '_> {
                             });
                     }
                     let toggle = match (plain.get(), formula) {
-                        (false, _) => ("curlybraces", "Show source"),
-                        (_, true) => ("eye", "Show formula"),
-                        _ => ("eye", "Show diagram"),
+                        (false, _) => ("curlybraces", t!("Show source")),
+                        (_, true) => ("eye", t!("Show formula")),
+                        _ => ("eye", t!("Show diagram")),
                     };
                     let buttons = [
                         ("doc.on.doc", name),
                         toggle,
-                        ("square.and.arrow.down", "Save diagram as PNG"),
+                        ("square.and.arrow.down", t!("Save diagram as PNG")),
                     ];
                     match corner(
                         ui,
@@ -617,8 +618,8 @@ impl<'a> Row<'a, '_> {
                                 look,
                                 self.pick.over(code),
                                 &[
-                                    ("doc.on.doc", "Copy code"),
-                                    ("square.and.arrow.down", "Save code"),
+                                    ("doc.on.doc", t!("Copy code")),
+                                    ("square.and.arrow.down", t!("Save code")),
                                 ],
                             ) {
                                 Some(0) => ui.copy_text(self.reply.code_source(first)),
@@ -861,7 +862,7 @@ pub fn render_row<'a>(
 }
 
 // Groups keep long paragraphs virtual even when a reply has no hard line breaks.
-const GROUP: usize = 8;
+pub const GROUP: usize = 8;
 
 /// Splits a reply into rows for a virtual list. A long paragraph gives one row for each group of its lines.
 pub fn pieces(

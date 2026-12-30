@@ -164,7 +164,7 @@ pub fn send_prompt(s: &mut State) {
             return;
         }
         if !s.stage.send_next(i) {
-            s.notice = "The queued agent is unavailable.".into();
+            s.notice = t!("The queued agent is unavailable.").into();
             return;
         }
     } else {
@@ -202,6 +202,7 @@ pub fn send_prompt(s: &mut State) {
         }
         return;
     }
+    keep_comment(s);
     s.review.close();
     s.to_end = true;
     s.focus(Focus::Composer)

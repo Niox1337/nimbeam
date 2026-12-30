@@ -2,6 +2,7 @@ use crate::*;
 use nimbeam_core::{
     EntryKind, GitReply, GitRequest, GitWork, Mode, Preview, checkpoint_now, hang_up_stalled,
 };
+use nimbeam_locale::{mark, t};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -84,7 +85,7 @@ pub fn checkpoint_jobs(s: &mut State, requests: &Sender<GitRequest>, path: Optio
             }
         } else if now >= job.checkpoint_due {
             job.checked = true;
-            s.notice = "Checkpoint timed out.".into()
+            s.notice = t!("Checkpoint timed out.").into()
         }
     }
 }
@@ -153,7 +154,7 @@ pub fn checkpoint_ends(s: &mut State, requests: &Sender<GitRequest>, path: Optio
             {
                 s.history.ending += 1
             } else {
-                s.notice = "Could not record the end of the run.".into()
+                s.notice = t!("Could not record the end of the run.").into()
             }
         }
         false
@@ -211,7 +212,7 @@ pub fn review_intercepts(s: &mut State, msg: &Msg) -> bool {
         )
         && overlaps(&s.setup.folder, &s.history.restoring)
     {
-        s.notice = "Wait for the files to be restored.".into();
+        s.notice = t!("Wait for the files to be restored.").into();
         return true;
     }
     false
@@ -277,7 +278,7 @@ pub fn restored(s: &mut State, undo: u64, error: String) {
     let Some(i) = s.stage.find(id) else { return };
     let t = &mut s.stage.threads[i];
     let (kind, text) = if error.is_empty() {
-        (EntryKind::Step, "Files restored".into())
+        (EntryKind::Step, mark!("Files restored").into())
     } else {
         (EntryKind::Fault, error)
     };

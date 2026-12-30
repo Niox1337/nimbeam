@@ -1,5 +1,6 @@
 use crate::bundle;
 use crate::regular;
+use nimbeam_locale::mark;
 use std::{
     io::Read,
     path::Path,
@@ -7,11 +8,11 @@ use std::{
 };
 
 pub const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
+    mark!("Reveal in Finder")
 } else if cfg!(windows) {
-    "Show in File Explorer"
+    mark!("Show in File Explorer")
 } else {
-    "Show in Files"
+    mark!("Show in Files")
 };
 fn extension(path: &str) -> String {
     Path::new(path)
@@ -179,16 +180,20 @@ pub fn reveal(path: &str) -> bool {
         start_task(Command::new("/usr/bin/dbus-send").args([
             "--session",
             "--type=method_call",
+            "--print-reply",
             "--dest=org.freedesktop.FileManager1",
             "/org/freedesktop/FileManager1",
             "org.freedesktop.FileManager1.ShowItems",
             &uri,
             "string:",
-        ]))
+        ])) || Path::new(path)
+            .parent()
+            .and_then(Path::to_str)
+            .is_some_and(gio_open)
     }
 }
 /// Opens a file or folder in `app`, or in the default one, a text editor for `text`.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn open_with(path: &str, app: &str, text: bool) -> bool {
     let mut command = Command::new("/usr/bin/open");
     if !app.is_empty() {
@@ -198,9 +203,37 @@ pub fn open_with(path: &str, app: &str, text: bool) -> bool {
     }
     start_task(command.arg(path))
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn open_terminal(folder: &str) -> bool {
     open_with(folder, "Terminal", false)
+}
+/// Starts a program without waiting for its end.
+#[cfg(target_os = "linux")]
+fn start_app(command: &mut Command) -> bool {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let _ = std::thread::Builder::new().spawn(move || child.wait());
+    true
+}
+/// Opens a file or folder in `app`, or in the default one.
+#[cfg(target_os = "linux")]
+pub fn open_with(path: &str, app: &str, _: bool) -> bool {
+    if app.is_empty() {
+        gio_open(path)
+    } else {
+        start_app(Command::new(app).arg(path))
+    }
+}
+#[cfg(target_os = "linux")]
+pub fn open_terminal(folder: &str) -> bool {
+    ["xdg-terminal-exec", "x-terminal-emulator"]
+        .iter()
+        .any(|app| start_app(Command::new(app).current_dir(folder)))
 }
 #[cfg(windows)]
 pub fn open_document(path: &str) -> bool {

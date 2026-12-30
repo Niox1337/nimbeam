@@ -7,6 +7,7 @@ use crate::view::{
     widgets::{icon_button, panel},
 };
 use cpui::{Color, Font, FontSystem, Key, Rect, Response, Sizing, TextDirection, Ui};
+use nimbeam_locale::t;
 use std::{ops::Range, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -135,7 +136,6 @@ pub struct Pick {
     pub copy: bool,
     pub hits: Vec<(Node, Range<usize>)>,
     pub current: usize,
-    pub reveal: bool,
     pub(crate) export: Option<crate::Export>,
     pub(crate) hovered_code: Option<(u64, usize)>,
     pub(crate) next_code: Option<(u64, usize)>,
@@ -421,7 +421,7 @@ impl Pick {
         };
         self.button = Some(Rect::new(left, top, w, h));
         let button = ui.overlay(cpui::Place::At(left, top)).children(|ui| {
-            panel(ui, look, 1.).children(|ui| icon_button(ui, look, "quote", "Quote in prompt"))
+            panel(ui, look, 1.).children(|ui| icon_button(ui, look, "quote", t!("Quote in prompt")))
         });
         button.clicked().then(|| {
             self.from = None;

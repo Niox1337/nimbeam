@@ -131,7 +131,7 @@ pub fn scan_entries(
             if cancelled() {
                 return None;
             }
-            let text = &e.text;
+            let text = e.reply();
             let start = text.floor_char_boundary(offset.saturating_sub(48));
             let next = text.floor_char_boundary(offset + 32768);
             let end =

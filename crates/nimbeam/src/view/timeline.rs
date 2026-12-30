@@ -8,6 +8,7 @@ use super::{
 };
 use crate::*;
 use cpui::{Align, Key, Rect, Response, Side, Ui};
+use nimbeam_locale::{mark, t, tr};
 
 const THREAD_LEFT: f32 = 32.;
 const INDENT: f32 = 14.;
@@ -154,7 +155,7 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
             sidebar_pages(ui, s, look);
             if items.is_empty() {
                 ui.row().w_fill().px(8).py(look.spacing(8.)).children(|ui| {
-                    caption(ui, look, "No threads yet", 12., Face::Regular, SOFT);
+                    caption(ui, look, t!("No threads yet"), 12., Face::Regular, SOFT);
                 });
             }
             let list = ui
@@ -288,7 +289,7 @@ fn sidebar_header(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .pb(6)
         .drag_window()
         .children(|ui| {
-            let r = icon_button(ui, look, "magnifyingglass", "Search threads");
+            let r = icon_button(ui, look, "magnifyingglass", t!("Search threads"));
             on(s, r, || Msg::Timeline(TimelineMsg::Search));
         });
 }
@@ -301,14 +302,14 @@ fn sidebar_pages(ui: &mut Ui<'_>, s: &State, look: &Look) {
             ui,
             look,
             "square.and.pencil",
-            "New thread",
+            t!("New thread"),
             &keys,
             s.current.is_none() && s.remote().is_none() && !s.in_settings,
         );
         on(s, r, || Msg::New);
         for section in SECTIONS.into_iter().filter(|s| s.is_page()) {
             let open = s.in_settings && s.page.section == section;
-            let r = page_row(ui, look, section.icon(), section.label(), "", open);
+            let r = page_row(ui, look, section.icon(), section.title(), "", open);
             on(s, r, || {
                 if open {
                     Msg::Settings(false)
@@ -329,7 +330,7 @@ fn page_row(
     open: bool,
 ) -> Response {
     let height = look.spacing(30.).max(28.);
-    ui.key(label, |ui| {
+    ui.key(icon, |ui| {
         let row = menu_item(ui, look, open, 8.).w_fill().h(height).gap(8);
         row.children(|ui| {
             let mark = ui.row().size(16, 16).center();
@@ -348,7 +349,7 @@ fn sidebar_footer(ui: &mut Ui<'_>, s: &State, look: &Look) {
         let r = ui
             .row()
             .pl(2)
-            .children(|ui| icon_button(ui, look, "gearshape", "Settings"));
+            .children(|ui| icon_button(ui, look, "gearshape", t!("Settings")));
         on(s, r, || {
             Msg::Preference(Preference::Show(s.settings_section()))
         });
@@ -368,7 +369,7 @@ fn pins_heading(ui: &mut Ui<'_>, look: &Look, height: f32) {
         .items_center()
         .children(|ui| {
             lead_mark(ui, |ui| symbol(ui, look, "pin", 13., SOFT));
-            caption(ui, look, "Pinned", 13., Face::Medium, SOFT)
+            caption(ui, look, t!("Pinned"), 13., Face::Medium, SOFT)
                 .aria_role(cpui::accesskit::Role::Heading);
         });
 }
@@ -457,9 +458,9 @@ fn folder_row(
     let draft = s.has_draft(path);
     let name = project_name(&s.settings, path);
     let click_label = if folded {
-        format!("Expand {path}")
+        t!("Expand {name}", name = path)
     } else {
-        format!("Collapse {path}")
+        t!("Collapse {name}", name = path)
     };
     let prev_show = ui.local(("folder_show", key), || false);
     let mut main_r = None;
@@ -494,10 +495,10 @@ fn folder_row(
                     Side::Right,
                     Align::Center,
                 );
-                let b = icon_button(ui, look, "gearshape", &format!("Settings of {name}"));
+                let b = icon_button(ui, look, "gearshape", &t!("Settings of {name}", name));
                 btn_focused = b.focused();
                 on(s, b, || Msg::Project(ProjectMsg::Open(path.to_owned())));
-                let b = icon_button(ui, look, "plus", &format!("New thread in {name}"));
+                let b = icon_button(ui, look, "plus", &t!("New thread in {name}", name));
                 btn_focused |= b.focused();
                 on(s, b, || Msg::Timeline(TimelineMsg::Start(path.to_owned())));
             } else if draft {
@@ -528,17 +529,21 @@ fn computer_row(
 ) -> RowOutcome {
     let remote = &s.remotes.list[c];
     let up = remote.session.up();
-    let verb = if s.remotes.folded.contains(&remote.computer) {
-        "Expand"
+    let fold = if s.remotes.folded.contains(&remote.computer) {
+        t!("Expand {name}", name = remote.name)
     } else {
-        "Collapse"
+        t!("Collapse {name}", name = remote.name)
     };
-    let state = if up { "Connected" } else { "Not connected" };
+    let state = if up {
+        t!("Connected")
+    } else {
+        t!("Not connected")
+    };
     let shown = ui.local(("computer_show", key), || false);
     let (mut main, mut focused) = (None, false);
     let row = menu_item(ui, look, false, 0.).w_fill().h(height);
     let (_, area) = row.pl(8).pr(4).gap(8).children_with_response(|ui| {
-        let label = format!("{verb} {}, {state}", remote.name);
+        let label = format!("{fold}, {state}");
         let r = action(ui, &label, false, height);
         hint_at(ui, look, &r, state, Side::Right, Align::Center);
         on(s, r, || {
@@ -551,7 +556,12 @@ fn computer_row(
         mark.children(|ui| symbol(ui, look, "desktop", 14., tone));
         caption(ui, look, &remote.name, 13., Face::Medium, tone).w_fill();
         if up && (shown || focused) {
-            let r = icon_button(ui, look, "plus", &format!("New thread on {}", remote.name));
+            let r = icon_button(
+                ui,
+                look,
+                "plus",
+                &t!("New thread on {name}", name = remote.name),
+            );
             focused |= r.focused();
             on(s, r, || {
                 Msg::Remotes(RemotesMsg::Open(remote.computer.clone(), None))
@@ -592,15 +602,15 @@ fn remote_row(
     let (main, area) = line.children_with_response(|ui| {
         let mut label = row.title.clone();
         let status = match row.status {
-            nimbeam_link::Status::Working => "Working",
-            nimbeam_link::Status::Asks => "Waiting for an answer",
-            nimbeam_link::Status::Unread if !open => "Unread",
-            nimbeam_link::Status::Failed => "Failed",
+            nimbeam_link::Status::Working => mark!("Working"),
+            nimbeam_link::Status::Asks => mark!("Waiting for an answer"),
+            nimbeam_link::Status::Unread if !open => mark!("Unread"),
+            nimbeam_link::Status::Failed => mark!("Failed"),
             _ => "",
         };
         if !status.is_empty() {
             label.push_str(", ");
-            label.push_str(status);
+            label.push_str(tr(status));
         }
         if !row.note.is_empty() && row.note != status {
             label.push_str(", ");
@@ -697,9 +707,10 @@ fn thread_row(
             let cues = !t.cues.is_empty();
             let status = mark_name(s, id, busy, cues);
             let mut click_label = match row.parent {
-                Some(p) => std::borrow::Cow::Owned(format!(
-                    "{}, fork of {}",
-                    t.title, s.stage.threads[p].title
+                Some(p) => std::borrow::Cow::Owned(t!(
+                    "{thread}, fork of {parent}",
+                    thread = t.title,
+                    parent = s.stage.threads[p].title
                 )),
                 None => std::borrow::Cow::Borrowed(t.title.as_str()),
             };
@@ -708,8 +719,8 @@ fn thread_row(
                 click_label += status;
             }
             if !when.is_empty() {
-                click_label += ", wakes ";
-                click_label += when;
+                click_label =
+                    t!("{thread}, wakes {time}", thread = click_label, time = when).into();
             }
             let r = action(ui, &click_label, on_row, height);
             let show =
@@ -737,8 +748,11 @@ fn thread_row(
             on(s, r, || Msg::Open(id));
             claim(ui, s, &r, Focus::Thread(id, false));
             if row.children > 0 {
-                let verb = if row.folded { "Expand" } else { "Collapse" };
-                let label = format!("{verb} forks of {}", t.title);
+                let label = if row.folded {
+                    t!("Expand forks of {thread}", thread = t.title)
+                } else {
+                    t!("Collapse forks of {thread}", thread = t.title)
+                };
                 let b = ui
                     .row()
                     .absolute()

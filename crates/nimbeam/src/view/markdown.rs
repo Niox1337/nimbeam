@@ -6,6 +6,7 @@ use super::{
 };
 use crate::lexer::LexState;
 use nimbeam_core::{Media, media};
+use nimbeam_locale::t;
 use plinth_markdown::{self as md, Alert, Align, ParseOptions, Style};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -220,7 +221,7 @@ impl Block {
 /// The row for a picture, a video or a sound, with the name of its file unless it has another.
 pub fn media_row(kind: Media, link: &str, alt: &str) -> Block {
     let name = if link.starts_with("data:") {
-        "image"
+        t!("image")
     } else {
         link.rsplit(['/', '\\']).next().unwrap_or(link)
     };
@@ -453,7 +454,10 @@ impl Rows<'_> {
             }
             md::Block::Heading(level, text) => {
                 let body = inline(text, self.files, tone, true);
-                self.add(at, Kind::Heading(*level), vec![body])
+                if !body.text.trim().is_empty() {
+                    self.add(at, Kind::Heading(*level), vec![body])
+                }
+                self.media(at, text)
             }
             md::Block::Code { lang, text, .. } => {
                 if !self.special(at, text, lang) {
@@ -506,7 +510,7 @@ impl Rows<'_> {
                 }
             }
             md::Block::Table(align, rows, head) => {
-                let rows = rows
+                let cells = rows
                     .iter()
                     .enumerate()
                     .map(|(i, row)| {
@@ -515,7 +519,10 @@ impl Rows<'_> {
                             .collect()
                     })
                     .collect();
-                self.table(at, align.clone(), rows, *head);
+                self.table(at, align.clone(), cells, *head);
+                for cell in rows.iter().flatten() {
+                    self.media(at, cell)
+                }
             }
             md::Block::Footnote(number, blocks) => {
                 self.item(at, &format!("[{number}]"), None, blocks, Marker::Footnote)
@@ -525,6 +532,7 @@ impl Rows<'_> {
             } => {
                 let title = inline(summary, self.files, tone, true);
                 self.add(at, Kind::Paragraph, vec![title]);
+                self.media(at, summary);
                 self.blocks(
                     Spot {
                         inset: at.inset + STEP,
@@ -631,6 +639,7 @@ pub struct Shown {
     count: usize,
     reply: OnceCell<Reply>,
     long: Option<Box<Long>>,
+    width: Cell<Option<(Measure, f32)>>,
     /// The last pass that used the rows.
     used: Cell<u64>,
 }
@@ -642,6 +651,16 @@ struct Long {
     /// The number of their lines.
     lines: RefCell<Option<(Measure, Rc<[usize]>)>>,
 }
+impl Long {
+    fn of(rows: Vec<usize>) -> Option<Box<Self>> {
+        (!rows.is_empty()).then(|| {
+            Box::new(Self {
+                rows,
+                lines: RefCell::default(),
+            })
+        })
+    }
+}
 impl Shown {
     pub fn new(reply: Reply) -> Self {
         let mut shown = Self {
@@ -649,18 +668,23 @@ impl Shown {
             count: 0,
             reply: OnceCell::from(reply),
             long: None,
+            width: Cell::default(),
             used: Cell::new(0),
         };
         shown.note();
         shown
     }
-    /// A prompt or a fault, whose rows are read when they are needed.
-    pub fn lines(id: u64, text: &str) -> Self {
+    /// A prompt or a fault, whose rows are read when they are needed. `split` lets a long line
+    /// take several rows of the list.
+    pub fn lines(id: u64, text: &str, split: bool) -> Self {
+        let lines = text.split('\n').enumerate();
+        let long = lines.filter(|(_, line)| split && line.len() >= LONG);
         Self {
             id,
             count: text.split('\n').count(),
             reply: OnceCell::new(),
-            long: None,
+            long: Long::of(long.map(|(row, _)| row).collect()),
+            width: Cell::default(),
             used: Cell::new(0),
         }
     }
@@ -670,12 +694,7 @@ impl Shown {
             return;
         };
         self.count = reply.blocks.len();
-        self.long = (!reply.long.is_empty()).then(|| {
-            Box::new(Long {
-                rows: reply.long.clone(),
-                lines: RefCell::default(),
-            })
-        })
+        self.long = Long::of(reply.long.clone())
     }
     /// Lets go of the rows if no pass from `pass` on has used them.
     pub fn rest(&mut self, pass: u64) {
@@ -711,6 +730,17 @@ impl<'a> Text<'a> {
         self.shown.used.set(self.pass);
         let read = || self.source.read(self.shown.id);
         self.shown.reply.get_or_init(read)
+    }
+    /// The width that `measure` finds for the rows, kept until `at` changes.
+    pub(super) fn width(self, at: Measure, measure: impl FnOnce(&Reply) -> f32) -> f32 {
+        match self.shown.width.get() {
+            Some((of, width)) if of == at => width,
+            _ => {
+                let width = measure(self.reply());
+                self.shown.width.set(Some((at, width)));
+                width
+            }
+        }
     }
     /// The long paragraphs, each with the number of its lines.
     pub(super) fn long(
@@ -886,7 +916,7 @@ impl Growth {
                 && !out.special(Spot::default(), text, lang)
             {
                 let mut code = match open.take() {
-                    Some(open) if open.continues(text, previous.len()) => {
+                    Some(open) if open.block == i && open.continues(text, previous.len()) => {
                         let rest = previous.split_off(open.lines);
                         out.out.append(&mut std::mem::replace(&mut previous, rest));
                         kept = out.out.len();

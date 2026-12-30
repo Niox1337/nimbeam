@@ -13,6 +13,7 @@ use nimbeam_core::{
     Trigger, bundle, local_file, media,
 };
 use nimbeam_link::Outcome;
+use nimbeam_locale::t;
 use std::sync::Arc;
 
 /// How many threads a list shows, and how many bytes of a thread are read.
@@ -44,23 +45,23 @@ pub(super) fn approval(
             everywhere: true, ..
         } => {
             let agent = seat.agent.label();
-            let detail = format!("{agent} sees the threads of all projects.");
-            Some(ask("List all threads", detail, Mode::Ask))
+            let detail = t!("{agent} sees the threads of all projects.", agent);
+            Some(ask(t!("List all threads"), detail, Mode::Ask))
         }
         AppAction::Read(id) => {
             let t = &s.stage.threads[place(s, *id)?];
             let detail = format!("{}\n{}", t.title, t.home());
-            (t.home() != own.home()).then(|| ask("Read thread", detail, Mode::Ask))
+            (t.home() != own.home()).then(|| ask(t!("Read thread"), detail, Mode::Ask))
         }
         AppAction::New(new) => {
             let setup = plan(s, own, mode, new)?;
             let report = if new.report {
-                "\nWhen it is done, this thread goes on."
+                format!("\n{}", t!("When it is done, this thread goes on."))
             } else {
-                ""
+                String::new()
             };
             let detail = format!("{}{report}\n\n{}", about(s, &setup), new.prompt);
-            Some(ask("New thread", detail, setup.mode))
+            Some(ask(t!("New thread"), detail, setup.mode))
         }
         AppAction::Send(id, _) if *id == seat.thread => {
             return Err("This is your own thread.".into());
@@ -69,8 +70,12 @@ pub(super) fn approval(
             let i = place(s, *id)?;
             let setup = s.phone_setup(i);
             let title = &s.stage.threads[i].title;
-            let detail = format!("To {title}\n{}\n\n{prompt}", about(s, &setup));
-            Some(ask("Send to thread", detail, setup.mode))
+            let detail = format!(
+                "{}\n{}\n\n{prompt}",
+                t!("To {title}", title),
+                about(s, &setup)
+            );
+            Some(ask(t!("Send to thread"), detail, setup.mode))
         }
         _ => None,
     })
@@ -80,7 +85,7 @@ pub(super) fn approval(
 fn about(s: &State, setup: &Setup) -> String {
     let mode = s.stage.effective_mode(setup.mode, setup.conductor);
     let run = if setup.orchestra {
-        "Orchestra"
+        t!("Orchestra")
     } else {
         &setup.workflow
     };
@@ -193,6 +198,11 @@ fn act(
             let setup = plan(s, own, mode, &new)?;
             let report = new.report;
             let id = submit(s, dir, seat.thread, None, setup, new.prompt)?.unwrap_or_default();
+            if !s.stage.busy(id) {
+                return Err(format!(
+                    "Thread {id} was created, but its workflow could not start."
+                ));
+            }
             let told = match report {
                 false => "",
                 true if await_end(s, dir, seat.thread, id) => " You get a turn when it is done.",

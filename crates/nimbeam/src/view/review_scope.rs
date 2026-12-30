@@ -8,16 +8,17 @@ use super::{
 use crate::*;
 use cpui::{Key, Rect, Response, Ui};
 use nimbeam_core::{EntryKind, Preview, RestoreKind, Scope, Thread, headline};
+use nimbeam_locale::t;
 
 const RESTORE_ROW: f32 = 26.;
 
 /// Returns the label of a review scope for the given thread.
 pub fn scope_name(scope: Scope, t: &Thread) -> String {
     match scope {
-        Scope::Working => "Working tree".into(),
-        Scope::Staged => "Staged".into(),
-        Scope::Last => "Last run".into(),
-        Scope::Branch => "Branch".into(),
+        Scope::Working => t!("Working tree").into(),
+        Scope::Staged => t!("Staged").into(),
+        Scope::Last => t!("Last run").into(),
+        Scope::Branch => t!("Branch").into(),
         Scope::Prompt(n) => t
             .entries
             .iter()
@@ -58,8 +59,8 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) -> bool {
                                 .link()
                                 .w_fill()
                                 .disabled(!tracked)
-                                .aria_label(format_args!("Changes in {label}"))
-                                .when(s.review.menu, |b| b.aria_value("expanded"))
+                                .aria_label(t!("Changes in {label}", label))
+                                .when(s.review.menu, |b| b.aria_value(t!("expanded")))
                                 .response()
                         })
                     })
@@ -76,7 +77,7 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) -> bool {
                     ui,
                     look,
                     "rectangle.split.2x1",
-                    "Split view",
+                    t!("Split view"),
                     s.settings.prefs.split_diff,
                     SOFT,
                 );
@@ -104,7 +105,7 @@ fn find_changes(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .rounded(look.radius(6.))
         .bg(look.color(MIST))
         .children(|ui| {
-            field(ui, look, "Find in changes", &f.field, |text| {
+            field(ui, look, t!("Find in changes"), &f.field, |text| {
                 s.send(Msg::Inspect(Inspect::Query(text)))
             })
         });
@@ -127,11 +128,11 @@ fn find_changes(ui: &mut Ui<'_>, s: &State, look: &Look) {
         format!("{}/{}", f.current + 1, f.hits.len())
     };
     digits(ui, look, &count, 13., Face::Regular, SOFT);
-    let r = icon_button(ui, look, "chevron.up", "Previous match");
+    let r = icon_button(ui, look, "chevron.up", t!("Previous match"));
     on(s, r, || Msg::Inspect(Inspect::Move(true)));
-    let r = icon_button(ui, look, "chevron.down", "Next match");
+    let r = icon_button(ui, look, "chevron.down", t!("Next match"));
     on(s, r, || Msg::Inspect(Inspect::Move(false)));
-    let r = icon_button(ui, look, "xmark", "Close find");
+    let r = icon_button(ui, look, "xmark", t!("Close find"));
     on(s, r, || Msg::Inspect(Inspect::Close));
 }
 
@@ -163,14 +164,14 @@ fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) -> bo
         }
         menu_rule(ui, look);
         menu_row(ui, look, false).children(|ui| {
-            menu_text(ui, look, "Hide whitespace changes", INK, Face::Regular);
-            let r = on_off(ui, look, "Hide whitespace changes", s.review.ignore);
+            menu_text(ui, look, t!("Hide whitespace changes"), INK, Face::Regular);
+            let r = on_off(ui, look, t!("Hide whitespace changes"), s.review.ignore);
             if r.changed() {
                 s.send(Msg::Inspect(Inspect::Whitespace));
             }
         });
         if !report.changes.is_empty() && !s.review.loading && !s.review.wanted {
-            let r = menu_line(ui, look, "doc.on.doc", "Copy all changes", "");
+            let r = menu_line(ui, look, "doc.on.doc", t!("Copy all changes"), "");
             if r.clicked() {
                 copy = true;
                 s.send(Msg::Dismiss);
@@ -207,13 +208,13 @@ fn scope_item(ui: &mut Ui<'_>, s: &State, look: &Look, scope: Scope, t: &Thread)
 fn thread_age(now: u64, id: u64) -> String {
     let minutes = now.saturating_sub(id) / 60_000;
     if minutes == 0 {
-        "now".into()
+        t!("now").into()
     } else if minutes < 60 {
-        format!("{minutes}m")
+        t!("{minutes}m", minutes)
     } else if minutes < 1440 {
-        format!("{}h", minutes / 60)
+        t!("{hours}h", hours = minutes / 60)
     } else {
-        format!("{}d", minutes / 1440)
+        t!("{days}d", days = minutes / 1440)
     }
 }
 
@@ -222,7 +223,14 @@ pub fn own_copy(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.row().size(28, 26).children(|ui| {
         if s.git.own || s.git.tracked && s.git.folder == s.setup.folder {
             let tone = if s.git.own { ACCENT } else { FAINT };
-            let r = toggle(ui, look, "square.on.square", "Own copy", s.git.own, tone);
+            let r = toggle(
+                ui,
+                look,
+                "square.on.square",
+                t!("Own copy"),
+                s.git.own,
+                tone,
+            );
             on(s, r, || Msg::Git(GitMsg::Own));
         }
     });
@@ -257,14 +265,14 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 .border(1, look.color(LINE))
                 .focus_within(|st| st.ring(1, look.color(ACCENT)))
                 .children(|ui| {
-                    field(ui, look, "Commit message", &s.review.message, |text| {
+                    field(ui, look, t!("Commit message"), &s.review.message, |text| {
                         s.send(Msg::Git(GitMsg::Message(text)))
                     })
                 });
             if r.focused() && pressed(ui, s, "field_confirm") && ready {
                 s.send(Msg::Git(GitMsg::Commit));
             }
-            let r = icon_button(ui, look, "wand.and.stars", "Draft from title");
+            let r = icon_button(ui, look, "wand.and.stars", t!("Draft from title"));
             on(s, r, || Msg::Git(GitMsg::Draft));
             let commit = ui
                 .row()
@@ -274,13 +282,13 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                     st.rounded(look.radius(7.))
                         .bg(look.color(ACCENT).alpha(0.09))
                         .hover(|h| h.bg(look.color(HOVER)))
-                        .active(|a| a.bg(look.color(LINE)))
+                        .active(|a| a.bg(look.color(look.chosen())))
                 })
                 .children(|ui| {
                     caption(
                         ui,
                         look,
-                        "Commit",
+                        t!("Commit"),
                         12.,
                         Face::Medium,
                         if ready { ACCENT } else { FAINT },
@@ -295,7 +303,7 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                                 .link()
                                 .w_fill()
                                 .disabled(!ready)
-                                .aria_label("Commit")
+                                .aria_label(t!("Commit"))
                                 .response()
                         })
                     })
@@ -307,13 +315,18 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 && let Some((remote, target)) = &report.push
             {
                 let target = target.strip_prefix("refs/heads/").unwrap_or(target);
-                let label = format!("Push {} to {remote}/{target}", report.ahead);
+                let label = t!(
+                    "Push {count} to {remote}/{target}",
+                    count = report.ahead,
+                    remote,
+                    target
+                );
                 let shown = if target == report.branch {
                     report.ahead.to_string()
                 } else if look.page < 620. {
-                    format!("{} to {target}", report.ahead)
+                    t!("{count} to {target}", count = report.ahead, target)
                 } else {
-                    format!("Push {} to {target}", report.ahead)
+                    t!("Push {count} to {target}", count = report.ahead, target)
                 };
                 let item = menu_item(ui, look, false, 8.)
                     .max_w((look.page - 374.).clamp(96., 240.))
@@ -328,9 +341,9 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 on(s, r, || Msg::Git(GitMsg::Push));
             }
             if s.stage.threads[i].worktree.is_some() {
-                let r = icon_button(ui, look, "arrow.triangle.merge", "Merge into origin");
+                let r = icon_button(ui, look, "arrow.triangle.merge", t!("Merge into origin"));
                 on(s, r, || Msg::Git(GitMsg::Merge));
-                let r = icon_button(ui, look, "trash", "Remove copy");
+                let r = icon_button(ui, look, "trash", t!("Remove copy"));
                 on(s, r, || Msg::Git(GitMsg::Remove));
             }
         });
@@ -346,13 +359,13 @@ pub fn remove_copy(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let left = (w + side - 210.) / 2.;
     popup(ui, look, left, h / 2. - 50., 210., false, |ui| {
         let r = menu_row(ui, look, false).children(|ui| {
-            menu_text(ui, look, "Remove copy and branch", FAULT, Face::Medium);
-            action(ui, "Remove copy and branch", false, MENU_H)
+            menu_text(ui, look, t!("Remove copy and branch"), FAULT, Face::Medium);
+            action(ui, t!("Remove copy and branch"), false, MENU_H)
         });
         on(s, r, || Msg::Git(GitMsg::Remove));
         let r = menu_row(ui, look, false).children(|ui| {
-            menu_text(ui, look, "Cancel", INK, Face::Regular);
-            action(ui, "Cancel", false, MENU_H)
+            menu_text(ui, look, t!("Cancel"), INK, Face::Regular);
+            action(ui, t!("Cancel"), false, MENU_H)
         });
         on(s, r, || Msg::Dismiss);
     });
@@ -380,12 +393,12 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
             .children(|ui| {
                 if let Some(p) = &s.history.preview {
                     let base = match p.count {
-                        0 => "No files will change".to_owned(),
-                        1 => "1 file will change".to_owned(),
-                        n => format!("{n} files will change"),
+                        0 => t!("No files will change").to_owned(),
+                        1 => t!("1 file will change").to_owned(),
+                        n => t!("{n} files will change", n),
                     };
                     let label = if s.history.changed {
-                        format!("Files changed. {base}")
+                        t!("Files changed. {base}", base)
                     } else {
                         base
                     };
@@ -393,9 +406,9 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         .aria_role(cpui::accesskit::Role::Heading);
                 } else {
                     let label = if busy {
-                        "Restoring files"
+                        t!("Restoring files")
                     } else {
-                        "Comparing files"
+                        t!("Comparing files")
                     };
                     working(ui, look, label);
                 }
@@ -412,7 +425,12 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
             .px(12)
             .py(8)
             .children(|ui| {
-                let cancel = chip(ui, look, if busy { "Close" } else { "Cancel" }, |_| {});
+                let cancel = chip(
+                    ui,
+                    look,
+                    if busy { t!("Close") } else { t!("Cancel") },
+                    |_| {},
+                );
                 claim(ui, s, &cancel, Focus::Menu("cancel"));
                 on(s, cancel, || Msg::Dismiss);
                 ui.row().size(74, 26).justify_end().children(|ui| {
@@ -421,9 +439,9 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         && s.can_restore(&s.setup.folder)
                     {
                         let label = if s.history.cut.is_some() {
-                            "Rewind"
+                            t!("Rewind")
                         } else {
-                            "Restore"
+                            t!("Restore")
                         };
                         let accept = main_button(ui, look, label, INK);
                         on(s, accept, || Msg::Review(ReviewMsg::Restore));
@@ -459,7 +477,7 @@ fn restore_files(ui: &mut Ui<'_>, look: &Look, p: &Preview, height: f32) {
                             serde_json::to_string(&file.path).unwrap_or_else(|_| file.path.clone());
                         caption(ui, look, &shown, 12., Face::Mono, INK).w_fill();
                     } else {
-                        caption(ui, look, &file.path, 12., Face::Mono, INK).w_fill();
+                        path_text(ui, look, &file.path, 12.);
                     }
                 });
         });

@@ -79,7 +79,7 @@ pub fn project_name<'a>(settings: &'a Settings, path: &'a str) -> Cow<'a, str> {
     }
     let name = folder_name(path);
     match nimbeam_core::host_of(path) {
-        Some(host) => format!("{name} on {}", host.display_name()).into(),
+        Some(host) => t!("{name} on {host}", name, host = host.display_name()).into(),
         None => name.into(),
     }
 }
@@ -271,7 +271,7 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
             }
         }
         ProjectMsg::Stop(thread) => {
-            let reason = "Stopped".into();
+            let reason = t!("Stopped").into();
             let output = String::new();
             setup_ended(s, thread, Err(SetupError { reason, output }))
         }
@@ -332,7 +332,7 @@ fn send_held(s: &mut State, thread: u64) {
             return;
         }
         if !s.stage.send_next(i) {
-            s.notice = "The queued agent is unavailable.".into()
+            s.notice = t!("The queued agent is unavailable.").into()
         } else if s.current == Some(thread) {
             s.to_end = true
         }
@@ -369,7 +369,7 @@ pub fn setup_work(s: &mut State, runs: &mut Vec<(u64, SetupRun)>, wake: &Wake) {
                 Err(e) => ended.push((
                     c.thread,
                     Err(SetupError {
-                        reason: "The shell could not be started".into(),
+                        reason: t!("The shell could not be started").into(),
                         output: e.to_string(),
                     }),
                 )),
@@ -413,14 +413,15 @@ pub fn step_setups(s: &mut State, runs: &mut Vec<((u64, usize), SetupRun)>, wake
             Ok(run) => runs.push(((thread, part), run)),
             Err(e) => ended.push((
                 (thread, part),
-                Err(format!("The shell could not be started\n{e}")),
+                Err(format!("{}\n{e}", t!("The shell could not be started"))),
             )),
         }
     }
     runs.retain_mut(|(at, run)| match run.poll() {
         Some(result) => {
             let failed = |e: SetupError| {
-                format!("The setup of the copy failed. {}\n\n{}", e.reason, e.output)
+                let text = t!("The setup of the copy failed. {reason}", reason = e.reason);
+                format!("{text}\n\n{}", e.output)
             };
             ended.push((*at, result.map_err(failed)));
             false

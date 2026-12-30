@@ -1,21 +1,22 @@
 use super::*;
-pub const UNREADABLE_FOLDER: &str = "Could not read the conversation folder.";
+pub const UNREADABLE_FOLDER: &str = mark!("Could not read the conversation folder.");
 pub fn startup_notice(skipped: &UnreadThreads, private_failed: bool, config: &str) -> String {
     let mut notices = vec![];
     if skipped.folder {
-        notices.push(UNREADABLE_FOLDER.into())
+        notices.push(tr(UNREADABLE_FOLDER).into())
     } else if let [name] = &skipped.files[..] {
-        notices.push(format!(
-            "Could not read 1 conversation ({name}). The file was kept."
+        notices.push(t!(
+            "Could not read 1 conversation ({name}). The file was kept.",
+            name
         ))
     } else if !skipped.files.is_empty() {
-        notices.push(format!(
-            "Could not read {} conversations. The files were kept.",
-            skipped.files.len()
+        notices.push(t!(
+            "Could not read {n} conversations. The files were kept.",
+            n = skipped.files.len()
         ))
     }
     if private_failed {
-        notices.push("Could not make the conversation folder private.".into())
+        notices.push(t!("Could not make the conversation folder private.").into())
     }
     if !config.is_empty() {
         notices.push(config.into())
@@ -30,7 +31,7 @@ pub fn ensure_entries(s: &mut State, dir: &str, i: usize) -> bool {
     {
         return true;
     }
-    s.notice = "Could not read this conversation. The file was kept.".into();
+    s.notice = t!("Could not read this conversation. The file was kept.").into();
     false
 }
 pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
@@ -138,7 +139,10 @@ fn saves_ended(s: &mut State, dir: &str) {
             continue;
         };
         let t = &mut s.stage.threads[i];
-        let error = format!("This thread could not be saved to {dir}/{id}.json.");
+        let error = t!(
+            "This thread could not be saved to {path}.",
+            path = format!("{dir}/{id}.json")
+        );
         if t.read_entries(dir).is_err() {
             s.notice = error
         } else {
@@ -197,7 +201,7 @@ pub fn keep(s: &mut State, dir: &str) {
             });
             s.inbox.archived = Some(t)
         } else {
-            s.notice = format!("\"{}\" could not be archived.", t.title);
+            s.notice = t!("\"{title}\" could not be archived.", title = t.title);
             s.stage.restore(t)
         }
     }

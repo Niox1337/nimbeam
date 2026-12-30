@@ -13,6 +13,7 @@ pub mod drafts;
 pub mod files;
 pub mod import;
 pub mod inbox;
+pub mod locale;
 pub mod media;
 pub mod model;
 pub mod orchestra;
@@ -40,6 +41,7 @@ pub use drafts::*;
 pub use files::*;
 pub use import::*;
 pub use inbox::*;
+pub use locale::*;
 pub use media::*;
 pub use model::*;
 pub use orchestra::*;
@@ -60,6 +62,8 @@ mod config_tests;
 mod cue_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod locale_tests;
 #[cfg(test)]
 mod services_tests;
 #[cfg(test)]

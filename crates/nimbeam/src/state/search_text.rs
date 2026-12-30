@@ -66,11 +66,15 @@ pub fn excerpt(text: &str, at: usize, query: &str) -> Option<(String, Match)> {
     let stop = match_end(text, at, query);
     let mut start = at.saturating_sub(36);
     let mut end = text.len().min(stop + 48);
-    let b = text.as_bytes();
-    while start > 0 && start < at && !b.get(start - 1)?.is_ascii_whitespace() {
+    // Chinese and similar text has no spaces and can be cut between any two characters.
+    let apart = |c: char| c.is_whitespace() || c >= '\u{2e80}';
+    let cut = |i: usize| {
+        text.is_char_boundary(i) && (text[..i].ends_with(apart) || text[i..].starts_with(apart))
+    };
+    while start > 0 && start < at && !cut(start) {
         start += 1
     }
-    while end < text.len() && end > stop && !b[end].is_ascii_whitespace() {
+    while end < text.len() && end > stop && !cut(end) {
         end -= 1
     }
     let line = plain_reply(text.get(start..end)?).replace("~~", "");

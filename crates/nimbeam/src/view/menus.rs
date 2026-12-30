@@ -3,8 +3,9 @@ use super::{
     widgets::*,
 };
 use crate::*;
-use cpui::{Rect, Ui};
+use cpui::{Align, Rect, Side, Ui};
 use nimbeam_core::{Agent, Member, Mode};
+use nimbeam_locale::t;
 
 pub(super) const CHOICE_W: f32 = 240.;
 pub(super) const DETAIL_W: f32 = 360.;
@@ -53,15 +54,15 @@ pub(super) fn segment(
 
 pub fn mode_label(mode: Mode) -> &'static str {
     match mode {
-        Mode::ReadOnly => "Read only",
-        Mode::Ask => "Ask",
-        Mode::Auto => "Auto",
-        Mode::Bypass => "Bypass",
+        Mode::ReadOnly => t!("Read only"),
+        Mode::Ask => t!("Ask"),
+        Mode::Auto => t!("Auto"),
+        Mode::Bypass => t!("Bypass"),
     }
 }
 fn mode_name(mode: Mode, agent: Agent) -> &'static str {
     if mode == Mode::ReadOnly && agent.has_plan() {
-        "Plan"
+        t!("Plan")
     } else {
         mode_label(mode)
     }
@@ -69,29 +70,29 @@ fn mode_name(mode: Mode, agent: Agent) -> &'static str {
 fn mode_note(mode: Mode, agent: Agent) -> &'static str {
     use Agent::*;
     match (mode, agent) {
-        (Mode::ReadOnly, Codex) => "Read-only sandbox, no approval prompts.",
-        (Mode::ReadOnly, Claude) => "Blocks Bash, Edit, Write and NotebookEdit.",
-        (Mode::ReadOnly, Pi) => "Only read, grep, find and ls. MCP is off.",
-        (Mode::ReadOnly, Grok) => "Requests Ask and denies edit and shell requests.",
-        (Mode::ReadOnly, a) if a.has_plan() => "Requires Plan. Denies edit and shell requests.",
-        (Mode::ReadOnly, _) => "Denies edit and shell requests sent here.",
-        (Mode::Ask, Codex) => "Writes in the workspace. You review requests.",
-        (Mode::Ask, Claude) => "Accepts edits. Other tools may need approval.",
-        (Mode::Ask, Pi) => "Asks before commands, edits and other tools.",
-        (Mode::Ask, OpenCode) => "Uses Build when offered. Shows requests.",
+        (Mode::ReadOnly, Codex) => t!("Read-only sandbox, no approval prompts."),
+        (Mode::ReadOnly, Claude) => t!("Blocks Bash, Edit, Write and NotebookEdit."),
+        (Mode::ReadOnly, Pi) => t!("Only read, grep, find and ls. MCP is off."),
+        (Mode::ReadOnly, Grok) => t!("Requests Ask and denies edit and shell requests."),
+        (Mode::ReadOnly, a) if a.has_plan() => t!("Requires Plan. Denies edit and shell requests."),
+        (Mode::ReadOnly, _) => t!("Denies edit and shell requests sent here."),
+        (Mode::Ask, Codex) => t!("Writes in the workspace. You review requests."),
+        (Mode::Ask, Claude) => t!("Accepts edits. Other tools may need approval."),
+        (Mode::Ask, Pi) => t!("Asks before commands, edits and other tools."),
+        (Mode::Ask, OpenCode) => t!("Uses Build when offered. Shows requests."),
         (Mode::Ask, Antigravity | WorkBuddy | Gemini | Qoder | Qwen) => {
-            "Requests automatic edits when available."
+            t!("Requests automatic edits when available.")
         }
-        (Mode::Ask, _) => "Shows the requests the agent sends.",
-        (Mode::Auto, Codex) => "Writes in the workspace with automatic review.",
-        (Mode::Auto, Claude) => "Claude reviews tool calls automatically.",
-        (Mode::Auto, Copilot) => "Requests assisted approval.",
-        (Mode::Auto, Kimi) => "Requests selective approval (yolo).",
-        (Mode::Auto, _) => "Requests the agent’s auto mode.",
-        (Mode::Bypass, Codex) => "Full access without sandbox or approval.",
-        (Mode::Bypass, Claude) => "Asks Claude to skip permission checks.",
-        (Mode::Bypass, Pi) => "Runs every tool without asking.",
-        (Mode::Bypass, _) => "Approves each request that offers Allow once.",
+        (Mode::Ask, _) => t!("Shows the requests the agent sends."),
+        (Mode::Auto, Codex) => t!("Writes in the workspace with automatic review."),
+        (Mode::Auto, Claude) => t!("Claude reviews tool calls automatically."),
+        (Mode::Auto, Copilot) => t!("Requests assisted approval."),
+        (Mode::Auto, Kimi) => t!("Requests selective approval (yolo)."),
+        (Mode::Auto, _) => t!("Requests the agent’s auto mode."),
+        (Mode::Bypass, Codex) => t!("Full access without sandbox or approval."),
+        (Mode::Bypass, Claude) => t!("Asks Claude to skip permission checks."),
+        (Mode::Bypass, Pi) => t!("Runs every tool without asking."),
+        (Mode::Bypass, _) => t!("Approves each request that offers Allow once."),
     }
 }
 pub fn mode_symbol(mode: Mode) -> (&'static str, Tone) {
@@ -123,23 +124,18 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if !s.permissions.open {
         return;
     }
-    let width = if look.font(12., Face::Regular, false).size > 12. {
-        520.
-    } else {
-        WIDE_W
-    };
-    menu_at(ui, s, look, r.rect(), width, |ui| {
+    menu_at(ui, s, look, r.rect(), 180., |ui| {
         for choice in offered_modes(s, false) {
             let (name, note) = (mode_name(choice, agent), mode_note(choice, agent));
             let (icon, tone) = mode_symbol(choice);
             let chosen = choice == mode;
             let r = menu_row(ui, look, false).children(|ui| {
                 menu_mark(ui, look, icon, tone);
-                caption(ui, look, name, 13., Face::Medium, INK).w(76);
-                caption(ui, look, note, 12., Face::Regular, SOFT).w_fill();
+                menu_text(ui, look, name, INK, Face::Medium);
                 menu_check(ui, look, chosen);
                 action(ui, &format!("{name}, {note}"), chosen, MENU_H)
             });
+            hint_at(ui, look, &r, note, Side::Right, Align::Center);
             claim(ui, s, &r, Focus::Mode(choice));
             on(s, r, || Msg::Mode(ModeMsg::Choose(choice)))
         }
@@ -159,7 +155,7 @@ pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
                 accounts(ui, s, look, m.agent, r.rect())
             }
         }
-        let r = add_item(ui, look, "Add");
+        let r = add_item(ui, look, t!("Add"));
         on(s, r, || Msg::Settings(true))
     })
 }
@@ -203,7 +199,7 @@ fn choice(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member, several: bool) -> 
         let label = if left.is_empty() {
             name.to_owned()
         } else {
-            format!("{name}, {left} left")
+            t!("{name}, {left} left", name, left)
         };
         action(ui, &label, chosen, MENU_H)
     });
@@ -228,6 +224,9 @@ fn remaining(s: &State, m: Member) -> String {
     };
     if model.is_empty() {
         model = t.map(|t| t.context(m).model).unwrap_or_default()
+    }
+    if model.is_empty() {
+        model = unchosen_model(s, m).0
     }
     let past = |reset: i64| reset > 0 && reset as u64 <= s.now_ms / 1000;
     let stale = a.data.limits.iter().any(|l| {
@@ -257,13 +256,13 @@ pub fn shown_model<'a>(s: &'a State, agent: Agent, model: &'a str) -> &'a str {
 }
 pub fn effort_label(name: &str) -> &str {
     match name {
-        "off" => "Off",
-        "minimal" => "Minimal",
-        "low" => "Low",
-        "medium" => "Medium",
-        "high" => "High",
-        "xhigh" => "X-high",
-        "max" => "Max",
+        "off" => t!("Off"),
+        "minimal" => t!("Minimal"),
+        "low" => t!("Low"),
+        "medium" => t!("Medium"),
+        "high" => t!("High"),
+        "xhigh" => t!("X-high"),
+        "max" => t!("Max"),
         _ => name,
     }
 }
@@ -277,7 +276,7 @@ pub fn model_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let list = model_list(s);
     let chosen = &s.setup.model;
     let (label, tone) = if chosen.is_empty() {
-        ("Model and effort", FAINT)
+        (t!("Model and effort"), FAINT)
     } else {
         let known = list.names.iter().find(|item| item.id == *chosen);
         let name = known.map_or(chosen.as_str(), |item| model_label(list.agent, &item.name));
@@ -306,7 +305,7 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, list: &nimbeam_core::Mode
         list.names.len().min(room)
     };
     menu_at(ui, s, look, at, width, |ui| {
-        model_row(ui, s, look, "", "Default");
+        model_row(ui, s, look, "", t!("Default"));
         if rows > 0 {
             ui.scroll().w_fill().h(rows as f32 * MENU_H).children(|ui| {
                 for pinned in [true, false] {
@@ -332,14 +331,14 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, list: &nimbeam_core::Mode
             .gap(2)
             .items_center()
             .children(|ui| {
-                let default = ("", "Default");
+                let default = ("", t!("Default"));
                 let levels = levels
                     .iter()
                     .map(|l| (l.id.as_str(), effort_label(&l.name)));
                 for (id, name) in std::iter::once(default).chain(levels) {
                     let chosen = s.setup.effort == id;
                     let r = ui.key(id, |ui| {
-                        segment(ui, look, name, &format!("{name} effort"), chosen)
+                        segment(ui, look, name, &t!("{name} effort", name), chosen)
                     });
                     on(s, r, || Msg::Model(ModelMsg::Effort(id.to_owned())))
                 }
@@ -355,20 +354,33 @@ fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
             mark_slot(ui, |ui| {
                 if !id.is_empty() {
                     let pinned = starred(s, id);
-                    let (mark, verb) = if pinned {
-                        ("star.fill", "Unstar")
+                    let (mark, label) = if pinned {
+                        ("star.fill", t!("Unstar {name}", name))
                     } else {
-                        ("star", "Star")
+                        ("star", t!("Star {name}", name))
                     };
                     let r = reveal_actions(ui, pinned || r.hovered() || r.focused())
                         .absolute()
                         .top(-3)
                         .left(-4)
-                        .children(|ui| icon_button(ui, look, mark, &format!("{verb} {name}")));
+                        .children(|ui| icon_button(ui, look, mark, &label));
                     on(s, r, || Msg::Guard(GuardMsg::Star(id.to_owned())))
                 }
             });
             menu_text(ui, look, name, INK, Face::Regular);
+            if id.is_empty() {
+                let m = s.setup.lead();
+                let (model, level) = unchosen_model(s, m);
+                let levels = model_list(s).levels(&model);
+                let level = levels.iter().find(|l| l.id == level);
+                let parts = [
+                    known_model(s, m.agent, &model)
+                        .map_or("", |known| model_label(m.agent, &known.name)),
+                    level.map_or("", |l| effort_label(&l.name)),
+                ];
+                let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+                caption(ui, look, &parts.join(" · "), 12., Face::Regular, SOFT);
+            }
             menu_check(ui, look, chosen)
         })
     })
@@ -383,7 +395,7 @@ fn custom_model(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .items_center()
         .children(|ui| {
             menu_mark(ui, look, "pencil", SOFT);
-            let r = field(ui, look, "Other model", &s.models.custom, |text| {
+            let r = field(ui, look, t!("Other model"), &s.models.custom, |text| {
                 s.send(Msg::Model(ModelMsg::Edit(text)))
             });
             claim(ui, s, &r, Focus::Menu("name"));
@@ -391,7 +403,7 @@ fn custom_model(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 s.send(Msg::Model(ModelMsg::Apply))
             }
             if changed {
-                let r = icon_button(ui, look, "checkmark", "Use model");
+                let r = icon_button(ui, look, "checkmark", t!("Use model"));
                 on(s, r, || Msg::Model(ModelMsg::Apply))
             } else {
                 ui.row().size(28, 1).children(|_| {})

@@ -644,6 +644,8 @@ fn a_routine_of_another_thread_is_removed_on_its_page() {
     let at = marks[0].rect();
     h.click_at((at.x + 5., at.y + 5.));
     h.settle();
+    h.click(cpui_test::Role::Button, "Remove");
+    h.settle();
     let dir = crate::state::test_helper::TempDir::new().unwrap();
     std::fs::create_dir_all(dir.timeline()).unwrap();
     crate::cue_work(&mut h.app.s, &dir.timeline());
@@ -867,6 +869,14 @@ Write-Output 'done' > ..\result.log # review"#
                 assert!(copied.clipboard_image.is_some());
                 window.click(cpui_test::Role::Button, "Save picture");
                 window.frame();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let notify: Notify = std::sync::Arc::new(move || {
+                    let _ = tx.send(());
+                });
+                let mut job = None;
+                save_media(&mut window.app.s, &mut job, &notify);
+                rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                save_media(&mut window.app.s, &mut job, &notify);
                 assert_eq!(
                     window.app.s.export.as_ref().unwrap().bytes,
                     include_bytes!("../assets/phone.png").as_slice()

@@ -90,17 +90,17 @@ pub fn pages_button(pages: &Pages) -> Option<(String, Read)> {
     let url = pages.urls.first()?;
     Some(if pages.urls.len() == 1 {
         (
-            format!("Open {url}"),
+            t!("Open {name}", name = url),
             Read::Open(Destination::Link(url.clone())),
         )
     } else {
-        (format!("Choose page · {url}"), Read::Pages)
+        (t!("Choose page · {url}", url), Read::Pages)
     })
 }
 pub fn pages_menu(pages: &Pages) -> impl Iterator<Item = (String, Read)> + '_ {
     pages.urls.iter().map(|url| {
         (
-            format!("Open {url}"),
+            t!("Open {name}", name = url),
             Read::Open(Destination::Link(url.clone())),
         )
     })

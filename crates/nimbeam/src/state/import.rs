@@ -115,7 +115,7 @@ pub fn import_work(
                 None => {
                     s.import.list.get_or_insert_default();
                     s.import.chosen = None;
-                    s.import.problem = "Could not read the conversations.".into()
+                    s.import.problem = t!("Could not read the conversations.").into()
                 }
             }
         }
@@ -146,7 +146,7 @@ pub fn import_work(
         Ok(worker) => *job = Some(worker),
         Err(_) => {
             s.import = ImportState::default();
-            s.notice = "Could not read the conversations.".into()
+            s.notice = t!("Could not read the conversations.").into()
         }
     }
 }
@@ -169,7 +169,7 @@ fn show_conversations(s: &mut State, mut list: Vec<Conversation>) {
 fn add_conversation(s: &mut State, dir: &str, read: Result<(Thread, bool), String>, at: u64) {
     s.import.chosen = None;
     if s.skipped.folder {
-        s.import.problem = "Could not read the conversation folder.".into();
+        s.import.problem = t!("Could not read the conversation folder.").into();
         return;
     }
     let (mut t, shortened) = match read {
@@ -195,6 +195,6 @@ fn add_conversation(s: &mut State, dir: &str, read: Result<(Thread, bool), Strin
     s.stage.saves.push(id);
     s.update(Msg::Open(id));
     if shortened {
-        s.notice = "The conversation is long. Only its latest part is shown.".into()
+        s.notice = t!("The conversation is long. Only its latest part is shown.").into()
     }
 }

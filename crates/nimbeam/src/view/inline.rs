@@ -2,6 +2,7 @@ use super::{
     palettes::{ACCENT, Tone},
     typeset,
 };
+use crate::terminal::locate::is_url_stop;
 use cpui::{Font, FontKind, FontSystem, FontWeight};
 use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -31,12 +32,12 @@ impl Address {
 }
 pub fn address_end(text: &str, start: usize) -> usize {
     let mut depth = 0usize;
-    let mut bracket = false;
+    let mut brackets = 0usize;
     for (offset, b) in text.as_bytes()[start..].iter().copied().enumerate() {
         let i = start + offset;
         match b {
-            b'[' if offset >= 3 && &text.as_bytes()[i - 3..i] == b"://" => bracket = true,
-            b']' if bracket => bracket = false,
+            b'[' => brackets += 1,
+            b']' if brackets > 0 && !text[i + 1..].starts_with('(') => brackets -= 1,
             b'(' => depth += 1,
             b')' if depth > 0 => depth -= 1,
             27 | b'<' | b'>' | b'"' | b'\'' | b'`' | b']' | b')' => return i,
@@ -63,6 +64,18 @@ pub fn address_name(text: &str, a: Address) -> Cow<'_, str> {
     name.strip_prefix('@').unwrap_or(name).into()
 }
 
+/// The target of a link that starts at `start`, and the end of the link.
+fn target(text: &str, start: usize) -> Option<(Range<usize>, usize)> {
+    let (from, stop, close) = if text[start..].starts_with('<') {
+        let from = start + 1;
+        let stop = from + text[from..].find(['<', '>', '\n'])?;
+        (from, stop, ">)")
+    } else {
+        (start, address_end(text, start), ")")
+    };
+    let end = stop + close.len();
+    text[stop..].starts_with(close).then_some((from..stop, end))
+}
 pub fn addresses(text: &str, md: bool) -> Vec<Address> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -72,21 +85,28 @@ pub fn addresses(text: &str, md: bool) -> Vec<Address> {
         if md && b == b'[' && i >= invalid_until {
             let mid = text[i..].find("](").map_or(text.len(), |j| i + j);
             invalid_until = mid;
-            if mid < text.len() {
-                let end = address_end(text, mid + 2);
-                if bytes.get(end) == Some(&b')') {
-                    out.push(Address {
-                        start: i,
-                        end: end + 1,
-                        label: i + 1,
-                        to: mid,
-                        name: mid + 2,
-                        stop: end,
-                    });
-                    i = end + 1;
-                    continue;
-                }
+            if mid < text.len()
+                && let Some((name, end)) = target(text, mid + 2)
+            {
+                out.push(Address {
+                    start: i,
+                    end,
+                    label: i + 1,
+                    to: mid,
+                    name: name.start,
+                    stop: name.end,
+                });
+                i = end;
+                continue;
             }
+        }
+        if md
+            && text[i..].starts_with("](")
+            && let Some((name, end)) = target(text, i + 2)
+        {
+            out.push(Address::plain(name.start, name.end));
+            i = end;
+            continue;
         }
         if b == b'(' || b == b'[' || b.is_ascii_whitespace() {
             i += 1;
@@ -106,14 +126,40 @@ pub fn addresses(text: &str, md: bool) -> Vec<Address> {
                 continue;
             }
         }
-        let stop = address_end(text, i);
+        let mut add = |from: usize, mut stop: usize| {
+            let part = &text[from..stop];
+            if part.starts_with("http://") || part.starts_with("https://") {
+                stop = part.find(is_url_stop).map_or(stop, |n| from + n)
+            }
+            let end = address_trim(text, from, stop);
+            if end > from {
+                out.push(Address::plain(from, end))
+            }
+            stop
+        };
+        let stop = add(i, address_end(text, i));
         if stop == i {
             i += 1;
             continue;
         }
-        let end = address_trim(text, i, stop);
-        if end > i {
-            out.push(Address::plain(i, end))
+        // The parts follow the whole name and are links only where it is none.
+        let mut from = i;
+        for (n, c) in text[i..stop].char_indices() {
+            let at = i + n;
+            if "，。、；：！？".contains(c) {
+                add(from, at);
+                from = at + c.len_utf8()
+            } else if c == '@' && n > 0 && !bytes[at - 1].is_ascii() {
+                add(from, at);
+                from = at
+            }
+        }
+        if from > i && text[from..].starts_with("@\"") {
+            i = from;
+            continue;
+        }
+        if from > i {
+            add(from, stop);
         }
         i = stop;
     }
@@ -142,7 +188,9 @@ pub fn web_addresses(text: &str) -> Vec<Address> {
         {
             continue;
         }
-        from = address_end(text, start);
+        let stop = address_end(text, start);
+        let end = text[start..stop].find(is_url_stop);
+        from = end.map_or(stop, |n| start + n);
         let mut end = address_trim(text, start, from);
         if text[..start].ends_with("**") && text[..end].ends_with("**") {
             end -= 2

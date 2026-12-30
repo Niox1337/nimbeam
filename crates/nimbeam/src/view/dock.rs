@@ -12,6 +12,7 @@ use crate::{
     *,
 };
 use cpui::{Color, Key, KeyCode, Response, Sizing, Ui};
+use nimbeam_locale::{mark, t, tr};
 use std::ops::Range;
 
 /// The prompt field as it was in the last pass.
@@ -94,14 +95,14 @@ fn place(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let row = ui.row().w_fill().h(36).px(10).gap(2).items_center();
     row.children(|ui| {
         let name = if s.setup.folder.is_empty() {
-            "Choose folder".into()
+            t!("Choose folder").into()
         } else {
             project_name(&s.settings, &s.setup.folder)
         };
         let r = folder_choice(ui, look, &name);
         on(s, r, || Msg::Folder);
         let remote = nimbeam_core::is_remote(&s.setup.folder);
-        let r = toggle(ui, look, "server", "Open folder over SSH", remote, SOFT);
+        let r = toggle(ui, look, "server", t!("Open folder over SSH"), remote, SOFT);
         on(s, r, || Msg::Host(HostMsg::Open));
         own_copy(ui, s, look)
     })
@@ -109,7 +110,7 @@ fn place(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
 fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptField) {
     let mut messages = vec![];
-    if last.field.is_some_and(|r| r.focused()) {
+    if last.field.is_some_and(|r| r.focused()) && ui.input().preedit.is_empty() {
         for key in ui.input().shortcuts.clone() {
             let escape = key.key == KeyCode::Named(Key::Escape);
             let msg = prompt_key(s, key.key, key.mods).or_else(|| {
@@ -143,7 +144,7 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
                     .max_rows(8)
                     .unframed()
                     .placeholder(&hint)
-                    .aria_label("Prompt")
+                    .aria_label(t!("Prompt"))
                     .w_fill()
                     .response()
             });
@@ -155,7 +156,7 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
             ui.row().w(28).pb(2).children(|ui| {
                 let listening = s.composer.voice.is_some();
                 let tone = if listening { FAULT } else { FAINT };
-                let r = toggle(ui, look, "mic", "Voice input", listening, tone);
+                let r = toggle(ui, look, "mic", t!("Voice input"), listening, tone);
                 on(s, r, || Msg::Compose(Writing::Speak))
             });
         }
@@ -198,7 +199,7 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
             ensemble(ui, s, look, r.rect())
         }
     } else {
-        let r = toggle(ui, look, "plus", "Add agent", false, ACCENT);
+        let r = toggle(ui, look, "plus", t!("Add agent"), false, ACCENT);
         on(s, r, || Msg::Settings(true))
     }
     model_button(ui, s, look);
@@ -207,11 +208,11 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .children(|ui| ui.row().size(1, 14).bg(look.color(LINE)).children(|_| {}));
     orchestra_button(ui, s, look);
     mode_button(ui, s, look);
-    let r = icon_button(ui, look, "paperclip", "Attach files");
+    let r = icon_button(ui, look, "paperclip", t!("Attach files"));
     on(s, r, || Msg::Compose(Writing::Attach));
     ui.row().w(Sizing::FILL).children(|_| {});
     if s.halting() && !s.composer.field.is_empty() {
-        let text = format!("{} again", shortcut(s, "Close or stop"));
+        let text = t!("{keys} again", keys = shortcut(s, "Close or stop"));
         caption(ui, look, &text, 12., Face::Regular, FAULT);
     }
     cue_button(ui, s, look);
@@ -226,7 +227,7 @@ fn orchestra_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let open = s.flow.menu == Some(FlowMenu::Prompt);
     let used = orchestra || !workflow.is_empty();
     let label = if workflow.is_empty() {
-        "Orchestra"
+        t!("Orchestra")
     } else {
         workflow
     };
@@ -241,9 +242,9 @@ fn orchestra_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     menu_at(ui, s, look, r.rect(), super::menus::CHOICE_W, |ui| {
         let r = menu_row(ui, look, false).children(|ui| {
             menu_mark(ui, look, "orchestra", SOFT);
-            menu_text(ui, look, "Orchestra", INK, Face::Regular);
+            menu_text(ui, look, t!("Orchestra"), INK, Face::Regular);
             menu_check(ui, look, orchestra);
-            action(ui, "Orchestra", orchestra, MENU_H)
+            action(ui, t!("Orchestra"), orchestra, MENU_H)
         });
         on(s, r, || Msg::Orchestra(!orchestra));
         if !s.settings.workflows.is_empty() {
@@ -273,7 +274,7 @@ fn orchestra_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 })
             })
         }
-        let r = add_item(ui, look, "Add workflow");
+        let r = add_item(ui, look, t!("Add workflow"));
         on(s, r, || Msg::Flow(FlowMsg::Add))
     })
 }
@@ -287,7 +288,7 @@ fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let rows = s.services.iter().filter(mine);
     let count = rows.filter(|row| row.end.is_none()).count();
     let open = s.meters.open == Some(Meter::Services);
-    let label = format!("Services, {count} running");
+    let label = t!("Services, {count} running", count);
     let tone = if count > 0 { ACCENT } else { FAINT };
     let r = square(ui, look, &label, open, |ui| {
         ui.row().gap(2).items_center().children(|ui| {
@@ -310,15 +311,22 @@ fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         let tone = if running { INK } else { FAINT };
                         caption(ui, look, &row.command, 12.5, Face::Mono, tone).w_fill();
                         if let Some(TabEnd::Exited(code)) = row.end {
-                            caption(ui, look, &format!("Exit {code}"), 12., Face::Regular, FAINT);
+                            caption(
+                                ui,
+                                look,
+                                &t!("Exit {code}", code),
+                                12.,
+                                Face::Regular,
+                                FAINT,
+                            );
                         }
                         action(ui, &row.command, false, MENU_H)
                     });
                     on(s, r, || Msg::Meter(MeterMsg::ShowService(row.id)));
                     let (icon, label) = if row.end.is_none() {
-                        ("stop.fill", "Stop service")
+                        ("stop.fill", t!("Stop service"))
                     } else {
-                        ("xmark", "Remove")
+                        ("xmark", t!("Remove"))
                     };
                     let r = reveal_actions(ui, r.hovered() || r.focused())
                         .children(|ui| text_button(ui, look, icon, label));
@@ -335,10 +343,10 @@ fn send_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let waiting = !busy && s.at().is_some_and(|i| !s.stage.threads[i].queue.is_empty());
     let stop = busy && !s.ready();
     let label = match (busy, waiting && !s.ready()) {
-        _ if stop => "Stop",
-        (true, _) => "Queue prompt",
-        (_, true) => "Send next prompt",
-        _ => "Send",
+        _ if stop => mark!("Stop"),
+        (true, _) => mark!("Queue prompt"),
+        (_, true) => mark!("Send next prompt"),
+        _ => mark!("Send"),
     };
     let (rest, over, down) = if stop && s.halting() {
         (FAULT, FAULT, FAULT)
@@ -347,8 +355,9 @@ fn send_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     } else {
         (LINE, LINE, LINE)
     };
-    let r = send_circle(ui, look, label, (rest, over, down), stop, false);
-    hint_label(ui, look, &r, label, &shortcut(s, label));
+    let shown = tr(label);
+    let r = send_circle(ui, look, shown, (rest, over, down), stop, false);
+    hint_label(ui, look, &r, shown, &shortcut(s, label));
     // The second click of a double click on "Send" does not stop the run.
     if !stop || s.now_ms >= s.activity.sent_ms + 500 {
         on(s, r, || if stop { Msg::Stop } else { Msg::Send })
@@ -372,7 +381,7 @@ pub(super) fn send_circle(
         .active(|s| s.bg(look.color(down)))
         .children(|ui| {
             if sending {
-                spinner(ui, look, 14., PAPER, "Sending")
+                spinner(ui, look, 14., PAPER, t!("Sending"))
             } else {
                 let (mark, size) = if stop {
                     ("stop.fill", 13.)

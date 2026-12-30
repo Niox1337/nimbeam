@@ -6,6 +6,7 @@ use super::{
 use crate::*;
 use cpui::{Rect, Ui};
 use nimbeam_core::Slash;
+use nimbeam_locale::t;
 
 /// Files or commands that match the word before the caret. The prompt keeps the focus.
 pub fn mention_menu(ui: &mut Ui<'_>, s: &State, look: &Look, card: Rect) {
@@ -17,9 +18,9 @@ pub fn mention_menu(ui: &mut Ui<'_>, s: &State, look: &Look, card: Rect) {
     let (_, area) = popup(ui, look, card.x, card.y - 6., width, true, |ui| {
         if count == 0 {
             let text = if m.folder.is_empty() {
-                "Finding files…"
+                t!("Finding files…")
             } else {
-                "No matching files"
+                t!("No matching files")
             };
             menu_row(ui, look, false).children(|ui| menu_text(ui, look, text, SOFT, Face::Regular))
         }

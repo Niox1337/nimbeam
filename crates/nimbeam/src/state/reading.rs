@@ -12,7 +12,6 @@ pub struct Reading {
     pub refresh: bool,
     pub pending: bool,
     pub open: Option<Destination>,
-    pub focus: Option<cpui::Id>,
 }
 #[derive(Default)]
 pub struct Find {
@@ -87,7 +86,7 @@ pub fn reading(s: &mut State, msg: Read) {
                 .rev()
                 .find(|e| e.kind == EntryKind::Reply && !e.open)
             {
-                s.copy = Some(e.text.clone())
+                s.copy = Some(e.reply().into())
             }
         }
         Read::Copy(text) => s.copy = Some(text),
@@ -140,7 +139,10 @@ fn retry(s: &mut State, i: usize) {
         {
             s.to_end = true
         } else {
-            s.notice = format!("Could not try again with {}.", setup.conductor.label())
+            s.notice = t!(
+                "Could not try again with {agent}.",
+                agent = setup.conductor.label()
+            )
         }
     }
 }

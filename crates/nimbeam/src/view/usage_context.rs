@@ -6,6 +6,7 @@ use super::{
 use crate::*;
 use cpui::Ui;
 use nimbeam_core::{Agent, Category, Context};
+use nimbeam_locale::{mark, t, tr};
 
 /// Draws the vertical bottle-shaped context fill mark in the composer bar.
 pub(super) fn context_mark(ui: &mut Ui<'_>, look: &Look, level: f32) {
@@ -45,7 +46,7 @@ fn context_parts(c: &Context) -> Vec<Category> {
     }
     if other > 0 {
         parts.push(Category {
-            name: "Other".into(),
+            name: mark!("Other").into(),
             tokens: other,
         });
     }
@@ -135,11 +136,11 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         let mut hovered = None;
         meter_row(ui, 34.).children(|ui| {
             let word = if level >= 1. {
-                "Full"
+                t!("Full")
             } else if level > 0.75 {
-                "Nearly full"
+                t!("Nearly full")
             } else {
-                "full"
+                t!("full")
             };
             digits(
                 ui,
@@ -150,14 +151,18 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 warning(level, INK),
             );
             caption(ui, look, word, 13., Face::Medium, warning(level, SOFT));
-            let span = format!("{} of {} tokens", tokens(c.used), tokens(c.size));
+            let span = t!(
+                "{used} of {size} tokens",
+                used = tokens(c.used),
+                size = tokens(c.size)
+            );
             digits(ui, look, &span, 12., Face::Regular, SOFT).w_fill();
         });
         context_bar(ui, look, &c, &parts, highlight);
         for (i, part) in parts.iter().enumerate() {
             let (_, r) = meter_row(ui, 26.).children_with_response(|ui| {
                 dot(ui, look, part_tone(i, parts.len(), highlight), 8.);
-                menu_text(ui, look, &part.name, INK, Face::Regular);
+                menu_text(ui, look, tr(&part.name), INK, Face::Regular);
                 digits(ui, look, &tokens(part.tokens), 12., Face::Medium, SOFT);
             });
             if r.hovered() {
@@ -174,9 +179,9 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         }
         if missed {
             let msg = if reading {
-                "Reading context…"
+                t!("Reading context…")
             } else {
-                "Could not update context"
+                t!("Could not update context")
             };
             meter_note(ui, look, msg);
         }
@@ -192,16 +197,16 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         };
         let known = c.used > 0 || c.tokens.is_some();
         let note = if reading || pending {
-            "Reading context…"
+            t!("Reading context…")
         } else if missed {
-            "Could not read context"
+            t!("Could not read context")
         } else if known {
-            "Window size unknown"
+            t!("Window size unknown")
         } else {
-            "No context data yet"
+            t!("No context data yet")
         };
         let text = if known {
-            format!("{} tokens · {note}", tokens(n))
+            t!("{n} tokens · {note}", n = tokens(n), note)
         } else {
             note.into()
         };
@@ -215,7 +220,7 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 s,
                 look,
                 "arrow.down.right.and.arrow.up.left",
-                "Compact",
+                t!("Compact"),
                 MeterMsg::Compact,
                 level >= 0.6,
             );
@@ -225,7 +230,7 @@ pub(super) fn context_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
             s,
             look,
             "square.and.pencil",
-            "Continue in a new thread",
+            t!("Continue in a new thread"),
             MeterMsg::Continue,
             false,
         );

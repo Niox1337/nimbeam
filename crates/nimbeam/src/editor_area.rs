@@ -2,6 +2,7 @@ use crate::*;
 use cpui::{
     Color, Font, Frame, Key, KeyCode, Rect, Response, Shortcut, Sizing, Ui, accesskit::Role,
 };
+use nimbeam_locale::{t, tr};
 use std::{fmt, time::Duration};
 
 const GUTTER: f32 = 70.;
@@ -150,12 +151,13 @@ pub fn paint_file(s: &State, frame: &mut Frame<'_>, rect: Rect) {
     let f = &s.file;
     let p = &f.page;
     if !f.message.is_empty() {
+        let message = tr(&f.message);
         let font = Font::ui(13.);
-        let left = rect.x + ((rect.w - frame.measure(font, &f.message)) * 0.5).max(0.);
+        let left = rect.x + ((rect.w - frame.measure(font, message)) * 0.5).max(0.);
         frame.text(
             font,
             (left, rect.y + baseline(frame, font, rect.h)),
-            &f.message,
+            message,
             colour(&palette, 7),
             rect,
         );
@@ -238,24 +240,27 @@ pub fn paint_file(s: &State, frame: &mut Frame<'_>, rect: Rect) {
 }
 pub fn prompt_hint(s: &State) -> String {
     if s.sending.revision.is_some() {
-        "Edit queued prompt".into()
+        t!("Edit queued prompt").into()
     } else if s.current.is_none() && s.setup.folder.is_empty() {
-        "Choose a folder first".into()
+        t!("Choose a folder first").into()
     } else if s.halting() {
-        format!("Press {} again to stop", shortcut(s, "Close or stop"))
+        t!(
+            "Press {keys} again to stop",
+            keys = shortcut(s, "Close or stop")
+        )
     } else if s.current.is_some_and(|id| s.stage.question(id).is_some()) {
-        "Waiting for your answer".into()
+        t!("Waiting for your answer").into()
     } else if s.current.is_some_and(|id| s.stage.busy(id)) {
-        "Queue a prompt".into()
+        t!("Queue a prompt").into()
     } else if !s.setup.workflow.is_empty() {
-        format!("Run {}", s.setup.workflow)
+        t!("Run {name}", name = s.setup.workflow)
     } else if s.setup.orchestra {
-        "Describe the piece".into()
+        t!("Describe the piece").into()
     } else if s.stage.available.contains(&s.setup.lead()) {
-        format!("Ask {}", s.settings.label(s.setup.lead()))
+        t!("Ask {name}", name = s.settings.label(s.setup.lead()))
     } else if !s.stage.available.is_empty() {
-        "Choose another agent".into()
+        t!("Choose another agent").into()
     } else {
-        "Add an agent first".into()
+        t!("Add an agent first").into()
     }
 }

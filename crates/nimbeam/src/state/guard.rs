@@ -97,7 +97,7 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
             } else if s.stage.resume_run(i) {
                 s.to_end = true
             } else {
-                s.notice = "The original agent is unavailable.".into()
+                s.notice = t!("The original agent is unavailable.").into()
             }
         }
         GuardMsg::Star(_) => {}
@@ -134,7 +134,10 @@ pub fn check_score(s: &mut State) {
 }
 pub fn check_failed(s: &mut State, m: Member) {
     s.guard.play = None;
-    s.notice = format!("Could not check the sign-in for {}.", s.settings.label(m))
+    s.notice = t!(
+        "Could not check the sign-in for {account}.",
+        account = s.settings.label(m)
+    )
 }
 pub fn check_members(s: &mut State, running: &mut Vec<Errand>, now: u64, wake: &Wake) {
     let Some(i) = s.at() else { return };
@@ -179,7 +182,7 @@ pub fn finish_check(s: &mut State) {
         return;
     }
     if !s.stage.can_play(i) {
-        s.notice = "Choose a replacement for each unavailable agent.".into();
+        s.notice = t!("Choose a replacement for each unavailable agent.").into();
         return;
     }
     s.stage.play(id)

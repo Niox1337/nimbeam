@@ -8,6 +8,7 @@ mod rankings;
 mod setup;
 mod sign_in;
 mod title;
+mod translate;
 mod usage;
 pub use keys::*;
 pub use locate::*;
@@ -18,12 +19,12 @@ pub use rankings::*;
 pub use setup::*;
 pub use sign_in::*;
 pub use title::*;
+pub use translate::*;
 pub use usage::*;
 mod conduct;
 mod group;
 mod process;
 pub use conduct::*;
-#[cfg(unix)]
 pub(crate) use group::Group;
 pub use process::Wake;
 #[cfg(test)]

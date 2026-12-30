@@ -27,10 +27,13 @@ fn undo_inbox(s: &mut State, item: Undo, dir: &str) {
             return;
         };
         if s.stage.find(id).is_some() || restore_archived(dir, id).is_err() {
-            s.notice = "Could not restore this thread.".into();
+            s.notice = t!("Could not restore this thread.").into();
             return;
         }
-        s.page.archive.retain(|old| old.id != id);
+        s.page
+            .archive
+            .iter_mut()
+            .for_each(|l| l.retain(|old| old.id != id));
         restore_mark(&mut s.unread, &t);
         s.stage.restore(t);
         return;
@@ -61,7 +64,7 @@ pub fn inbox_work(s: &mut State, dir: &str, now_ns: u64) -> bool {
         if let Some(at) = wake_time(s.now_ms, choice) {
             s.put_away(i, Place::Snoozed(at))
         } else {
-            s.notice = "This evening has passed.".into()
+            s.notice = t!("This evening has passed.").into()
         }
         changed = true
     }

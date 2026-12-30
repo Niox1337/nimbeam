@@ -3,6 +3,7 @@ use nimbeam_core::{
     Cue, GitReply, GitRequest, GitWork, Prompt, Scope, Setup, Untrusted, checkpoint_now, copy_name,
     git_worker, hang_up_stalled, headline, trust_repository,
 };
+use nimbeam_locale::{t, tr};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     time::Duration,
@@ -115,7 +116,7 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
         }
         if s.current.is_none() && s.git.own && !s.composer.composing && !s.composer.paste {
             if s.git.busy() {
-                s.notice = "Wait for the folder to be ready.".into()
+                s.notice = t!("Wait for the folder to be ready.").into()
             } else if s.ready() {
                 s.notice.clear();
                 let prompt = s.composer.prompt();
@@ -134,7 +135,7 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
         && s.sending.revision.is_none()
         && s.current.is_some_and(|id| s.project.preparing(id))
     {
-        s.notice = "Wait for the setup to finish.".into();
+        s.notice = t!("Wait for the setup to finish.").into();
         return true;
     }
     let Some(thread) = s.git.thread else {
@@ -155,7 +156,7 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
                     .as_ref()
                     .is_some_and(|c| overlaps(&c.origin, &s.setup.folder))
             {
-                s.notice = "Wait for Git to finish in this folder.".into();
+                s.notice = t!("Wait for Git to finish in this folder.").into();
                 return true;
             }
         }
@@ -167,7 +168,8 @@ pub fn git_update(s: &mut State, action: GitMsg) {
         if let Some(repository) = s.next_untrusted() {
             s.notice.clear();
             if trust_repository(&s.page.data, &repository).is_err() {
-                s.notice = "The choice could not be saved. It holds until Nimbeam closes.".into()
+                s.notice =
+                    t!("The choice could not be saved. It holds until Nimbeam closes.").into()
             }
             if s.review.open {
                 s.review.wanted = true
@@ -240,7 +242,7 @@ pub fn git_update(s: &mut State, action: GitMsg) {
         GitMsg::Merge => {
             if let Some(copy) = &t.worktree {
                 if !s.git_ready() || !s.can_restore(&copy.origin) {
-                    s.notice = "Wait for both folders to be free.".into();
+                    s.notice = t!("Wait for both folders to be free.").into();
                     return;
                 }
                 s.git.pending = Some(GitWork::Merge(copy.clone()))
@@ -249,7 +251,7 @@ pub fn git_update(s: &mut State, action: GitMsg) {
         GitMsg::Remove => {
             if let Some(copy) = &t.worktree {
                 if s.skipped.any() {
-                    s.notice = "Could not check all conversations using this copy.".into();
+                    s.notice = t!("Could not check all conversations using this copy.").into();
                     return;
                 }
                 if s.stage
@@ -257,7 +259,7 @@ pub fn git_update(s: &mut State, action: GitMsg) {
                     .iter()
                     .any(|o| o.id != t.id && overlaps(&copy.path, &o.folder))
                 {
-                    s.notice = "Another thread uses this copy.".into();
+                    s.notice = t!("Another thread uses this copy.").into();
                     return;
                 }
                 if !s.git_ready() {
@@ -386,7 +388,7 @@ pub fn git_tick(
             });
             s.review.applying = Some(p)
         } else {
-            s.notice = "The folder is busy. Review the changes again.".into()
+            s.notice = t!("The folder is busy. Review the changes again.").into()
         }
     }
     if s.git.pending.is_none()
@@ -414,7 +416,7 @@ pub fn git_tick(
     if let Some(work) = s.git.pending.take() {
         if matches!(work, GitWork::Create(_)) && s.skipped.folder {
             s.git.first = None;
-            s.notice = UNREADABLE_FOLDER.into();
+            s.notice = tr(UNREADABLE_FOLDER).into();
             return true;
         }
         s.git.running = requests
@@ -425,7 +427,10 @@ pub fn git_tick(
             })
             .is_ok();
         if !s.git.running {
-            git_finished(s, GitReply::Failed("Could not start the review.".into()));
+            git_finished(
+                s,
+                GitReply::Failed(t!("Could not start the review.").into()),
+            );
             s.git.thread = None
         }
         return true;
@@ -438,9 +443,9 @@ fn patched(s: &mut State, ok: bool) {
     };
     if !ok {
         s.notice = if p.reverse {
-            "Could not reject this change."
+            t!("Could not reject this change.")
         } else {
-            "Could not undo the rejection."
+            t!("Could not undo the rejection.")
         }
         .into()
     }
@@ -507,6 +512,10 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                 && let Some(i) = s.stage.find(id)
             {
                 let here = s.current.is_none() && s.setup.folder == copy.origin;
+                let workflow = std::mem::take(&mut first.setup.workflow);
+                if here && s.setup.workflow == workflow {
+                    s.setup.workflow.clear()
+                }
                 if here && s.composer.prompt() == first.prompt {
                     if first.background || !s.stage.plans.contains_key(&id) {
                         s.composer.clear()
@@ -533,9 +542,9 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                 }
                 s.stage.threads[i].worktree = Some(copy)
             } else {
-                s.notice = format!(
-                    "The copy was created at {}, but the prompt was not sent.",
-                    nimbeam_core::shown_folder(&copy.path)
+                s.notice = t!(
+                    "The copy was created at {folder}, but the prompt was not sent.",
+                    folder = nimbeam_core::shown_folder(&copy.path)
                 )
             }
         }
@@ -547,7 +556,7 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                 s.review.undo = None
             }
         }
-        GitReply::Merged => s.notice = "Merged into the original branch.".into(),
+        GitReply::Merged => s.notice = t!("Merged into the original branch.").into(),
         GitReply::Removed(warning) => {
             s.notice = warning;
             if let Some(id) = s.git.thread

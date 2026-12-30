@@ -278,11 +278,8 @@ pub fn away_rows(s: &State, snoozed: bool) -> Vec<usize> {
 #[derive(Default)]
 pub struct Timeline {
     pub width: Option<f32>,
-    pub offset: f32,
-    pub height: f32,
     pub reveal: Option<u64>,
     pub hidden: bool,
-    pub focus: Option<u64>,
     pub menu: Option<u64>,
     pub times: bool,
     pub editing: bool,

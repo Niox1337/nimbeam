@@ -67,6 +67,7 @@ struct Transcript {
     pick: Pick,
     opened: Option<String>,
     offset: f32,
+    reveal: bool,
 }
 impl App for Transcript {
     fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -99,7 +100,7 @@ impl App for Transcript {
                 );
                 opened = link.or(opened)
             });
-        if std::mem::take(&mut self.pick.reveal) {
+        if std::mem::take(&mut self.reveal) {
             let (node, _) = self.pick.hits[self.pick.current];
             let row = rows
                 .iter()
@@ -126,6 +127,7 @@ fn transcript(entries: Vec<Reply>) -> Harness<Transcript> {
             pick: Pick::default(),
             opened: None,
             offset: 0.,
+            reveal: false,
         },
     );
     h.settle();
@@ -167,7 +169,7 @@ fn find_crosses_colours_and_dragging_a_link_selects_without_opening() {
     let mut h = transcript(vec![markdown(7, &format!("Visit [exa{rest}"), &files)]);
     h.resize(760, 460);
     h.app.pick.hits = matches(&[reply], "example");
-    h.app.pick.reveal = true;
+    h.app.reveal = true;
     h.settle();
     let r = h.get(Role::Link, "example").rect();
     let y = r.y + r.h / 2.;
@@ -178,7 +180,7 @@ fn find_crosses_colours_and_dragging_a_link_selects_without_opening() {
     assert_eq!(h.key(Key::Copy).clipboard.as_deref(), Some("example"));
     assert_eq!(h.app.pick.hits.len(), 2);
     h.app.pick.current = 1;
-    h.app.pick.reveal = true;
+    h.app.reveal = true;
     h.settle();
     assert!(h.app.offset > 0.);
 }
@@ -228,7 +230,8 @@ fn a_registered_face_keeps_selection_boxes_and_prompt_offsets_aligned_across_chi
         ..Default::default()
     };
     let look = Look::of(&appearance, false, 16, &[]);
-    assert!(look.missing.is_empty());
+    let plain = Look::of(&Appearance::default(), false, 16, &[]);
+    assert_ne!(look.fonts, plain.fonts);
     let font = look.font(16., super::theme::Face::Regular, true);
     let fonts = FontSystem::new(&look.fonts).expect("fonts");
     let text = "Hello 你好!";
@@ -410,6 +413,14 @@ fn a_reply_written_in_pieces_has_the_rows_of_the_whole_text() {
             )
         }
     }
+    let start = "```mermaid\ngraph LR\n  A --> B\n  B -->";
+    let ended = format!("{start} C\n```\n\n```bash\ncargo test --quiet\ncargo run\n```");
+    let mut cache = MarkdownCache::default();
+    for (revision, text) in ["", start, &ended].into_iter().enumerate() {
+        cache.update(1, revision as u64, text, &files);
+    }
+    let shown = cache.get(1).expect("reply").text(Source::Kept, 1);
+    assert_eq!(rows(shown.reply()), rows(&markdown(1, &ended, &files)));
     let whole = markdown(1, text, &files);
     let runs = whole.blocks.iter().flat_map(|b| &b.cells[..]);
     let runs = runs.flat_map(|c| {

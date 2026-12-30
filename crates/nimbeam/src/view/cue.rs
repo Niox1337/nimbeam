@@ -9,19 +9,20 @@ use nimbeam_core::{
     Cue, CueChoice, DAY_MS, HOUR_MS, PlanStatus, PlanStep, Repetition, Trigger, cue_day, cue_time,
     headline,
 };
+use nimbeam_locale::t;
 
 /// Draws the cue clock button in the composer bar and the cue schedule popup.
 pub fn cue_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let ready = s.ready() && s.git.first.is_none();
     let at = if ready {
-        let r = toggle(ui, look, "clock", "Cue", s.cue.open, SOFT);
+        let r = toggle(ui, look, "clock", t!("Cue"), s.cue.open, SOFT);
         on(s, r, || Msg::Cue(CueMsg::Open));
         r.rect()
     } else {
         let r = ui
             .row()
             .disabled(true)
-            .children(|ui| toggle(ui, look, "clock", "Cue", false, OFF));
+            .children(|ui| toggle(ui, look, "clock", t!("Cue"), false, OFF));
         r.rect()
     };
     if s.cue.open {
@@ -99,7 +100,7 @@ fn custom_time(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         ui.text_input(&mut own)
                             .unframed()
                             .placeholder("14:30")
-                            .aria_label("Cue time")
+                            .aria_label(t!("Cue time"))
                             .w_fill()
                             .response()
                     })
@@ -123,7 +124,7 @@ fn custom_time(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     &when
                 };
                 caption(ui, look, shown, 12., Face::Regular, SOFT).w_fill();
-                let r = icon_button(ui, look, "checkmark", &format!("Cue at {when}"));
+                let r = icon_button(ui, look, "checkmark", &t!("Cue at {when}", when));
                 on(s, r, || Msg::Cue(CueMsg::Choose(CueChoice::Custom)));
             }
         });
@@ -143,18 +144,18 @@ fn cue_repeat(
 }
 
 fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    cue_option(ui, s, look, "In 1 hour", CueChoice::Hour, "");
+    cue_option(ui, s, look, t!("In 1 hour"), CueChoice::Hour, "");
     if s.cue.local % DAY_MS < 21 * HOUR_MS {
-        cue_option(ui, s, look, "Tonight at 21:00", CueChoice::Tonight, "");
+        cue_option(ui, s, look, t!("Tonight at 21:00"), CueChoice::Tonight, "");
     }
-    cue_option(ui, s, look, "Tomorrow at 9:00", CueChoice::Tomorrow, "");
+    cue_option(ui, s, look, t!("Tomorrow at 9:00"), CueChoice::Tomorrow, "");
     if let Some(at) = s.cue.reset {
         let detail = s.cue.labels.get(&at).map(String::as_str).unwrap_or("");
         cue_option(
             ui,
             s,
             look,
-            "When the limit resets",
+            t!("When the limit resets"),
             CueChoice::Reset(at),
             detail,
         );
@@ -167,7 +168,7 @@ fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         if first {
             menu_rule(ui, look);
             ui.row().w_fill().h(26).px(8).items_center().children(|ui| {
-                caption(ui, look, "When a thread ends", 12., Face::Medium, FAINT)
+                caption(ui, look, t!("When a thread ends"), 12., Face::Medium, FAINT)
                     .aria_role(cpui::accesskit::Role::Heading);
             });
             first = false;
@@ -184,9 +185,16 @@ fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .gap(2)
         .items_center()
         .children(|ui| {
-            cue_repeat(ui, s, look, "Once", Repetition::Once, s.cue.repeat);
-            cue_repeat(ui, s, look, "Daily", Repetition::Daily, s.cue.repeat);
-            cue_repeat(ui, s, look, "Weekdays", Repetition::Weekdays, s.cue.repeat);
+            cue_repeat(ui, s, look, t!("Once"), Repetition::Once, s.cue.repeat);
+            cue_repeat(ui, s, look, t!("Daily"), Repetition::Daily, s.cue.repeat);
+            cue_repeat(
+                ui,
+                s,
+                look,
+                t!("Weekdays"),
+                Repetition::Weekdays,
+                s.cue.repeat,
+            );
         });
 }
 
@@ -194,24 +202,24 @@ fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
 fn cue_when(s: &State, thread: u64, c: &Cue, time: String) -> (String, Tone) {
     let mut when = match c.trigger {
         Trigger::After(id) => s.stage.find(id).map_or_else(
-            || "Waiting".into(),
-            |i| format!("After {}", s.stage.threads[i].title),
+            || t!("Waiting").into(),
+            |i| t!("After {title}", title = s.stage.threads[i].title),
         ),
         Trigger::Waiting => {
             if c.title.is_empty() {
-                "Waiting".into()
+                t!("Waiting").into()
             } else {
-                format!("Waiting · {}", c.title)
+                format!("{} · {}", t!("Waiting"), c.title)
             }
         }
-        Trigger::Missed(_) => "Missed".into(),
+        Trigger::Missed(_) => t!("Missed").into(),
         _ => time,
     };
     if c.repeat == Repetition::Daily {
-        when.push_str(" · Daily");
+        when = format!("{when} · {}", t!("Daily"));
     }
     if c.repeat == Repetition::Weekdays {
-        when.push_str(" · Weekdays");
+        when = format!("{when} · {}", t!("Weekdays"));
     }
     let tone = if matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_))
         && !s.project.preparing(thread)
@@ -238,7 +246,12 @@ pub fn routine_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         ui.key((t.id, c.id), |ui| {
             let row = menu_row(ui, look, false).h(48);
             row.children(|ui| {
-                let r = action(ui, &format!("Open {}, {text}, {when}", t.title), false, 48.);
+                let r = action(
+                    ui,
+                    &t!("Open {title}, {text}, {when}", title = t.title, text, when),
+                    false,
+                    48.,
+                );
                 on(s, r, || Msg::Open(t.id));
                 super::menus::mark_slot(ui, |ui| {
                     face(ui, s, look, c.setup.conductor, 18.);
@@ -251,21 +264,22 @@ pub fn routine_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     caption(ui, look, &when, 12., Face::Medium, tone);
                 });
                 let r = reveal_actions(ui, r.hovered() || r.focused())
-                    .children(|ui| icon_button(ui, look, "xmark", "Remove routine"));
+                    .children(|ui| icon_button(ui, look, "xmark", t!("Remove routine")));
                 on(s, r, || {
-                    Msg::Cue(CueMsg::Item {
+                    let msg = CueMsg::Item {
                         thread: t.id,
                         id: c.id,
                         action: CueAction::Remove,
-                    })
+                    };
+                    s.removal(t!("Remove this routine?").into(), Msg::Cue(msg))
                 })
             })
         })
     }
-    let r = add_item(ui, look, "New routine");
+    let r = add_item(ui, look, t!("New routine"));
     on(s, r, || Msg::New);
     ui.row().w_fill().px(8).children(|ui| {
-        let text = "Write a prompt, then choose a time with the clock beside the send button.";
+        let text = t!("Write a prompt, then choose a time with the clock beside the send button.");
         ink(ui, look, text, 12., Face::Regular, FAINT, false).w_fill();
     });
 }
@@ -293,7 +307,12 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
                         ui.row().max_w(190).children(|ui| {
                             caption(ui, look, &when, 12., Face::Medium, tone);
                         });
-                        action(ui, &format!("Edit cue, {text}, {when}"), false, QUEUE_H)
+                        action(
+                            ui,
+                            &t!("Edit cue, {text}, {when}", text, when),
+                            false,
+                            QUEUE_H,
+                        )
                     });
                 on(s, take, || {
                     Msg::Cue(CueMsg::Item {
@@ -303,7 +322,7 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
                     })
                 });
                 reveal_actions(ui, take.hovered() || take.focused()).children(|ui| {
-                    let send = icon_button(ui, look, "arrow.up", "Send now");
+                    let send = icon_button(ui, look, "arrow.up", t!("Send now"));
                     on(s, send, || {
                         Msg::Cue(CueMsg::Item {
                             thread,
@@ -311,13 +330,14 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
                             action: CueAction::Send,
                         })
                     });
-                    let remove = icon_button(ui, look, "xmark", "Remove cue");
+                    let remove = icon_button(ui, look, "xmark", t!("Remove cue"));
                     on(s, remove, || {
-                        Msg::Cue(CueMsg::Item {
+                        let msg = CueMsg::Item {
                             thread,
                             id: c.id,
                             action: CueAction::Remove,
-                        })
+                        };
+                        s.removal(t!("Remove this cue?").into(), Msg::Cue(msg))
                     });
                 });
             });
@@ -331,7 +351,7 @@ pub fn quiet_time(ui: &mut Ui<'_>, look: &Look, seconds: u64) {
         digits(
             ui,
             look,
-            &format!("quiet for {seconds} s"),
+            &t!("quiet for {seconds} s", seconds),
             12.,
             Face::Regular,
             SOFT,
@@ -346,9 +366,9 @@ pub fn retry_button(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) -> bool {
     };
     if w.retry_ms > 0 {
         let label = if w.retry_ms == s.meters.retry_ms && !s.meters.retry_time.is_empty() {
-            format!("Retry at {}", s.meters.retry_time)
+            t!("Retry at {time}", time = s.meters.retry_time)
         } else {
-            "Retrying".into()
+            t!("Retrying").into()
         };
         let detail = !w.error.is_empty();
         let open = s.meters.open == Some(Meter::Retry);
@@ -359,7 +379,7 @@ pub fn retry_button(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) -> bool {
                 .opacity(alpha)
                 .children(|ui| {
                     digits(ui, look, &label, 12., Face::Regular, SOFT);
-                    action(ui, "Show retry error", open, 26.)
+                    action(ui, t!("Show retry error"), open, 26.)
                 });
             on(s, r, || Msg::Meter(MeterMsg::Open(Meter::Retry)));
             if open && status_available(s, Meter::Retry) {
@@ -391,7 +411,7 @@ pub fn retry_button(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) -> bool {
         .items_center()
         .opacity(alpha)
         .children(|ui| {
-            caption(ui, look, "Compacting context", 12., Face::Regular, SOFT);
+            caption(ui, look, t!("Compacting context"), 12., Face::Regular, SOFT);
         });
     true
 }
@@ -403,7 +423,11 @@ pub fn plan_button(ui: &mut Ui<'_>, s: &State, look: &Look, plan: &[PlanStep]) {
         .filter(|step| step.status == PlanStatus::Completed)
         .count();
     let open = s.meters.open == Some(Meter::Plan);
-    let label = format!("Agent plan, {done} of {} complete", plan.len());
+    let label = t!(
+        "Agent plan, {done} of {total} complete",
+        done,
+        total = plan.len()
+    );
     let count = format!("{done}/{}", plan.len());
     let alpha = arriving(ui);
     let r = menu_item(ui, look, open, 6.)
@@ -421,9 +445,9 @@ pub fn plan_button(ui: &mut Ui<'_>, s: &State, look: &Look, plan: &[PlanStep]) {
         menu_at(ui, s, look, at, METER_W, |ui| {
             for (k, step) in plan.iter().enumerate() {
                 let (mark, tone, state) = match step.status {
-                    PlanStatus::Completed => ("checkmark.square.fill", SOFT, "Done"),
-                    PlanStatus::InProgress => ("ellipsis", ACCENT, "In progress"),
-                    PlanStatus::Pending => ("square", SOFT, "Open"),
+                    PlanStatus::Completed => ("checkmark.square.fill", SOFT, t!("Done")),
+                    PlanStatus::InProgress => ("ellipsis", ACCENT, t!("In progress")),
+                    PlanStatus::Pending => ("square", SOFT, t!("Open" @ "state")),
                 };
                 let text_tone = if step.status == PlanStatus::Completed {
                     SOFT

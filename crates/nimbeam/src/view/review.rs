@@ -12,6 +12,7 @@ use super::{
 use crate::*;
 use cpui::Ui;
 use nimbeam_core::{Change, Comparison, LineKind, Scope, load_change};
+use nimbeam_locale::{t, tr};
 
 /// Draws the changed files view and diff viewer for the active thread.
 pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut DiffPick) {
@@ -32,19 +33,19 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut 
                     let report = &s.review.report;
                     if !report.tracked {
                         if s.review.loading || s.review.wanted {
-                            working(ui, look, "Looking for changes");
+                            working(ui, look, t!("Looking for changes"));
                         } else if s.review.failed {
                             ui.row().gap(4).items_center().children(|ui| {
-                                let label = "Couldn't read changes";
+                                let label = t!("Couldn't read changes");
                                 ink(ui, look, label, 13., Face::Regular, FAINT, false);
-                                let r = icon_button(ui, look, "arrow.clockwise", "Try again");
+                                let r = icon_button(ui, look, "arrow.clockwise", t!("Try again"));
                                 on(s, r, || Msg::Inspect(Inspect::Scope(s.review.scope)));
                             });
                         } else {
                             ink(
                                 ui,
                                 look,
-                                "Changes unavailable",
+                                t!("Changes unavailable"),
                                 13.,
                                 Face::Regular,
                                 FAINT,
@@ -52,7 +53,7 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut 
                             );
                         }
                     } else if report.changes.is_empty() {
-                        ink(ui, look, "No changes", 13., Face::Regular, FAINT, false);
+                        ink(ui, look, t!("No changes"), 13., Face::Regular, FAINT, false);
                     } else {
                         visible_files(ui, s, i, look, pick);
                     }
@@ -113,9 +114,9 @@ pub fn collect_comments(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look) {
         return;
     }
     let label = if n == 1 {
-        "Add 1 comment".to_owned()
+        t!("Add 1 comment").to_owned()
     } else {
-        format!("Add {n} comments")
+        t!("Add {n} comments", n)
     };
     let r = chip(ui, look, &label, |_| {});
     on(s, r, || Msg::Review(ReviewMsg::Collect));
@@ -183,7 +184,7 @@ fn file_card(
             .children(|ui| {
                 ui.row().w_fill().h(38).px(4).items_center().children(|ui| {
                     if s.review.scope == Scope::Working {
-                        let label = format!("Include {}", change.path);
+                        let label = t!("Include {path}", path = change.path);
                         if check_box(ui, look, &label, included).changed() {
                             s.send(Msg::Git(GitMsg::Include(change.path.clone())))
                         }
@@ -200,9 +201,9 @@ fn file_card(
                         .active(|st| st.bg(look.color(HOVER)))
                         .children(|ui| {
                             let label = if open {
-                                format!("Fold {}", change.path)
+                                t!("Fold {path}", path = change.path)
                             } else {
-                                format!("Expand {}", change.path)
+                                t!("Expand {name}", name = change.path)
                             };
                             let head = action(ui, &label, open, 38.);
                             let fold = if open {
@@ -211,14 +212,14 @@ fn file_card(
                                 "chevron.right"
                             };
                             symbol(ui, look, fold, 9., FAINT);
-                            caption(ui, look, &change.path, 13., Face::Mono, INK).w_fill();
+                            path_text(ui, look, &change.path, 13.);
                             if !change.large
                                 && !s.review.loading
                                 && !s.review.wanted
                                 && (!change.loaded() || !change.hunks.is_empty())
                             {
-                                let copy = format!("Copy patch for {}", change.path);
-                                let save = format!("Save patch for {}", change.path);
+                                let copy = t!("Copy patch for {path}", path = change.path);
+                                let save = t!("Save patch for {path}", path = change.path);
                                 let buttons = [
                                     ("doc.on.doc", copy.as_str()),
                                     ("square.and.arrow.down", save.as_str()),
@@ -268,11 +269,13 @@ fn file_card(
                     on(s, head, || Msg::OpenFile(change.path.clone()));
                     if let Some(name) = change.path.strip_prefix(&s.review.report.comparison.prefix)
                     {
-                        let r = text_button(ui, look, "square.and.arrow.up", "Open in default app");
+                        let r =
+                            text_button(ui, look, "square.and.arrow.up", t!("Open in default app"));
                         on(s, r, || {
                             Msg::Read(Read::Open(Destination::DefaultApp(name.into())))
                         });
-                        let r = text_button(ui, look, "doc", &format!("Open {}", change.path));
+                        let r =
+                            text_button(ui, look, "doc", &t!("Open {name}", name = change.path));
                         on(s, r, || {
                             Msg::Read(Read::Open(Destination::Link(name.into())))
                         });
@@ -296,19 +299,19 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
             .items_center()
             .children(|ui| {
                 let label = if change.large {
-                    "Patch over 1 MB"
+                    t!("Patch over 1 MB")
                 } else if change.loaded() && change.hunks.is_empty() {
-                    "File metadata changed"
+                    t!("File metadata changed")
                 } else if s.review.scanning {
-                    "Loading changes"
+                    t!("Loading changes")
                 } else {
-                    "Changes unavailable"
+                    t!("Changes unavailable")
                 };
                 caption(ui, look, label, 12., Face::Regular, FAINT).w_fill();
                 if change.large
                     && let Some(path) = change.path.strip_prefix(&s.review.report.comparison.prefix)
                 {
-                    let r = icon_button(ui, look, "square.and.pencil", "Open in editor");
+                    let r = icon_button(ui, look, "square.and.pencil", t!("Open in editor"));
                     on(s, r, || {
                         Msg::Read(Read::Open(Destination::Link(path.into())))
                     });
@@ -402,7 +405,7 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
         .items_center()
         .bg(look.color(MIST))
         .children(|ui| {
-            caption(ui, look, &line.raw, 12., Face::Mono, SOFT)
+            caption(ui, look, tr(&line.raw), 12., Face::Mono, SOFT)
                 .tabular_nums(true)
                 .w_fill();
             if s.review.scope == Scope::Working
@@ -410,7 +413,7 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
                 && !h.id.is_empty()
             {
                 if can_apply {
-                    let r = icon_button(ui, look, "xmark", "Reject");
+                    let r = icon_button(ui, look, "xmark", t!("Reject"));
                     on(s, r, || Msg::Hunk {
                         file,
                         hunk,
@@ -420,9 +423,9 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
                 }
                 let seen = accepted.iter().any(|x| x == &h.id);
                 let label = if seen {
-                    "Review again"
+                    t!("Review again")
                 } else {
-                    "Mark reviewed"
+                    t!("Mark reviewed")
                 };
                 let tone = if seen { DONE } else { SOFT };
                 let r = toggle(ui, look, "checkmark", label, seen, tone);
@@ -495,7 +498,7 @@ fn export_patch(
                 ui.local_mut("patch_job", || None, |slot| *slot = Some(job));
                 return;
             }
-            Err(_) => (Err("Could not prepare the patch.".into()), None),
+            Err(_) => (Err(t!("Could not prepare the patch.").into()), None),
         }
     };
     match result {
@@ -533,12 +536,15 @@ fn patch_text(folder: &str, comparison: &Comparison, files: &[Change]) -> Result
 
 fn append_patch(out: &mut String, change: &Change) -> Result<(), String> {
     if change.large || change.hunks.is_empty() || change.hunks.iter().any(|h| h.id.is_empty()) {
-        return Err(format!("No complete text patch for {}.", change.path));
+        return Err(t!("No complete text patch for {path}.", path = change.path));
     }
     for (i, hunk) in change.hunks.iter().enumerate() {
         let patch = change.patch(hunk);
         let Some(start) = patch.find("\n@@ ") else {
-            return Err(format!("Could not read the patch for {}.", change.path));
+            return Err(t!(
+                "Could not read the patch for {path}.",
+                path = change.path
+            ));
         };
         out.push_str(if i == 0 { &patch } else { &patch[start + 1..] });
     }
