@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nimbeam
+Comment=A lightweight, native workspace for AI coding agents
+Exec=nimbeam
+Icon=nimbeam
+Categories=Development;
+StartupWMClass=dev.nimbeam.app

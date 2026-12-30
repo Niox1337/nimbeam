@@ -120,8 +120,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, runner: ubuntu-22.04 }
-          - { arch: arm64, runner: ubuntu-22.04-arm }
+          - { arch: x64, runner: ubuntu-22.04, runtime: x86_64, sha: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d }
+          - { arch: arm64, runner: ubuntu-22.04-arm, runtime: aarch64, sha: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -143,6 +143,28 @@ jobs:
           cp crates/nimbeam/assets/icon.svg nimbeam/nimbeam.svg
           tar -czf out/nimbeam-linux-${{ matrix.arch }}.tar.gz nimbeam
           tar -czf out/nimbeam-relay-linux-${{ matrix.arch }}.tar.gz -C target/release nimbeam-relay
+      - name: Pack the AppImage
+        run: |
+          sudo apt-get install -qy squashfs-tools xvfb x11-utils
+          curl -fsSL -o runtime "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${{ matrix.runtime }}"
+          echo "${{ matrix.sha }}  runtime" | sha256sum -c
+          install -m 755 scripts/AppRun nimbeam/AppRun
+          cp scripts/dev.nimbeam.app.desktop nimbeam/
+          ln -s nimbeam.svg nimbeam/.DirIcon
+          mksquashfs nimbeam image -root-owned -noappend -comp zstd -quiet
+          app=out/Nimbeam-linux-${{ matrix.arch }}.AppImage
+          cat runtime image > "$app"
+          chmod 755 "$app"
+      - name: Open the AppImage
+        run: |
+          Xvfb :9 -screen 0 1280x800x24 &
+          export DISPLAY=:9 NIMBEAM_HOME="$RUNNER_TEMP/home"
+          out/Nimbeam-linux-${{ matrix.arch }}.AppImage &
+          for _ in $(seq 30); do
+            sleep 1
+            if xwininfo -root -tree | grep -i nimbeam; then exit 0; fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: package-linux-${{ matrix.arch }}
