@@ -23,6 +23,14 @@
       "default": [],
       "description": "Extra accounts for installed agents."
     },
+    "custom_agents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/customAgent"
+      },
+      "default": [],
+      "description": "Programs that speak the Agent Client Protocol, added by you."
+    },
     "prefs": {
       "type": "object",
       "properties": {
@@ -80,6 +88,11 @@
           "default": "",
           "description": "Name the app for opening files and folders. An empty string uses the system default."
         },
+        "proxy": {
+          "type": "string",
+          "default": "",
+          "description": "Address of the proxy for agents and Git, such as http://127.0.0.1:7890. An empty string follows your shell and the system. off uses none."
+        },
         "folded": {
           "type": "array",
           "items": {
@@ -87,6 +100,22 @@
           },
           "default": [],
           "description": "Keep these folder paths collapsed in the Timeline."
+        },
+        "folded_threads": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "default": [],
+          "description": "Keep the forks of these threads collapsed in the Timeline."
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "default": [],
+          "description": "Order of the pinned threads. Pinned threads that are not listed come first."
         },
         "confirm_delete": {
           "type": "boolean",
@@ -96,7 +125,7 @@
         "confirm_quit": {
           "type": "boolean",
           "default": true,
-          "description": "Ask before quitting while agents are running."
+          "description": "Ask before quitting while agents are running or cues wait."
         },
         "notify_asks": {
           "type": "boolean",
@@ -112,6 +141,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show the unread thread count on the Dock icon."
+        },
+        "phones": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let paired phones connect to this computer over the network."
         },
         "edits": {
           "type": "boolean",
@@ -137,6 +171,43 @@
       },
       "default": [],
       "description": "Starred models."
+    },
+    "instructions": {
+      "type": "string",
+      "default": "",
+      "description": "What every agent is told in every folder."
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/project"
+      },
+      "default": [],
+      "description": "Settings of single folders."
+    },
+    "templates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/template"
+      },
+      "default": [],
+      "description": "Saved prompts."
+    },
+    "workflows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/workflow"
+      },
+      "default": [],
+      "description": "Agent runs joined on a canvas."
+    },
+    "servers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/server"
+      },
+      "default": [],
+      "description": "MCP servers for all agents."
     },
     "appearance": {
       "type": "object",
@@ -438,7 +509,7 @@
         "sidebar_width": {
           "type": "integer",
           "minimum": 200,
-          "maximum": 280,
+          "maximum": 360,
           "default": 232
         },
         "column_width": {
@@ -555,7 +626,7 @@
   "$defs": {
     "agent": {
       "type": "string",
-      "pattern": "^([cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[oO][pP][eE][nN][cC][oO][dD][eE]|[gG][eE][mM][iI][nN][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][rR][oO][kK]|[dD][eE][eE][pP][sS][eE][eE][kK]|[wW][oO][rR][kK][bB][uU][dD][dD][yY]|[kK][iI][mM][iI]|[qQ][wW][eE][nN]|[qQ][oO][dD][eE][rR]|[tT][rR][aA][eE]|[mM][iI][nN][iI][mM][aA][xX]|[pP][iI])$",
+      "pattern": "^([cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[oO][pP][eE][nN][cC][oO][dD][eE]|[gG][eE][mM][iI][nN][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][rR][oO][kK]|[dD][eE][eE][pP][sS][eE][eE][kK]|[wW][oO][rR][kK][bB][uU][dD][dD][yY]|[kK][iI][mM][iI]|[qQ][wW][eE][nN]|[qQ][oO][dD][eE][rR]|[tT][rR][aA][eE]|[mM][iI][nN][iI][mM][aA][xX]|[pP][iI]|[cC][uU][sS][tT][oO][mM][0-9]+)$",
       "examples": [
         "claude",
         "codex",
@@ -571,9 +642,10 @@
         "qoder",
         "trae",
         "minimax",
-        "pi"
+        "pi",
+        "custom7"
       ],
-      "description": "An agent name, in any letter case."
+      "description": "An agent name, in any letter case. An added agent is called custom and its number."
     },
     "account": {
       "type": "object",
@@ -598,6 +670,38 @@
         "name"
       ]
     },
+    "customAgent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 72057594037927934,
+          "description": "Unique number for this agent. No account has the same one."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name. No other agent has the same one."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Command line that starts the program as an ACP agent."
+        },
+        "icon": {
+          "type": "string",
+          "default": "",
+          "description": "Picture shown for the agent. Relative paths start in the data folder."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "command"
+      ]
+    },
     "choice": {
       "type": "object",
       "properties": {
@@ -617,6 +721,263 @@
       },
       "required": [
         "agent"
+      ]
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": "string",
+          "description": "Absolute path of the folder. For a copy it is the original folder."
+        },
+        "name": {
+          "type": "string",
+          "default": "",
+          "description": "Name in the Timeline. An empty string uses the name of the folder."
+        },
+        "instructions": {
+          "type": "string",
+          "default": "",
+          "description": "What every agent is told in this folder, after the general instructions."
+        },
+        "commands": {
+          "type": "array",
+          "default": [],
+          "description": "Commands to run from the conversation header.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "default": "",
+                "description": "Name in the menu. An empty string shows the command."
+              },
+              "command": {
+                "type": "string",
+                "description": "Command line for your shell."
+              }
+            },
+            "required": [
+              "command"
+            ]
+          }
+        },
+        "setup": {
+          "type": "string",
+          "default": "",
+          "description": "Command line that runs in a new copy of the repository before the first prompt is sent."
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/agent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent for new threads."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([rR][eE][aA][dD][oO][nN][lL][yY]|[aA][sS][kK]|[aA][uU][tT][oO])$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Permission mode for new threads."
+        }
+      },
+      "required": [
+        "folder"
+      ]
+    },
+    "template": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name to type after a slash."
+        },
+        "text": {
+          "type": "string",
+          "description": "Text of the prompt. {input} marks where the caret goes."
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ]
+    },
+    "server": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "description": "Unique name of the server. nimbeam is reserved."
+        },
+        "command": {
+          "type": "string",
+          "default": "",
+          "description": "Command line that starts the server."
+        },
+        "url": {
+          "type": "string",
+          "default": "",
+          "description": "HTTP address of the server, in place of a command."
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Names of environment variables the command receives. Never write values here."
+        },
+        "token": {
+          "type": "string",
+          "default": "",
+          "description": "Name of the environment variable with the bearer token for the address."
+        },
+        "off": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the server without using it."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "workflow": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name in the menu of the prompt box."
+        },
+        "steps": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Number that the links use, unique in the workflow."
+              },
+              "name": {
+                "type": "string",
+                "default": "",
+                "description": "Name of the step."
+              },
+              "agent": {
+                "$ref": "#/$defs/agent"
+              },
+              "model": {
+                "type": "string",
+                "default": "",
+                "description": "Model identifier. Empty uses the agent default."
+              },
+              "effort": {
+                "type": "string",
+                "default": "",
+                "description": "Effort level. Empty uses the agent default."
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Names of skills the agent is told to use."
+              },
+              "instructions": {
+                "type": "string",
+                "default": "",
+                "description": "What the step should do."
+              },
+              "chat": {
+                "type": "boolean",
+                "default": false,
+                "description": "Go on in the session of the chat. Only for one step that has no step before it."
+              },
+              "x": {
+                "type": "integer",
+                "default": 0
+              },
+              "y": {
+                "type": "integer",
+                "default": 0
+              }
+            },
+            "required": [
+              "id",
+              "agent"
+            ]
+          }
+        },
+        "links": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Step that ends first."
+              },
+              "to": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Step that starts after it."
+              },
+              "rounds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "The most rounds of the loop this link closes."
+              },
+              "exact": {
+                "type": "boolean",
+                "default": false,
+                "description": "Run all rounds of the loop, without a decision after each of them."
+              },
+              "session": {
+                "type": "boolean",
+                "default": false,
+                "description": "Go on in the session of the step that ends first. Both steps need the same agent."
+              },
+              "subagents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99,
+                "default": 0,
+                "description": "The most subagents the step that starts after it may use at the same time. 0 allows none."
+              },
+              "instructions": {
+                "type": "string",
+                "default": "",
+                "description": "What the step that starts after it is told, in addition to its own instructions."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name"
       ]
     }
   }
