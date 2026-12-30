@@ -1,14 +1,12 @@
 use crate::*;
 use serde_json::Value;
 
-pub(crate) const CODEX_LOGO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z"/></svg>"#;
 pub(crate) const CODEX_HELLO: &str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"nimbeam\",\"title\":\"Nimbeam\",\"version\":\"0.1.0\"},\"capabilities\":null}}\n";
 
 pub(crate) fn codex_profile() -> Profile {
     Profile {
         label: "Codex",
         program: "codex",
-        logo: CODEX_LOGO,
         edit_modes: &[],
         read_modes: &[],
         sign_in: &["login"],
@@ -36,11 +34,19 @@ pub(crate) fn codex_session(job: &Job) -> String {
         ("thread/start", json!({}))
     } else {
         (
-            "thread/resume",
+            if job.fork {
+                "thread/fork"
+            } else {
+                "thread/resume"
+            },
             json!({"threadId":job.session,"excludeTurns":true}),
         )
     };
     params["cwd"] = json!(job.folder);
+    if job.titling {
+        params["ephemeral"] = json!(true);
+        params["baseInstructions"] = json!("You write titles.");
+    }
     params["approvalPolicy"] = json!(approval);
     params["approvalsReviewer"] = json!(reviewer);
     params["sandbox"] = json!(sandbox);
@@ -50,8 +56,20 @@ pub(crate) fn codex_session(job: &Job) -> String {
     if !job.effort.is_empty() {
         params["config"]["model_reasoning_effort"] = json!(job.effort);
     }
+    match job.subagents {
+        None => {}
+        Some(0) => {
+            params["config"]["agents.enabled"] = json!(false);
+            params["config"]["features.multi_agent_v2"] = json!(false)
+        }
+        Some(most) => params["config"]["agents.max_concurrent_threads_per_session"] = json!(most),
+    }
     if let Some(link) = &job.services {
         params["config"]["mcp_servers.nimbeam"] = link.codex();
+    }
+    codex_servers(job, &mut params);
+    if !job.instructions.is_empty() {
+        params["developerInstructions"] = json!(job.instructions);
     }
     format!("{}\n", json!({"id":2,"method":method,"params":params}))
 }
@@ -82,8 +100,27 @@ fn codex_turn(job: &Job) -> String {
     )
 }
 
+/// Gives a resumed thread the instructions it does not have yet.
+fn codex_told(job: &Job) -> Event {
+    use serde_json::json;
+    let content = json!([{"type":"input_text","text":job.instructions}]);
+    let item = json!({"type":"message","role":"developer","content":content});
+    let params = json!({"threadId":job.session,"items":[item]});
+    let call = json!({"id":5,"method":"thread/inject_items","params":params});
+    Event::Send(format!("{call}\n"))
+}
+
+/// Marks a question about a tool of an MCP server.
+const TOOL_CALL: &str = "mcp_tool_call";
+
 fn codex_reply(ask: Ask, answer: Answer) -> String {
-    let result = if !ask.input.is_empty() {
+    let result = if ask.input == TOOL_CALL {
+        if answer == Answer::Deny {
+            r#"{"action":"decline"}"#.into()
+        } else {
+            r#"{"action":"accept","content":{}}"#.into()
+        }
+    } else if !ask.input.is_empty() {
         let permissions = if answer == Answer::Deny {
             "{}"
         } else {
@@ -202,6 +239,20 @@ fn codex_answered(v: &Value, id: &str, job: &mut Job) -> Vec<Event> {
     if id == "4" {
         return codex_skills(v, job);
     }
+    if id == "5" {
+        return vec![];
+    }
+    let lost = format!("no rollout found for thread id {}", job.session);
+    if id == "2" && !job.fork && !job.fresh_prompt.is_empty() && codex_error(v, "").contains(&lost)
+    {
+        job.session.clear();
+        job.told = false;
+        job.prompt = std::mem::take(&mut job.fresh_prompt);
+        return vec![Event::Send(codex_session(job))];
+    }
+    if v.get("error").is_some() && id == "2" && !job.servers.is_empty() {
+        return vec![drop_servers(job), Event::Send(codex_session(job))];
+    }
     if v.get("error").is_some() {
         return vec![
             Event::Fault(run_error(job, codex_error(v, ""))),
@@ -209,9 +260,12 @@ fn codex_answered(v: &Value, id: &str, job: &mut Job) -> Vec<Event> {
         ];
     }
     match id {
-        "3" if result.get("turn").is_some() => vec![Event::Steering(Steering::Ready(
-            text_at(&result["turn"], "id").into(),
-        ))],
+        "3" if result.get("turn").is_some() => {
+            job.handed = true;
+            vec![Event::Steering(Steering::Ready(
+                text_at(&result["turn"], "id").into(),
+            ))]
+        }
         "1" => {
             let mut start = String::from("{\"method\":\"initialized\"}\n");
             if !job.compact && job.seat.part.is_none() {
@@ -227,11 +281,17 @@ fn codex_answered(v: &Value, id: &str, job: &mut Job) -> Vec<Event> {
             vec![Event::Send(start)]
         }
         "2" if result.get("thread").is_some() => {
+            let resumed = !job.session.is_empty();
             job.session = text_at(&result["thread"], "id").into();
-            vec![
-                Event::Session(job.session.clone()),
-                Event::Send(codex_turn(job)),
-            ]
+            let mut out = vec![Event::Session(job.session.clone())];
+            if !job.compact && !job.instructions.is_empty() {
+                if resumed && !job.told {
+                    out.push(codex_told(job))
+                }
+                out.push(Event::Told(job.instructions.clone()))
+            }
+            out.push(Event::Send(codex_turn(job)));
+            out
         }
         _ => vec![],
     }
@@ -304,6 +364,7 @@ fn codex_asked(
             } else {
                 detail.into()
             };
+            ask.command_end = ask.detail.len();
             let cwd = text_at(params, "cwd");
             if !cwd.is_empty() && cwd != job.folder {
                 ask.detail.push_str(&format!("\n\nIn {cwd}"))
@@ -323,6 +384,20 @@ fn codex_asked(
                 ask.scope = format!("commands starting with {}", encode(&start.join(" ")));
             }
         }
+        "mcpServer/elicitation/request" => {
+            if text_at(&params["_meta"], "codex_approval_kind") != TOOL_CALL {
+                let mut form = params.clone();
+                form["sessionId"] = job.session.clone().into();
+                return form_event(&form, &ask.id, job);
+            }
+            ask.tool = text_at(params, "serverName").into();
+            ask.input = TOOL_CALL.into();
+            ask.detail = text_at(params, "message").into();
+            let input = &params["_meta"]["tool_params"];
+            if !input.is_null() {
+                ask.detail.push_str(&format!("\n\n{}", codex_raw(input)))
+            }
+        }
         "item/fileChange/requestApproval" => {
             ask.tool = "File edit".into();
             let mut edit = codex_edit(params, text_at(params, "itemId"));
@@ -334,7 +409,8 @@ fn codex_asked(
                 .filter(|e| !e.detail.is_empty())
                 .map_or_else(|| codex_raw(params), |e| e.detail.clone());
             let root = text_at(params, "grantRoot");
-            if !root.is_empty() {
+            ask.lasting = !root.is_empty();
+            if ask.lasting {
                 edit.detail
                     .push_str(&format!("\n\nAllows every edit in {root}"))
             }
@@ -343,6 +419,7 @@ fn codex_asked(
             }
             ask.detail.push_str(&edit.detail);
             ask.patch = Some(edit);
+            ask.changes = true;
         }
         "item/permissions/requestApproval" => {
             ask.tool = "More permissions".into();
@@ -372,11 +449,14 @@ pub(crate) fn codex_raw(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_else(|_| encode(v))
 }
 
+/// The script of a login shell, or the whole command when another program runs it.
 pub(crate) fn shell_body(command: &str) -> &str {
-    let Some((prefix, body)) = command.split_once("sh -lc ") else {
+    let Some((program, body)) = command.split_once(" -lc ") else {
         return command;
     };
-    if prefix.contains(' ') {
+    let (folder, name) = program.rsplit_once('/').unwrap_or(("/bin", program));
+    let folders = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"];
+    if !folders.contains(&folder) || !["sh", "bash", "zsh", "dash", "ksh", "fish"].contains(&name) {
         return command;
     }
     for quote in ['\'', '"'] {

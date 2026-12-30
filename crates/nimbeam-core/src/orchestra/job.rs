@@ -25,6 +25,8 @@ pub struct Question {
     pub ask: Ask,
     pub confirming: bool,
     pub changed_ns: Option<u64>,
+    /// Never the same for two requests while the application runs.
+    pub serial: u64,
 }
 
 /// Something a user who looks elsewhere wants to know about a thread.
@@ -44,28 +46,51 @@ pub struct Delivery {
     pub line: String,
 }
 
+/// Whether the saved thread tells that this job runs. An agent only starts when it does.
+#[derive(Clone, Debug, PartialEq, Eq, Copy, Default)]
+pub(crate) enum Mark {
+    #[default]
+    None,
+    Waiting,
+    Saved,
+    Failed,
+}
+
 /// A turn waiting for the engine to start it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub seat: Seat,
     pub prompt: String,
     pub session: String,
+    /// The session belongs to another thread and is only read to start a new one.
+    pub fork: bool,
+    /// The agent no longer has the session.
+    pub(crate) lost: bool,
+    /// The agent has received the prompt.
+    pub(crate) handed: bool,
     pub folder: String,
     pub mode: Mode,
     pub checkpoint_due: u64,
     pub checked: bool,
+    pub(crate) mark: Mark,
     /// The model and effort to run with. An empty one leaves the choice to the agent.
     pub model: String,
     pub effort: String,
+    /// The most subagents the agent may use at the same time, or nothing where the agent decides.
+    pub subagents: Option<u64>,
     pub(crate) attachment: Option<Prompt>,
     pub(crate) image: bool,
     pub(crate) steering: bool,
     pub(crate) steer_id: String,
     pub(crate) acp_request: u64,
+    /// What the ACP agent has told about itself.
+    pub(crate) hello: serde_json::Value,
     pub preparing: Option<ImagePrompt>,
     pub acp: AcpOptions,
     pub(crate) commands: TurnCommands,
     pub compact: bool,
+    /// The run only writes a title and leaves no session where the agent allows that.
+    pub(crate) titling: bool,
     pub from_cue: bool,
     /// The request with the full catch-up for a session that cannot resume.
     pub fresh_prompt: String,
@@ -87,6 +112,14 @@ pub struct Job {
     /// Text the agent has streamed since its last message.
     pub said: String,
     pub(crate) services: Option<ServiceLink>,
+    /// What the settings tell every agent in this folder.
+    pub(crate) instructions: String,
+    /// Whether the session already has these instructions.
+    pub(crate) told: bool,
+    /// The MCP servers of the user this run may use.
+    pub(crate) servers: Vec<Server>,
+    /// The variables these servers name, with their values.
+    pub(crate) values: Vec<(String, String)>,
 }
 
 impl Default for Job {
@@ -95,22 +128,29 @@ impl Default for Job {
             seat: Default::default(),
             prompt: Default::default(),
             session: Default::default(),
+            fork: Default::default(),
+            lost: Default::default(),
+            handed: Default::default(),
             folder: Default::default(),
             mode: Default::default(),
             checkpoint_due: Default::default(),
             checked: Default::default(),
+            mark: Default::default(),
             model: Default::default(),
             effort: Default::default(),
+            subagents: Default::default(),
             attachment: Default::default(),
             image: Default::default(),
             steering: Default::default(),
             steer_id: Default::default(),
             acp_request: 1,
+            hello: Default::default(),
             preparing: Default::default(),
             acp: Default::default(),
             commands: Default::default(),
             compact: Default::default(),
             from_cue: Default::default(),
+            titling: Default::default(),
             fresh_prompt: Default::default(),
             loading: Default::default(),
             after_sign_in: Default::default(),
@@ -122,6 +162,10 @@ impl Default for Job {
             children: Default::default(),
             said: Default::default(),
             services: Default::default(),
+            instructions: Default::default(),
+            told: Default::default(),
+            servers: Default::default(),
+            values: Default::default(),
         }
     }
 }
