@@ -2,8 +2,12 @@
 
 use super::Environment;
 use std::{
+    net::Ipv4Addr,
     process::Command,
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -39,6 +43,9 @@ static CURRENT: Mutex<Current> = Mutex::new(Current {
     system: None,
 });
 
+/// How often the setting or the variables of the shell have changed.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
 fn current() -> MutexGuard<'static, Current> {
     CURRENT.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -49,12 +56,31 @@ pub fn configure_proxy(setting: &str, environment: &Environment) {
         let upper = name.to_ascii_uppercase();
         environment.get(name).or_else(|| environment.get(&upper))
     };
-    let mut now = current();
-    now.setting = setting.into();
-    now.shell = Proxies {
+    let shell = Proxies {
         to: NAMES.map(read),
         bypass: hosts(&read("no_proxy").unwrap_or_default(), &[',', ' ']),
     };
+    let mut now = current();
+    if now.setting != setting || now.shell != shell {
+        now.setting = setting.into();
+        now.shell = shell;
+        CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Differs once the setting or the variables of the shell have changed.
+pub fn proxy_changes() -> u64 {
+    CHANGES.load(Ordering::Relaxed)
+}
+
+/// The address of the HTTP proxy for a tunnel to a host, or `None` when it is reached directly.
+pub fn proxy_for(host: &str) -> Option<String> {
+    let proxies = current().proxies();
+    if proxies.spares(host) {
+        return None;
+    }
+    let [_, address, _] = proxies.for_programs().to;
+    address.filter(|a| !a.is_empty())
 }
 
 /// The address in the form programs take, or `None` when it is not one of a proxy.
@@ -74,6 +100,29 @@ pub fn proxy_address(text: &str) -> Option<String> {
     let known = matches!(scheme, "http" | "https" | "socks5" | "socks5h");
     let port: u16 = port.parse().ok().filter(|&p| p > 0)?;
     (known && (named || numbered)).then(|| format!("{scheme}://{host}:{port}"))
+}
+
+/// The address of a relay with its scheme, or `None` when it is not one. Only `https` goes without
+/// a port.
+pub fn relay_address(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_lowercase();
+    let (scheme, host) = text.split_once("://").unwrap_or(("https", &text));
+    let host = host.strip_suffix('/').unwrap_or(host);
+    let (name, port) = host.split_once(':').unwrap_or(match scheme {
+        "http" => (host, "80"),
+        _ => (host, "443"),
+    });
+    let port: u16 = port.parse().ok().filter(|&p| p > 0)?;
+    let named = name.contains(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b));
+    match (scheme, port) {
+        _ if !named => None,
+        ("https", 443) => Some(format!("https://{name}")),
+        ("http" | "https", _) => Some(format!("{scheme}://{name}:{port}")),
+        _ => None,
+    }
 }
 
 fn hosts(text: &str, ends: &[char]) -> Vec<String> {
@@ -110,6 +159,27 @@ fn bare(address: &str) -> &str {
 impl Proxies {
     fn is_empty(&self) -> bool {
         self.to.iter().all(Option::is_none)
+    }
+
+    /// Whether an exception names the host, a domain above it or a network with its address.
+    fn spares(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        let ip = host.parse::<Ipv4Addr>().ok();
+        let mut entries = self.bypass.iter().map(String::as_str).chain(LOOPBACK);
+        entries.any(|entry| {
+            let Some(ip) = ip else {
+                let name = entry.trim_start_matches('.').to_ascii_lowercase();
+                let rest = host.strip_suffix(&name);
+                return entry == "*" || rest.is_some_and(|r| r.is_empty() || r.ends_with('.'));
+            };
+            let (net, bits) = entry.split_once('/').unwrap_or((entry, "32"));
+            let (Ok(net), Ok(bits @ 0..=32)) = (net.parse::<Ipv4Addr>(), bits.parse::<u32>())
+            else {
+                return entry == "*";
+            };
+            let differs = u32::from(ip) ^ u32::from(net);
+            differs.checked_shr(32 - bits).unwrap_or_default() == 0
+        })
     }
 
     /// The bridge takes the place of the addresses that `replaced` names. Many programs do not read
@@ -383,6 +453,24 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_has_a_scheme_and_a_name() {
+        for (text, used) in [
+            ("Relay.Example.com/", "https://relay.example.com"),
+            (
+                "https://relay.example.com:8443",
+                "https://relay.example.com:8443",
+            ),
+            ("HTTPS://relay.example.com:443", "https://relay.example.com"),
+            ("http://10.0.0.2", "http://10.0.0.2:80"),
+        ] {
+            assert_eq!(relay_address(text).as_deref(), Some(used));
+        }
+        for text in ["", "ftp://a", "a/path", "me@a", "a:0", "https://"] {
+            assert_eq!(relay_address(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_setting_goes_before_the_shell_and_loopback_stays_direct() {
         let at = |setting: &str| Current {
             setting: setting.into(),
@@ -404,6 +492,19 @@ mod tests {
         assert_eq!(find("own:2", "https_proxy"), own);
         assert_eq!(find(PROXY_OFF, "https_proxy"), Some(None));
         assert_eq!(find(PROXY_OFF, "no_proxy"), None);
+        let spared = Proxies {
+            bypass: [".corp", "10.0.0.0/8"].map(Into::into).into(),
+            ..Proxies::default()
+        };
+        for (host, direct) in [
+            ("a.corp", true),
+            ("acorp", false),
+            ("10.1.2.3", true),
+            ("11.1.2.3", false),
+            ("127.0.0.1", true),
+        ] {
+            assert_eq!(spared.spares(host), direct, "{host}");
+        }
     }
 
     #[test]

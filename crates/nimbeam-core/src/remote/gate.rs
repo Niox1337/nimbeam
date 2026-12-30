@@ -9,6 +9,7 @@ use crate::{
     runtime::bridge::{bridge, bridge_address, each_client, join},
 };
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     sync::{
@@ -25,13 +26,45 @@ use winc_backend::{
 
 const KEY_BYTES: usize = 64;
 
+/// The key and the two ports of a gate.
+type Gate = (String, [u8; 4]);
+
+/// The last gate of each host. A program that still runs there knows its address.
+static GATES: Mutex<Option<HashMap<Target, Gate>>> = Mutex::new(None);
+
+fn port(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes([bytes[0], bytes[1]])
+}
+
+/// What ends a gate. It does not give the key away.
+fn leave(key: [u8; KEY_BYTES]) -> [u8; KEY_BYTES] {
+    let mut out = [0; KEY_BYTES];
+    out.copy_from_slice(blake3::hash(&key).to_hex().as_bytes());
+    out
+}
+
+/// Listens on the ports of the gate before, which has to leave them if it still runs.
+fn listen(ports: [u16; 2], key: [u8; KEY_BYTES]) -> io::Result<[TcpListener; 2]> {
+    let bind = |port| TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+    for _ in 0..20 {
+        if let (Ok(programs), Ok(answers)) = (bind(ports[0]), bind(ports[1])) {
+            return Ok([programs, answers]);
+        }
+        if let Ok(mut old) = TcpStream::connect((Ipv4Addr::LOCALHOST, ports[1])) {
+            let _ = old.write_all(&leave(key));
+        }
+        thread::sleep(Duration::from_millis(50))
+    }
+    Ok([bind(0)?, bind(0)?])
+}
+
 /// The side of the host. Runs until its input ends.
 pub(super) fn keep_gate() -> io::Result<()> {
     let mut input = standard_input()?;
-    let mut key = [0; KEY_BYTES];
+    let (mut key, mut ports) = ([0; KEY_BYTES], [0; 4]);
     input.read_exact(&mut key)?;
-    let listen = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
-    let (programs, answers) = (listen()?, listen()?);
+    input.read_exact(&mut ports)?;
+    let [programs, answers] = listen([port(&ports), port(&ports[2..])], key)?;
     let mut out = io::stdout();
     for listener in [&programs, &answers] {
         out.write_all(&listener.local_addr()?.port().to_le_bytes())?
@@ -57,7 +90,13 @@ fn join_answers(answers: &TcpListener, waiting: Receiver<TcpStream>, key: [u8; K
         let _ = thread::Builder::new().spawn(move || {
             let _ = answer.set_read_timeout(Some(Duration::from_secs(10)));
             let mut shown = [0; KEY_BYTES];
-            if answer.read_exact(&mut shown).is_err() || shown != key {
+            if answer.read_exact(&mut shown).is_err() {
+                return;
+            }
+            if shown == leave(key) {
+                std::process::exit(0)
+            }
+            if shown != key {
                 return;
             }
             // The lock ends with this statement, before the connection is served.
@@ -74,16 +113,28 @@ fn join_answers(answers: &TcpListener, waiting: Receiver<TcpStream>, key: [u8; K
 
 /// Starts the side of the host. Returns the address of the proxy for programs there.
 pub(super) fn open_gate(target: &Target) -> io::Result<String> {
-    let key = random_key()?;
+    let gates = || GATES.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = gates().as_ref().and_then(|all| all.get(target).cloned());
+    let (key, wanted) = match before.clone() {
+        Some(gate) => gate,
+        None => (random_key()?, [0; 4]),
+    };
     let root = winc_backend::virtual_path(target, b"/");
     let mut running = remote::spawn(&root, &Exec::this_server().arg("gate").keep_stdin())?;
     let mut input = running.input();
     input.write_all(key.as_bytes())?;
+    input.write_all(&wanted)?;
     let mut ports = [0; 4];
     running.read_exact(&mut ports)?;
-    let port = u16::from_le_bytes([ports[0], ports[1]]);
-    let answers = u16::from_le_bytes([ports[2], ports[3]]);
-    let address = bridge_address(port, &key);
+    if before.is_some() && ports != wanted {
+        // Another program has the ports and may have been shown the key.
+        gates().as_mut().and_then(|all| all.remove(target));
+        return open_gate(target);
+    }
+    let gate = (key.clone(), ports);
+    gates().get_or_insert_default().insert(target.clone(), gate);
+    let answers = port(&ports[2..]);
+    let address = bridge_address(port(&ports), &key);
     let target = target.clone();
     thread::Builder::new().spawn(move || {
         // The host stops once its input is dropped.

@@ -4,6 +4,7 @@ use std::{
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
 };
 
 thread_local! {
@@ -20,6 +21,17 @@ pub fn with_path<T>(path: Option<&str>, run: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(PATH.replace(path.map(str::to_owned)));
     run()
+}
+
+/// The file of this program. The first call keeps the path, as Linux reports another one after the
+/// file is replaced.
+pub fn own_program() -> io::Result<PathBuf> {
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(path) = PROGRAM.get() {
+        return Ok(path.clone());
+    }
+    let path = env::current_exe()?;
+    Ok(PROGRAM.get_or_init(|| path).clone())
 }
 
 pub(super) fn dirs() -> Vec<PathBuf> {
@@ -295,6 +307,30 @@ pub(crate) fn is_batch(path: &str) -> bool {
     path.trim_end_matches([' ', '.'])
         .rsplit_once('.')
         .is_some_and(|(_, s)| s.eq_ignore_ascii_case("cmd") || s.eq_ignore_ascii_case("bat"))
+}
+
+/// Whether a folder has a network path. There cmd.exe works in the folder of Windows instead.
+#[cfg(windows)]
+pub fn network_folder(folder: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = folder.components().next() else {
+        return false;
+    };
+    matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+}
+
+/// Refuses a batch program for an agent that learns the folder only from its process.
+#[cfg(windows)]
+pub(crate) fn check_folder(agent: Agent, folder: &str) -> io::Result<()> {
+    if matches!(agent, Agent::Claude | Agent::Pi)
+        && network_folder(Path::new(folder))
+        && locate(agent.program()).is_some_and(|path| is_batch(&path))
+    {
+        return Err(io::Error::other(nimbeam_locale::t!(
+            "a program installed with npm cannot work in a network folder"
+        )));
+    }
+    Ok(())
 }
 
 /// The agents whose program is on this computer.

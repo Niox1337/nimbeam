@@ -5,6 +5,9 @@ mod askpass;
 pub(crate) mod call;
 mod connect;
 mod gate;
+pub(crate) mod held;
+mod keep;
+mod line;
 mod serve;
 
 pub use askpass::*;
@@ -13,6 +16,7 @@ pub(crate) use call::{
 };
 pub use call::{hang_up_stalled, is_connected, list_remote_folders, upload};
 pub use connect::*;
+pub use held::{end_with_connection, parted_hosts};
 pub use serve::serve;
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +44,9 @@ pub struct Host {
     agents: Vec<String>,
     /// Whether the host reaches the network through a proxy of its own.
     proxy: bool,
+    /// Whether this belongs to the present connection.
+    #[serde(skip)]
+    ready: bool,
     /// The address on the host of the proxy of this computer, once it was needed.
     #[serde(skip)]
     gate: OnceLock<Option<String>>,

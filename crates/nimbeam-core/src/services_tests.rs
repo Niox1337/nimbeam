@@ -134,7 +134,9 @@ fn only_the_service_tool_skips_the_question_of_the_agent() {
         |title: &str, input: Value| names_tool(&json!({"title":title,"rawInput":input}), "service");
     let start = json!({"action":"start","command":"npm run dev"});
     assert!(call("nimbeam_service", start.clone()));
-    assert!(!call("Shell", start));
+    assert!(!call("Shell", start.clone()));
+    let inside = |server: &str| json!({"Arguments":start,"ServerName":server,"ToolName":"service"});
+    assert!(call("Shell", inside("nimbeam")) && !call("Shell", inside("other")));
     assert!(!call("nimbeam_service", json!({"command":"rm -r build"})));
     assert!(!call(
         "nimbeam_service; rm -r build",

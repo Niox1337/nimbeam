@@ -6,7 +6,7 @@ fn only_absolute_path_entries_between_the_login_markers_are_searched() {
     let text = format!(
         "Welcome\n/ignore\n{PATH_BEGIN}\n:/opt/node bin::.:tools:/usr/bin:\n{PATH_END}\n/ignore/too\n"
     );
-    let path = login_path(&text, Some("/first"));
+    let path = login_path(&text, Some("/first"), true);
     assert_eq!(
         posix_dirs(path.as_deref(), None),
         [
@@ -18,8 +18,23 @@ fn only_absolute_path_entries_between_the_login_markers_are_searched() {
         ]
         .map(PathBuf::from)
     );
-    assert!(login_path(&format!("\n{PATH_BEGIN}\n/unfinished\n"), None).is_none());
-    assert!(login_path(&format!("\n{PATH_BEGIN}\n/bin\n/extra\n{PATH_END}\n"), None).is_none());
+    assert_eq!(
+        login_path(&text, Some("/usr/bin:/bin:/usr/sbin:/sbin"), true).as_deref(),
+        Some("/opt/node bin:/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    );
+    assert_eq!(
+        login_path(&text, Some("/home/me/.local/bin:/usr/bin"), false).as_deref(),
+        Some("/opt/node bin:/usr/bin:/home/me/.local/bin:/usr/bin")
+    );
+    assert!(login_path(&format!("\n{PATH_BEGIN}\n/unfinished\n"), None, true).is_none());
+    assert!(
+        login_path(
+            &format!("\n{PATH_BEGIN}\n/bin\n/extra\n{PATH_END}\n"),
+            None,
+            true
+        )
+        .is_none()
+    );
 }
 
 #[test]

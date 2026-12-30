@@ -2,8 +2,11 @@ use super::{
     Host,
     askpass::{Listener, SshQuestion},
     call::{Call, ask},
-    forget, hosts, sentence,
+    forget,
+    held::{CONNECTED, await_stops, kept, owner},
+    hosts, sentence,
 };
+use nimbeam_locale::{mark, t};
 use std::{
     io,
     path::PathBuf,
@@ -44,7 +47,7 @@ impl Dial {
             }
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
-                Some(DialEvent::Done(Err("The connection failed.".into())))
+                Some(DialEvent::Done(Err(t!("The connection failed.").into())))
             }
         }
     }
@@ -92,7 +95,7 @@ fn connect(
 ) -> Result<(), String> {
     let programs = programs();
     if programs.is_empty() {
-        return Err("This copy of Nimbeam holds no program for hosts.".into());
+        return Err(t!("This copy of Nimbeam holds no program for hosts.").into());
     }
     let deploy = Deploy {
         dir: FOLDER.into(),
@@ -107,8 +110,8 @@ fn connect(
     listener.prepare(&mut command).map_err(text)?;
     let report = |stage| {
         send(DialEvent::Stage(match stage {
-            Stage::Fetching | Stage::Uploading => "Copying the Nimbeam program",
-            Stage::Starting => "Starting",
+            Stage::Fetching | Stage::Uploading => mark!("Copying the Nimbeam program"),
+            Stage::Starting => mark!("Starting"),
         }))
     };
     let mut connection = Connection::deploy_reporting(command, &deploy, abort, &report);
@@ -120,19 +123,28 @@ fn connect(
     }
     let connection = connection.map_err(|e| match e {
         ConnectError::Unsupported(system) => {
-            format!("Nimbeam has no program for {system} hosts.")
+            t!("Nimbeam has no program for {system} hosts.", system)
         }
         // macOS answers this way for an application that may not use the local network.
         ConnectError::Failed(text)
             if cfg!(target_os = "macos") && text.contains("No route to host") =>
         {
             let hint =
-                "macOS may block it. See System Settings, Privacy & Security, Local Network.";
+                t!("macOS may block it. See System Settings, Privacy & Security, Local Network.");
             format!("{}\n{hint}", text.trim())
         }
         ConnectError::Failed(text) if !text.trim().is_empty() => text.trim().into(),
-        ConnectError::Aborted => "Cancelled.".into(),
-        e => sentence(&e.to_string()),
+        ConnectError::Failed(_) => t!("Connection failed.").into(),
+        ConnectError::Aborted => t!("Cancelled.").into(),
+        ConnectError::Windows(_) => t!("The remote host runs Windows.").into(),
+        ConnectError::TimedOut => t!("Installing the server program timed out.").into(),
+        ConnectError::Fetch(mut reason) => {
+            if !reason.ends_with(['.', '\n']) {
+                reason.push('.')
+            }
+            t!("Cannot get the server program: {reason}", reason)
+        }
+        ConnectError::Io(e) => sentence(&e.to_string()),
     })?;
     drop(listener);
     let ended = target.clone();
@@ -142,18 +154,35 @@ fn connect(
         }
         notify()
     });
+    forget(target);
     remote::register(target.clone(), connection);
-    send(DialEvent::Stage("Reading the environment"));
-    let host: Host = ask(target, &Host::default(), "", &Call::Host(names)).map_err(|e| {
-        remote::disconnect(target);
-        e.to_string()
-    })?;
-    hosts()
-        .get_or_insert_default()
-        .insert(target.clone(), Arc::new(host));
+    send(DialEvent::Stage(mark!("Reading the environment")));
+    loop {
+        let told = kept();
+        let call = Call::Host {
+            names: names.clone(),
+            owner: owner(),
+            kept: told.clone(),
+        };
+        let mut host: Host = ask(target, &Host::default(), "", &call).map_err(|e| {
+            remote::disconnect(target);
+            e.to_string()
+        })?;
+        host.ready = true;
+        let mut hosts = hosts();
+        let now = kept();
+        // The host has to end an agent that was stopped in the meantime.
+        if told.iter().all(|id| now.contains(id)) {
+            hosts
+                .get_or_insert_default()
+                .insert(target.clone(), Arc::new(host));
+            break;
+        }
+    }
     if !remote::is_connected(target) {
         forget(target)
     }
+    CONNECTED.notify_all();
     Ok(())
 }
 
@@ -164,6 +193,7 @@ pub fn hang_up(target: &Target) {
 }
 
 pub fn hang_up_all() {
+    await_stops();
     remote::disconnect_all();
     *hosts() = None
 }
@@ -178,7 +208,7 @@ fn programs() -> Vec<Program> {
     let folder = std::env::var_os("NIMBEAM_SERVERS")
         .map(PathBuf::from)
         .or_else(|| {
-            let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+            let exe = crate::own_program().ok()?.canonicalize().ok()?;
             let dir = exe.parent()?;
             let bundled = dir.parent()?.join("Resources/servers");
             Some(if bundled.is_dir() {

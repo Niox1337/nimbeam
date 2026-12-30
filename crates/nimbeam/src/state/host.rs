@@ -2,12 +2,15 @@
 
 use super::*;
 use nimbeam_core::{
-    Dial, DialEvent, Folders, QuestionKind, SshQuestion, Target, configured_hosts, dial, host_of,
-    is_connected, is_remote, list_remote_folders, remote_folder, ssh_target, upload,
+    Dial, DialEvent, Folders, QuestionKind, SshQuestion, Target, configured_hosts, dial,
+    hang_up_stalled, host_of, is_connected, is_remote, list_remote_folders, parted_hosts,
+    remote_folder, ssh_target, upload,
 };
 
 pub enum HostMsg {
     Open,
+    /// Connects to the host of the conversation again.
+    Again,
     Query(String),
     Select(usize, bool),
     Choose,
@@ -52,17 +55,34 @@ pub struct HostState {
     path: Option<String>,
 }
 
+/// The connections that agents on hosts have lost.
+#[derive(Default)]
+pub struct Redialing {
+    /// The hosts that need an answer of the user to connect again.
+    pub asking: Vec<Target>,
+    pub due_ns: u64,
+}
+
+/// A lost connection and the attempts to make it again.
+struct Lost {
+    target: Target,
+    dial: Option<Dial>,
+    tries: u32,
+    due_ns: u64,
+}
+
 /// The work of the popup and the files on their way to a host.
 #[derive(Default)]
 pub struct HostWork {
+    lost: Vec<Lost>,
     dial: Option<Dial>,
     list: Option<Worker<Result<Folders, String>>>,
     upload: Option<Worker<Uploads>>,
 }
 
-const COPYING: &str = "Copying the files to the host";
+const COPYING: &str = mark!("Copying the files to the host");
 
-/// The files of a prompt, with their new places or the first that failed.
+/// The files of a prompt, with their new places or the first that failed, if it is known.
 type Uploads = Result<Vec<(String, String)>, String>;
 
 impl State {
@@ -77,6 +97,88 @@ impl State {
             }
         }
         known
+    }
+
+    /// Reads again what a host without a connection could not tell.
+    fn connected(&mut self) {
+        self.reading.refresh = self.current.is_some();
+        self.git.folder.clear();
+        self.offer()
+    }
+}
+
+/// The variables of hosts that the MCP servers need.
+fn variable_names(stage: &Stage) -> Vec<String> {
+    let servers = stage.servers.iter();
+    let names = servers.flat_map(|server| server.variables().map(String::from));
+    names.collect()
+}
+
+/// How often it looks whether the host of a running agent still answers.
+const LOOK_NS: u64 = 10_000_000_000;
+
+/// Connects again to the hosts whose agents go on without a connection.
+fn redial(s: &mut State, lost: &mut Vec<Lost>, notify: &Notify, now: u64) {
+    let stage = &s.stage;
+    let mut live = stage.live.iter().filter_map(|seat| stage.find(seat.thread));
+    s.redialing.due_ns = 0;
+    if !live.any(|i| is_remote(&stage.threads[i].folder)) {
+        lost.clear();
+        s.redialing.asking.clear();
+        return;
+    }
+    hang_up_stalled();
+    let parted = parted_hosts();
+    s.redialing.asking.retain(|host| parted.contains(host));
+    lost.retain(|l| l.dial.is_some() || parted.contains(&l.target));
+    for target in parted {
+        if !is_connected(&target) && lost.iter().all(|l| l.target != target) {
+            lost.push(Lost {
+                target,
+                dial: None,
+                tries: 0,
+                due_ns: now,
+            })
+        }
+    }
+    let mut due = now + LOOK_NS;
+    let mut connected = false;
+    lost.retain_mut(|l| {
+        let shown = s.host.open && s.host.target.as_ref() == Some(&l.target);
+        if shown || s.redialing.asking.contains(&l.target) {
+            l.dial = None;
+            return true;
+        }
+        if l.dial.is_none() && now >= l.due_ns {
+            l.dial = dial(l.target.clone(), variable_names(&s.stage), notify.clone()).ok();
+            l.tries += 1;
+            l.due_ns = now + (1_000_000_000 << l.tries.min(6)).min(60_000_000_000);
+        }
+        while let Some(event) = l.dial.as_mut().and_then(Dial::poll) {
+            let asks = match event {
+                DialEvent::Stage(_) => continue,
+                DialEvent::Question(_) => true,
+                DialEvent::Done(Ok(())) => {
+                    connected = true;
+                    return false;
+                }
+                DialEvent::Done(Err(e)) => {
+                    e.contains("Permission denied") || e.contains("verification failed")
+                }
+            };
+            l.dial = None;
+            if asks {
+                s.redialing.asking.push(l.target.clone())
+            }
+        }
+        if l.dial.is_none() {
+            due = due.min(l.due_ns)
+        }
+        true
+    });
+    s.redialing.due_ns = due;
+    if connected {
+        s.connected()
     }
 }
 
@@ -96,20 +198,14 @@ pub fn host_intercepts(s: &mut State, msg: &Msg) -> bool {
         return false;
     };
     if !is_connected(&target) {
-        s.host = HostState {
-            open: true,
-            again: true,
-            ..Default::default()
-        };
-        connect(&mut s.host, target);
-        s.focus(Focus::Menu("host"));
+        connect_again(s, target);
         return true;
     }
     let copying = s.sending.copy.as_ref();
     let here = copying.is_some_and(|c| c.thread == s.current && c.folder == s.setup.folder);
     let local = send && s.composer.files.iter().any(|f| !is_remote(f));
     if send && here || local && copying.is_some() {
-        s.notice = COPYING.into();
+        s.notice = tr(COPYING).into();
         return true;
     }
     if local {
@@ -123,11 +219,21 @@ pub fn host_intercepts(s: &mut State, msg: &Msg) -> bool {
     local
 }
 
+fn connect_again(s: &mut State, target: Target) {
+    s.host = HostState {
+        open: true,
+        again: true,
+        ..Default::default()
+    };
+    connect(&mut s.host, target);
+    s.focus(Focus::Menu("host"))
+}
+
 fn connect(m: &mut HostState, target: Target) {
     m.query.clear();
     m.rows.clear();
     m.problem.clear();
-    m.stage = "Connecting";
+    m.stage = mark!("Connecting");
     m.dial = true;
     m.target = Some(target)
 }
@@ -136,14 +242,20 @@ fn list(m: &mut HostState, path: String) {
     m.query.clear();
     m.rows.clear();
     m.problem.clear();
-    m.stage = "Reading folders";
+    m.stage = mark!("Reading folders");
     m.path = Some(path)
 }
 
 pub fn update_host(s: &mut State, msg: HostMsg) {
     let known = matches!(msg, HostMsg::Open).then(|| s.known_hosts());
+    let lost = s.at().and_then(|i| host_of(&s.stage.threads[i].folder));
     let m = &mut s.host;
     match msg {
+        HostMsg::Again => {
+            if let Some(target) = lost.filter(|target| !is_connected(target)) {
+                connect_again(s, target)
+            }
+        }
         HostMsg::Open => {
             *m = HostState {
                 open: true,
@@ -246,8 +358,9 @@ fn match_rows(m: &mut HostState) {
 
 /// Connects, lists folders and copies files on threads of their own. Returns the message that
 /// waited for the connection.
-pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify) -> Option<Msg> {
+pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify, now: u64) -> Option<Msg> {
     copy_files(s, job, notify);
+    redial(s, &mut job.lost, notify, now);
     let m = &mut s.host;
     if !m.open {
         job.dial = None;
@@ -257,9 +370,7 @@ pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify) -> Option<M
     if std::mem::take(&mut m.dial)
         && let Some(target) = m.target.clone()
     {
-        let servers = s.stage.servers.iter();
-        let names = servers.flat_map(|server| server.variables().map(String::from));
-        match dial(target, names.collect(), notify.clone()) {
+        match dial(target, variable_names(&s.stage), notify.clone()) {
             Ok(d) => job.dial = Some(d),
             Err(e) => (m.stage, m.problem) = ("", e.to_string()),
         }
@@ -284,9 +395,7 @@ pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify) -> Option<M
                     }
                     Ok(()) if m.again => {
                         let HostState { next, target, .. } = take(&mut s.host);
-                        s.reading.refresh = s.current.is_some();
-                        s.git.folder.clear();
-                        s.offer();
+                        s.connected();
                         s.focus(Focus::Composer);
                         let here = host_of(&s.setup.folder) == target;
                         return next
@@ -302,7 +411,7 @@ pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify) -> Option<M
     if let Some(worker) = &job.list {
         let result = match worker.result() {
             Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-            result => result.unwrap_or_else(|_| Err("Could not read the folder.".into())),
+            result => result.unwrap_or_else(|_| Err(t!("Could not read the folder.").into())),
         };
         job.list = None;
         m.stage = "";
@@ -334,7 +443,7 @@ fn copy_files(s: &mut State, job: &mut HostWork, notify: &Notify) {
         }
         let result = match worker.result() {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            result => result.unwrap_or_else(|_| Err("the files".into())),
+            result => result.unwrap_or_else(|_| Err(String::new())),
         };
         job.upload = None;
         if let Some(copying) = s.sending.copy.take() {
@@ -358,12 +467,12 @@ fn copy_files(s: &mut State, job: &mut HostWork, notify: &Notify) {
     };
     match Worker::start(notify, copy) {
         Ok(worker) => {
-            s.notice = COPYING.into();
+            s.notice = tr(COPYING).into();
             job.upload = Some(worker)
         }
         Err(_) => {
             s.sending.copy = None;
-            s.notice = "Could not copy the files to the host.".into()
+            s.notice = t!("Could not copy the files to the host.").into()
         }
     }
 }
@@ -382,14 +491,18 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
     let copied = match result {
         Ok(copied) if same => copied,
         Ok(_) => {
-            s.notice = "The prompt was not sent.".into();
+            s.notice = t!("The prompt was not sent.").into();
             return;
         }
         Err(file) => {
             if same {
                 give_back(s, prompt)
             }
-            s.notice = format!("Could not copy {file} to the host.");
+            s.notice = if file.is_empty() {
+                t!("Could not copy the files to the host.").into()
+            } else {
+                t!("Could not copy {file} to the host.", file)
+            };
             return;
         }
     };
@@ -423,7 +536,7 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
         || s.current.and_then(|id| s.stage.plans.get(&id)) == Some(&prompt);
     let kept = s.composer.prompt() == prompt && !waits;
     if kept && s.notice.is_empty() {
-        s.notice = "The prompt was not sent.".into()
+        s.notice = t!("The prompt was not sent.").into()
     }
     if !next.has_prompt() {
         return;

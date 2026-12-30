@@ -4,9 +4,8 @@ use super::{
     Host,
     call::{Call, LOGIN, PROXY_VARIABLE, Prepare, Request, Run},
     gate::keep_gate,
+    keep,
 };
-#[cfg(unix)]
-use crate::runtime::Group;
 use crate::{
     ENSEMBLE, Environment, Member, changes, configure_proxy, data_dir, files, locate,
     runtime::{
@@ -15,6 +14,7 @@ use crate::{
         read_login, setup_command,
     },
 };
+use nimbeam_locale::t;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::File,
@@ -38,9 +38,6 @@ const PASSED: [&str; 10] = [
     "XDG_STATE_HOME",
     "XDG_CONFIG_HOME",
 ];
-
-/// The mode in which this program starts an agent.
-const HOLD: &str = if cfg!(unix) { "hold" } else { "run" };
 
 fn passed(name: &str) -> bool {
     PASSED.iter().any(|known| known.eq_ignore_ascii_case(name))
@@ -79,6 +76,8 @@ pub fn serve() -> io::Result<i32> {
     match mode.as_deref() {
         None => {
             let input = standard_input()?;
+            #[cfg(windows)]
+            keep::serve_launches()?;
             winc_backend::remote::serve(io::BufReader::new(input), io::stdout())?;
             Ok(0)
         }
@@ -87,54 +86,16 @@ pub fn serve() -> io::Result<i32> {
             io::stdout().write_all(answer(request)?.as_bytes())?;
             Ok(0)
         }
-        // A lost connection ends this process by force, and the next one then ends the agent.
-        #[cfg(unix)]
-        Some("run") => {
-            use std::os::unix::process::CommandExt;
-            let mut command = Command::new(std::env::current_exe()?);
-            command.args([HOLD, &std::process::id().to_string()]);
-            wait(command.process_group(0), "The agent")
+        Some("run") => keep::start(),
+        Some("attach") => {
+            let mut next = || modes.next().unwrap_or_default();
+            keep::attach(&next(), &next())
         }
-        Some(HOLD) => {
-            let run: Run = header()?;
-            crate::know_custom_agents(run.custom.as_slice());
-            if locate(run.agent.program()).is_none() {
-                let agent = run.agent.label();
-                return Err(io::Error::other(format!("{agent} is not installed here.")));
-            }
-            let mut args = run.args;
-            if run.custom.is_some() {
-                args = crate::custom_arguments(run.agent)
-            }
-            if run.agent == crate::Agent::Pi {
-                args.extend(["--extension".into(), crate::agents::pi::pi_extension()?])
-            }
-            let mut files = Vec::new();
-            for (option, text) in run.files {
-                let file = RunFile::new(&text)?;
-                args.extend([option, file.path().into()]);
-                files.push(file)
-            }
-            let member = Member {
-                agent: run.agent,
-                account: 0,
-            };
-            let mut command = member_command(member, args, &run.folder)?;
-            command.envs(run.variables);
-            if run.agent == crate::Agent::DeepSeek
-                && let Some(key) = std::env::var_os(crate::DEEPSEEK_VARIABLE)
-            {
-                command.env(crate::DEEPSEEK_VARIABLE, key);
-            }
-            #[cfg(unix)]
-            return hold(&mut command, modes.next(), run.agent.program());
-            #[cfg(windows)]
-            wait(&mut command, run.agent.program())
-        }
+        Some("keep") => keep::keep(),
         Some("setup") => {
             let p: Prepare = header()?;
             let mut command = setup_command(&p.command, &p.copy, &p.origin);
-            wait(&mut command, "The shell")
+            wait(&mut command, None)
         }
         Some("gate") => {
             keep_gate()?;
@@ -144,29 +105,59 @@ pub fn serve() -> io::Result<i32> {
     }
 }
 
-fn wait(command: &mut Command, name: &str) -> io::Result<i32> {
+fn wait(command: &mut Command, name: Option<&str>) -> io::Result<i32> {
     let status = command.status().map_err(|e| not_started(e, name))?;
     Ok(status.code().unwrap_or(1))
 }
 
-fn not_started(e: io::Error, name: &str) -> io::Error {
-    io::Error::new(e.kind(), format!("{name} could not start: {e}"))
+pub(super) fn not_started(e: io::Error, name: Option<&str>) -> io::Error {
+    let text = match name {
+        Some(name) => t!("{name} could not start: {e}", name, e),
+        None => t!("The shell could not start: {e}", e),
+    };
+    io::Error::new(e.kind(), text)
 }
 
-/// Runs an agent for as long as the process `parent` lives.
-#[cfg(unix)]
-fn hold(command: &mut Command, parent: Option<String>, name: &str) -> io::Result<i32> {
-    let (group, child) = Group::spawn(command).map_err(|e| not_started(e, name))?;
-    let (send, ended) = std::sync::mpsc::channel();
-    group.reap(child, move |code| _ = send.send(code))?;
-    loop {
-        if let Ok(code) = ended.recv_timeout(Duration::from_millis(500)) {
-            return Ok(code.unwrap_or(1));
-        }
-        if parent.as_deref() != Some(&std::os::unix::process::parent_id().to_string()) {
-            group.abort()
-        }
+/// The command that runs an agent, with the name of its program.
+pub(super) fn agent_command(
+    run: Run,
+    files: &mut Vec<RunFile>,
+) -> io::Result<(Command, &'static str)> {
+    crate::know_custom_agents(run.custom.as_slice());
+    let name = run.agent.program();
+    if locate(name).is_none() {
+        let agent = run.agent.label();
+        return Err(io::Error::other(t!(
+            "{agent} is not installed here.",
+            agent
+        )));
     }
+    let mut args = run.args;
+    if run.custom.is_some() {
+        args = crate::custom_arguments(run.agent)
+    }
+    if run.agent == crate::Agent::Pi {
+        args.extend(["--extension".into(), crate::agents::pi::pi_extension()?])
+    }
+    for (option, text) in run.files {
+        let file = RunFile::new(&text)?;
+        args.extend([option, file.path().into()]);
+        files.push(file)
+    }
+    let member = Member {
+        agent: run.agent,
+        account: 0,
+    };
+    #[cfg(windows)]
+    crate::check_folder(run.agent, &run.folder)?;
+    let mut command = member_command(member, args, &run.folder)?;
+    command.envs(run.variables);
+    if run.agent == crate::Agent::DeepSeek
+        && let Some(key) = std::env::var_os(crate::DEEPSEEK_VARIABLE)
+    {
+        command.env(crate::DEEPSEEK_VARIABLE, key);
+    }
+    Ok((command, name))
 }
 
 /// Standard input without a buffer, so that what follows the header reaches the child.
@@ -179,8 +170,11 @@ pub(super) fn standard_input() -> io::Result<File> {
 }
 
 /// Reads the length and the JSON text that come before the input of the child.
-fn header<T: DeserializeOwned>() -> io::Result<T> {
-    let mut input = standard_input()?;
+pub(super) fn header<T: DeserializeOwned>() -> io::Result<T> {
+    read_header(&mut standard_input()?)
+}
+
+pub(super) fn read_header<T: DeserializeOwned>(input: &mut impl Read) -> io::Result<T> {
     let mut size = [0; 4];
     input.read_exact(&mut size)?;
     let mut text = vec![0; u32::from_le_bytes(size) as usize];
@@ -201,10 +195,15 @@ fn answer(
     changes::trust_all(&trusted);
     let folder = folder.as_str();
     Ok(match call {
-        Call::Host(names) => json(&describe(&names)?)?,
+        Call::Host { names, owner, kept } => {
+            let host = describe(&names)?;
+            keep::end_unknown(&host.data, &owner, &kept);
+            json(&host)?
+        }
         Call::Git(work) => json(&changes::do_git_work(folder, work, None))?,
         Call::Changes(sources) => json(&changes::list_changes(folder, &sources))?,
         Call::Change(c, file) => json(&changes::load_change(folder, &c, &file))?,
+        Call::Marks(c, files) => json(&changes::load_marks(folder, &c, &files))?,
         Call::Find(c, needle, first, files) => {
             json(&changes::search_changes(folder, &c, &needle, first, &files))?
         }
@@ -250,6 +249,7 @@ fn describe(names: &[String]) -> io::Result<Host> {
         proxy: has_proxy(&variables),
         variables,
         agents,
+        ready: false,
         gate: OnceLock::new(),
     })
 }

@@ -3,6 +3,11 @@ use super::{
     keys::{Secret, redact_key},
     player::TURN_BYTES,
 };
+use crate::remote::{
+    AgentRun,
+    held::{Held, hold},
+};
+use nimbeam_locale::t;
 use serde::Serialize;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -82,6 +87,8 @@ pub(crate) struct Process {
 enum Program {
     Here(Group),
     Far(Arc<Mutex<Far>>),
+    /// An agent on a host.
+    Held(Arc<Held>),
 }
 
 /// The state of a program on a host.
@@ -104,6 +111,14 @@ impl Sender {
         }
         self.wake.request();
         true
+    }
+
+    /// Reports that a program on a host could not start.
+    fn refuse(&self, e: io::Error) {
+        let text = crate::remote::sentence(&e.to_string());
+        self.send(Message::Written(Err(e)));
+        self.send(Message::Error(Secret(text.into_bytes())));
+        self.send(Message::Eof);
     }
 }
 
@@ -182,12 +197,61 @@ impl Process {
         Ok(process)
     }
 
-    /// Has the program on the host of the folder do `mode` with `order`. Its input follows the order.
+    /// Runs an agent on the host of the folder. It goes on while the connection is lost.
+    pub fn held(folder: &str, run: AgentRun, wake: &Wake) -> io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(32);
+        let sender = Sender {
+            tx,
+            wake: wake.clone(),
+        };
+        let (input, input_rx) = mpsc::sync_channel::<Secret>(1);
+        let partial = Arc::<AtomicBool>::default();
+        let (errors, changed) = (sender.clone(), wake.clone());
+        let mut output = hold(
+            folder,
+            run,
+            move |bytes| _ = errors.send(Message::Error(Secret(bytes.to_vec()))),
+            move || changed.request(),
+        )?;
+        let process = Self {
+            program: Program::Held(output.held()),
+            wake: wake.clone(),
+            rx,
+            input: Some(input),
+            partial: Arc::clone(&partial),
+            writing: 0,
+            eof: false,
+            error_eof: false,
+            exited: false,
+            code: None,
+        };
+        thread::Builder::new().spawn(move || {
+            let code = match output.connect() {
+                Ok(()) => {
+                    let (pipe, writer) = (output.input(), sender.clone());
+                    let feeding = move || feed(pipe, input_rx, &writer);
+                    let _ = thread::Builder::new().spawn(feeding);
+                    lines(&mut output, &sender, Some(&partial), &[], CAPTURE_BYTES);
+                    let (code, problem) = output.finish();
+                    sender.send(Message::Error(Secret(problem.into())));
+                    code
+                }
+                Err(e) => {
+                    sender.refuse(e);
+                    None
+                }
+            };
+            sender.send(Message::ErrorEof);
+            sender.send(Message::Exit(code));
+        })?;
+        Ok(process)
+    }
+
+    /// Has the program on the host of the folder do `mode` with `order`.
     pub fn remote(
         folder: &str,
         mode: &str,
         order: &impl Serialize,
-        input: bool,
         wake: &Wake,
     ) -> io::Result<Self> {
         let exec = crate::remote::server_program(folder, mode)?.keep_stdin();
@@ -198,14 +262,13 @@ impl Process {
             tx,
             wake: wake.clone(),
         };
-        let (input_tx, input_rx) = mpsc::sync_channel::<Secret>(1);
         let partial = Arc::<AtomicBool>::default();
         let state = Arc::new(Mutex::new(Far::Starting));
         let process = Self {
             program: Program::Far(Arc::clone(&state)),
             wake: wake.clone(),
             rx,
-            input: input.then_some(input_tx),
+            input: None,
             partial: Arc::clone(&partial),
             writing: 0,
             eof: false,
@@ -229,28 +292,21 @@ impl Process {
                     errors.send(Message::Error(Secret(bytes.to_vec())));
                 });
                 let mut pipe = running.input();
-                let writer = sender.clone();
                 thread::Builder::new().spawn(move || {
                     let size = (order.0.len() as u32).to_le_bytes();
-                    // A failure here is also met by the first line of the input.
                     let _ = pipe
                         .write_all(&size)
                         .and_then(|()| pipe.write_all(&order.0));
-                    drop(order);
-                    feed(pipe, input_rx, &writer)
                 })?;
                 lines(&mut running, &sender, Some(&partial), &[], CAPTURE_BYTES);
                 if running.code().is_none() {
-                    let text = "The connection to the host was lost.";
+                    let text = t!("The connection to the host was lost.");
                     sender.send(Message::Error(Secret(text.into())));
                 }
                 Ok(running.code().flatten())
             };
             let code = run().unwrap_or_else(|e| {
-                let text = crate::remote::sentence(&e.to_string());
-                sender.send(Message::Written(Err(e)));
-                sender.send(Message::Error(Secret(text.into_bytes())));
-                sender.send(Message::Eof);
+                sender.refuse(e);
                 None
             });
             sender.send(Message::ErrorEof);
@@ -304,6 +360,11 @@ impl Process {
         self.partial.load(Ordering::Acquire)
     }
 
+    /// Whether the agent is on a host without a connection.
+    pub fn is_parted(&self) -> bool {
+        matches!(&self.program, Program::Held(held) if held.is_parted())
+    }
+
     pub fn more(&self) {
         self.wake.request()
     }
@@ -320,6 +381,7 @@ impl Drop for Process {
                     stopper.stop()
                 }
             }
+            Program::Held(held) => held.stop(),
         }
     }
 }

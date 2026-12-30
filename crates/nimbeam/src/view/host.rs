@@ -7,6 +7,7 @@ use super::{
 use crate::*;
 use cpui::{Sizing, Ui};
 use nimbeam_core::{QuestionKind, own_path, remote_folder};
+use nimbeam_locale::{t, tr};
 
 /// Draws the choice of a host and of a folder on it.
 pub fn host_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -14,7 +15,7 @@ pub fn host_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if !m.open {
         return;
     }
-    sheet(ui, s, look, "Close hosts", |ui, _, room| {
+    sheet(ui, s, look, t!("Close hosts"), |ui, _, room| {
         if let Some(q) = &m.question {
             question(ui, s, look, &q.text, q.kind);
             return;
@@ -26,13 +27,13 @@ pub fn host_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
         let (note, tone) = if !m.problem.is_empty() {
             (m.problem.as_str(), FAULT)
         } else if !m.stage.is_empty() {
-            (m.stage, SOFT)
+            (tr(m.stage), SOFT)
         } else if !m.rows.is_empty() {
             (&*place, SOFT)
         } else if m.folders.is_some() {
-            ("No matching folders", SOFT)
+            (t!("No matching folders"), SOFT)
         } else {
-            ("Type user@host", SOFT)
+            (t!("Type user@host"), SOFT)
         };
         ui.row().w_fill().h(1).bg(look.color(LINE)).children(|_| {});
         if !note.is_empty() {
@@ -73,10 +74,10 @@ fn question(ui: &mut Ui<'_>, s: &State, look: &Look, text: &str, kind: QuestionK
                 }
             }
             ui.row().w_fill().gap(8).justify_end().children(|ui| {
-                let r = chip(ui, look, "Cancel", |_| {});
+                let r = chip(ui, look, t!("Cancel"), |_| {});
                 on(s, r, || Msg::Dismiss);
                 if kind != QuestionKind::Notice {
-                    let r = main_button(ui, look, "Continue", INK);
+                    let r = main_button(ui, look, t!("Continue"), INK);
                     on(s, r, || Msg::Host(HostMsg::Answer))
                 }
             })
@@ -96,8 +97,8 @@ fn query(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
             .children(|ui| symbol(ui, look, "server", 15., SOFT));
         let host = m.target.as_ref().map(|t| t.display_name().into_owned());
         let hint = match &host {
-            Some(host) => format!("Folder on {host}"),
-            None => "Connect to a host over SSH".into(),
+            Some(host) => t!("Folder on {host}", host),
+            None => t!("Connect to a host over SSH").into(),
         };
         let mut query = m.query.clone();
         let r = query_field(ui, look, &hint, &mut query);
@@ -109,7 +110,7 @@ fn query(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
             s.send(Msg::Host(HostMsg::Choose))
         }
         if pending_spinner(ui, !m.stage.is_empty()) {
-            spinner(ui, look, 12., SOFT, m.stage)
+            spinner(ui, look, 12., SOFT, tr(m.stage))
         } else {
             ui.row().size(12, 12).children(|_| {});
         }
@@ -136,11 +137,11 @@ fn rows(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
 
 fn row(ui: &mut Ui<'_>, s: &State, look: &Look, k: usize, moved: bool) {
     let chosen = s.host.selected == k;
-    let hover = look.color(LINE);
+    let hover = look.color(look.chosen());
     let (icon, label) = match &s.host.rows[k] {
         HostRow::Host(target) => ("server", target.as_str()),
-        HostRow::Use => ("checkmark", "Use this folder"),
-        HostRow::Up => ("arrow.up", "Parent folder"),
+        HostRow::Use => ("checkmark", t!("Use this folder")),
+        HostRow::Up => ("arrow.up", t!("Parent folder")),
         HostRow::Folder(name) => ("folder", name.as_str()),
         HostRow::Path(path) => ("folder", path.as_str()),
     };

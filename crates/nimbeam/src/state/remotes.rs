@@ -5,6 +5,7 @@ use nimbeam_link::{
     Invitation,
     session::{Photo, Session},
 };
+use nimbeam_locale::t;
 
 /// A computer that lets this one in.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -44,7 +45,7 @@ pub enum RemotesMsg {
     Add,
     Link(String),
     Pair,
-    Forget(usize),
+    Forget(String),
     Fold(String),
     /// Shows a thread of a computer, or the page for a new one.
     Open(String, Option<u64>),
@@ -91,16 +92,14 @@ pub fn update_remotes(s: &mut State, msg: RemotesMsg) {
             let link = s.remotes.adding.as_deref().unwrap_or_default();
             s.remotes.invitation = Invitation::parse(link.trim());
             s.remotes.problem = if s.remotes.invitation.is_none() {
-                "This is not a link from Nimbeam."
+                t!("This is not a link from Nimbeam.")
             } else {
                 ""
             }
         }
-        RemotesMsg::Forget(i) => {
-            if i < s.remotes.list.len() {
-                s.remotes.list.remove(i);
-                s.remotes.changed = true
-            }
+        RemotesMsg::Forget(computer) => {
+            s.remotes.list.retain(|r| r.computer != computer);
+            s.remotes.changed = true
         }
         RemotesMsg::Fold(computer) => {
             if !s.remotes.folded.remove(&computer) {
@@ -132,7 +131,7 @@ pub fn attach_to_remote(
     let mut problem = None;
     for bytes in pictures {
         if draft.photos.len() == MOST {
-            return Some("A prompt takes up to 8 pictures.");
+            return Some(t!("A prompt takes up to 8 pictures."));
         }
         let known = |bytes: &Vec<u8>| matches!(image_mime(bytes), Some("image/png" | "image/jpeg"));
         match bytes.filter(known) {
@@ -141,7 +140,11 @@ pub fn attach_to_remote(
                 bytes,
                 preview: None,
             }),
-            None => problem = Some("Another computer takes PNG and JPEG pictures up to 10 MB."),
+            None => {
+                problem = Some(t!(
+                    "Another computer takes PNG and JPEG pictures up to 10 MB."
+                ))
+            }
         }
     }
     problem

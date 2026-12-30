@@ -8,6 +8,7 @@ use crate::{
     checkpoint_now,
     runtime::{HostProxy, PROXY_OFF, host_proxy},
 };
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -23,11 +24,17 @@ use winc_backend::{
 /// Work that the program on the host does with the code of this library.
 #[derive(Serialize, Deserialize)]
 pub enum Call {
-    /// Describes the host, with the variables of these names.
-    Host(Vec<String>),
+    /// Describes the host, with the variables of these names. Ends the agents of the owner there
+    /// that are not among the kept ones.
+    Host {
+        names: Vec<String>,
+        owner: String,
+        kept: Vec<String>,
+    },
     Git(GitWork),
     Changes(Sources),
     Change(Comparison, Change),
+    Marks(Comparison, Vec<Change>),
     Find(Comparison, String, u64, Vec<Change>),
     Pull,
     CreatePull(PullBranch, PullText),
@@ -128,7 +135,7 @@ fn proxied(target: &Target, host: &Host, mut exec: Exec) -> Exec {
 }
 
 pub fn is_connected(target: &Target) -> bool {
-    remote::is_connected(target) && known(target).is_some()
+    remote::is_connected(target) && known(target).is_some_and(|host| host.ready)
 }
 
 /// Ends the connections to hosts that have stopped answering.
@@ -141,8 +148,10 @@ pub fn hang_up_stalled() {
 
 fn host(target: &Target) -> io::Result<std::sync::Arc<Host>> {
     known(target)
-        .filter(|_| remote::is_connected(target))
-        .ok_or_else(|| io::Error::other(format!("{} is not connected.", target.display_name())))
+        .filter(|host| host.ready && remote::is_connected(target))
+        .ok_or_else(|| {
+            io::Error::other(t!("{host} is not connected.", host = target.display_name()))
+        })
 }
 
 pub(super) fn ask<R: DeserializeOwned>(
@@ -179,14 +188,14 @@ pub(super) fn ask<R: DeserializeOwned>(
     let mut answer = Vec::new();
     running.read_to_end(&mut answer).map_err(|e| {
         if e.kind() == io::ErrorKind::TimedOut {
-            io::Error::other(format!("{} did not answer.", target.display_name()))
+            io::Error::other(t!("{host} did not answer.", host = target.display_name()))
         } else {
             e
         }
     })?;
     if running.code().flatten() != Some(0) {
         let detail = String::from_utf8_lossy(running.stderr());
-        return Err(io::Error::other(detail.trim().to_owned()));
+        return Err(io::Error::other(nimbeam_locale::retell(detail.trim())));
     }
     Ok(serde_json::from_slice(&answer)?)
 }

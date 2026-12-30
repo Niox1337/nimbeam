@@ -33,7 +33,9 @@ pub(super) fn login_shell() -> String {
     .into()
 }
 
-pub(super) fn login_path(text: &str, inherited: Option<&str>) -> Option<String> {
+/// Reads the PATH that the login shell has printed and joins it with the inherited one.
+/// `terminal` is whether this process was started from a terminal.
+pub(super) fn login_path(text: &str, inherited: Option<&str>, terminal: bool) -> Option<String> {
     let (_, rest) = text.split_once(&format!("\n{PATH_BEGIN}\n"))?;
     let (path, _) = rest.split_once(&format!("\n{PATH_END}\n"))?;
     if path.contains(['\n', '\r', '\0']) {
@@ -46,10 +48,20 @@ pub(super) fn login_path(text: &str, inherited: Option<&str>) -> Option<String> 
     if dirs.is_empty() {
         return None;
     }
-    let prefix = inherited
+    let login = dirs.join(":");
+    let inherited = inherited
         .filter(|s| !s.is_empty())
         .unwrap_or("/usr/bin:/bin");
-    Some(format!("{prefix}:{}", dirs.join(":")))
+    let system = |p: &str| {
+        ["/usr/", "/bin", "/sbin", "/snap/"]
+            .iter()
+            .any(|s| p.starts_with(s))
+    };
+    Some(if !terminal || inherited.split(':').all(system) {
+        format!("{login}:{inherited}")
+    } else {
+        format!("{inherited}:{login}")
+    })
 }
 
 /// The variables of the login shell, for those this process was started without.
@@ -121,9 +133,12 @@ pub fn poll_login(
     if login.child.code == Some(0) {
         let bytes = &login.out.0;
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        // A desktop started from a text console passes on "linux".
+        let terminal = env::var("TERM").is_ok_and(|t| !matches!(t.as_str(), "" | "dumb" | "linux"));
         *path = login_path(
             std::str::from_utf8(&bytes[..end]).unwrap_or_default(),
             env::var("PATH").ok().as_deref(),
+            terminal,
         );
         if end < bytes.len() {
             *environment = Environment(Secret(bytes[end + 1..].to_vec()));

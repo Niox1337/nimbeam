@@ -4,6 +4,7 @@
 
 use crate::settings_tool::{SETTINGS, parse_settings, settings_tool};
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -214,16 +215,30 @@ fn is_named(name: &str, tool: &str) -> bool {
         || name.strip_suffix(" (nimbeam MCP Server)") == Some(tool)
 }
 
+/// The tool and its input, when an agent reports them inside a general call of a server.
+fn inner_call(input: &Value) -> Option<(&str, &Value)> {
+    let whole = input.as_object()?.len() == 3 && text_at(input, "ServerName") == "nimbeam";
+    let arguments = input.get("Arguments").filter(|_| whole)?;
+    Some((input.get("ToolName")?.as_str()?, arguments))
+}
+
 /// The step the timeline shows for a call of one of these tools.
 pub(crate) fn service_step(name: &str, input: &Value) -> Option<String> {
+    if let Some((tool, input)) = inner_call(input) {
+        return service_step(&format!("nimbeam_{tool}"), input);
+    }
     if is_named(name, ASK) {
         let question = headline(text_at(input, "question"), 120);
-        return Some(format!("Ask  {question}"));
+        return Some(format!("{}  {question}", mark!("Ask")));
     }
     if is_named(name, SETTINGS) {
         let topic = text_at(input, "read");
-        let step = if topic.is_empty() { "Change" } else { topic };
-        return Some(format!("Settings  {step}"));
+        let step = if topic.is_empty() {
+            t!("Change")
+        } else {
+            topic
+        };
+        return Some(format!("{}  {step}", mark!("Settings")));
     }
     if is_named(name, APP) {
         let words = ["do", "query", "prompt", "path"].map(|field| text_at(input, field));
@@ -234,17 +249,28 @@ pub(crate) fn service_step(name: &str, input: &Value) -> Option<String> {
     if is_named(name, COMPUTER) {
         let words = ["do", "app", "text", "direction"].map(|field| text_at(input, field));
         let words: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
-        return Some(format!("Computer  {}", headline(&words.join(" "), 120)));
+        return Some(format!(
+            "{}  {}",
+            mark!("Computer"),
+            headline(&words.join(" "), 120)
+        ));
     }
     is_named(name, SERVICE).then(|| {
         let words = format!("{} {}", text_at(input, "action"), text_at(input, "command"));
-        format!("Service  {}", headline(words.trim(), 120))
+        format!("{}  {}", mark!("Service"), headline(words.trim(), 120))
     })
 }
 
 /// Whether a permission request of an ACP agent is about this tool and nothing else.
 pub(crate) fn names_tool(call: &Value, tool: &str) -> bool {
-    let input = &call["rawInput"];
+    let raw = &call["rawInput"];
+    let (named, input) = inner_call(raw).map_or_else(
+        || {
+            let is = |field| is_named(text_at(call, field), tool);
+            (is("title") || is("name"), raw)
+        },
+        |(name, input)| (name == tool, input),
+    );
     let known: &[&str] = match tool {
         ASK => &["question", "options", "multiple"],
         SETTINGS => &["read", "change"],
@@ -252,7 +278,7 @@ pub(crate) fn names_tool(call: &Value, tool: &str) -> bool {
         COMPUTER => &COMPUTER_FIELDS,
         _ => &["action", "command", "id"],
     };
-    (is_named(text_at(call, "title"), tool) || is_named(text_at(call, "name"), tool))
+    named
         && parse_call(tool, input).is_ok()
         && input
             .as_object()

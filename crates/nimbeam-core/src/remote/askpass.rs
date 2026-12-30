@@ -115,7 +115,7 @@ impl Listener {
     /// Makes `ssh` start this application for its questions.
     pub fn prepare(&self, command: &mut Command) -> io::Result<()> {
         command
-            .env("SSH_ASKPASS", env::current_exe()?)
+            .env("SSH_ASKPASS", crate::own_program()?)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(VARIABLE, format!("{}:{}", self.port, self.token));
         winc_backend::remote::set_askpass_display(command);

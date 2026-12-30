@@ -41,6 +41,31 @@ fn until(what: &str, own: &mut Desk, other: &mut Desk, done: impl Fn(&Desk, &Des
 }
 
 #[test]
+fn files_with_keys_that_cannot_be_read_are_never_replaced() {
+    let dir = std::env::temp_dir().join(format!("nimbeam-unread-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = ["phones.json", "computers.json"].map(|name| dir.join(name));
+    for file in &files {
+        std::fs::write(file, "{").unwrap()
+    }
+    let mut desk = Desk::open(dir.to_str().unwrap());
+    desk.s.remotes.adding = Some(String::new());
+    desk.s.remotes.invitation = Some(nimbeam_link::Invitation {
+        computer: [7; 32],
+        secret: [7; 16],
+        addresses: vec![],
+    });
+    desk.tick();
+    assert!(desk.s.remotes.problem.contains("computers.json"));
+    desk.s.remotes.changed = true;
+    desk.remotes.save(&mut desk.s);
+    for file in &files {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "{")
+    }
+    std::fs::remove_dir_all(dir).unwrap()
+}
+
+#[test]
 fn a_paired_computer_stays_paired_until_the_other_one_removes_it() {
     let dir = std::env::temp_dir().join(format!("nimbeam-remotes-{}", std::process::id()));
     let folder = |name: &str| {
@@ -83,7 +108,24 @@ fn a_paired_computer_stays_paired_until_the_other_one_removes_it() {
     });
     let session = &own.s.remotes.list[0].session;
     assert_eq!(session.drafts[&None].text, "Later");
-    let key = other.s.phones.list[0].key.clone();
+
+    // The computer is paired again while it is listed.
+    let old = own.s.remotes.list[0].key.clone();
+    other.s.update(Msg::Phones(PhonesMsg::Add));
+    until("invite again", &mut own, &mut other, |_, o| {
+        !o.s.phones.link.is_empty()
+    });
+    own.s.update(Msg::Remotes(RemotesMsg::Add));
+    let link = other.s.phones.link.clone();
+    own.s.update(Msg::Remotes(RemotesMsg::Link(link)));
+    own.s.update(Msg::Remotes(RemotesMsg::Pair));
+    until("pair again", &mut own, &mut other, |own, _| {
+        own.s.remotes.list[0].key != old
+    });
+    let list = &own.s.remotes.list;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].session.drafts[&None].text, "Later");
+    let key = other.s.phones.list.last().unwrap().key.clone();
     other.s.phones.removed.push(key);
     until("remove", &mut own, &mut other, |own, _| {
         own.s.remotes.list.is_empty()
