@@ -1,0 +1,30 @@
+# Privacy
+
+Nimbeam has no telemetry and no account. Conversations are plain files on your computer. On a Mac they are in `~/Library/Application Support/Nimbeam`.
+
+## Requests by Nimbeam
+
+- **Usage** checks your DeepSeek balance at `api.deepseek.com` with the key saved in Settings or, if none is saved, with `DEEPSEEK_API_KEY` from your environment or login shell.
+- **Model scores** for workflows and Orchestra are public rankings from Hugging Face. They are read again when the saved ones are older than a day.
+- **Computer use** downloads its driver from GitHub when you turn it on.
+- **Changes** asks the GitHub CLI for the pull request of your branch if it is installed and signed in. Nimbeam never sees its token.
+
+## Agents
+
+The agents are separate programs. They connect to their makers under your own accounts and follow their own privacy settings. MCP servers you add are started or contacted by the agents. Nimbeam stores the names of their environment variables and never the values.
+
+Nimbeam never changes your `CLAUDE.md` or `AGENTS.md`. Imported conversations are only read.
+
+## Keys
+
+Keys you save go to Keychain on macOS, Credential Manager on Windows or Secret Service on Linux.
+
+## Phones and other computers
+
+They can connect only after you add one. This computer then listens on your local network for the devices you paired. The relay is off by default. It passes on encrypted packets and cannot read them. See [Phones and other computers](phones.md).
+
+## Hosts over SSH
+
+Nimbeam copies a small helper program to `~/.nimbeam` on the host and uses your own `ssh` and its configuration. Files you attach are copied to the host. Passwords and passphrases go straight to `ssh` and are not stored.
+
+An agent goes on when the connection is lost, and Nimbeam picks it up again. It ends after a day without a connection, or at once if you choose that in Settings. On Linux hosts that end all programs at the logout, Nimbeam turns on lingering for your account.

@@ -1,0 +1,16 @@
+name: Feature
+description: Something new or better
+type: Feature
+labels: [needs triage]
+body:
+  - type: textarea
+    attributes:
+      label: What is missing
+      description: The problem first, then your idea.
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: Help
+      options:
+        - label: I would like to work on it

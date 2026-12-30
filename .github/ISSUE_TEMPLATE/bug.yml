@@ -1,0 +1,21 @@
+name: Bug
+description: Something does not work
+type: Bug
+labels: [needs triage]
+body:
+  - type: textarea
+    attributes:
+      label: What happens
+      description: Steps, the result and what you expected. Pictures help.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version and system
+      placeholder: Nimbeam 0.0.1, macOS 27
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Agent
+      description: If it happens with one agent, its name and version.
