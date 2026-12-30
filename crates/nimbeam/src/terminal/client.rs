@@ -35,27 +35,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// 丢弃连接时关闭辅助进程的 stdin，辅助进程挂断所有终端后退出。
 pub struct Client {
     pid: u32,
-    sender: Sender,
+    outbox: Arc<(Mutex<Outbox>, Condvar)>,
     inbox: Arc<Mutex<Inbox>>,
     woken: Arc<AtomicBool>,
     writer: Option<JoinHandle<()>>,
     reader: Option<JoinHandle<()>>,
-}
-
-/// 给辅助进程发消息的一端，可以在其他线程上使用。
-#[derive(Clone)]
-pub struct Sender(Arc<(Mutex<Outbox>, Condvar)>);
-
-impl Sender {
-    /// 发一条消息，见 [`Client::send`]。
-    pub fn send(&self, message: &ToHelper) {
-        let (outbox, ready) = &*self.0;
-        let mut outbox = lock(outbox);
-        if !outbox.closed {
-            message.encode(&mut outbox.bytes);
-            ready.notify_one();
-        }
-    }
 }
 
 /// [`Client::poll`] 的结果。
@@ -117,7 +101,7 @@ impl Client {
 
         Ok(Client {
             pid,
-            sender: Sender(outbox),
+            outbox,
             inbox,
             woken,
             writer: Some(writer),
@@ -130,7 +114,12 @@ impl Client {
     }
 
     pub fn send(&self, message: &ToHelper) {
-        self.sender.send(message);
+        let (outbox, ready) = &*self.outbox;
+        let mut outbox = lock(outbox);
+        if !outbox.closed {
+            message.encode(&mut outbox.bytes);
+            ready.notify_one();
+        }
     }
 
     pub fn poll(&self) -> Poll {
@@ -163,7 +152,7 @@ impl Client {
     }
 
     fn close_outbox(&self) {
-        let (outbox, ready) = &*self.sender.0;
+        let (outbox, ready) = &*self.outbox;
         lock(outbox).closed = true;
         ready.notify_one();
     }

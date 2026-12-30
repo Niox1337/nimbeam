@@ -210,7 +210,6 @@ fn real_shell_in_tmpdir_respects_folder_env_running_title_and_clean_exit() {
     let flag = Arc::clone(&woken);
     let mut terminals = Terminals::with_helper(
         PathBuf::from(BIN),
-        vec![HELPER_ARG.into()],
         Arc::new(move || flag.store(true, Ordering::Release)),
     );
     assert!(terminals.helper_pid().is_none());
@@ -244,12 +243,12 @@ fn real_shell_in_tmpdir_respects_folder_env_running_title_and_clean_exit() {
         }
         false
     };
-    fn wait_for(h: &mut Harness<TermApp>, mut pred: impl FnMut(&Terminals) -> bool) {
+    fn wait_for(h: &mut Harness<TermApp>, mut pred: impl FnMut(&Harness<TermApp>) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             h.app.terminals.poll();
             h.frame();
-            if pred(&h.app.terminals) {
+            if pred(h) {
                 return;
             }
             thread::sleep(Duration::from_millis(15));
@@ -269,13 +268,15 @@ fn real_shell_in_tmpdir_respects_folder_env_running_title_and_clean_exit() {
     h.type_text("pwd; echo \"L:$NIMBEAM_HOME:$ANTHROPIC_API_KEY:$CODEX_HOME:$TERM_PROGRAM\"; printf '\\033]52;c;c2VjcmV0\\007\\033]0;nimbeam-ok\\007'");
     h.key(Key::Enter);
 
-    wait_for(&mut h, |t| t.title(42) == Some("nimbeam-ok"));
+    let tab_named = |h: &Harness<TermApp>, name: &str| h.find(Role::Button, name).is_some();
+    wait_for(&mut h, |h| tab_named(h, "nimbeam-ok"));
     let deadline = Instant::now() + Duration::from_secs(5);
     let text = loop {
         h.app.terminals.poll();
         h.frame();
         h.shortcut(Shortcut::command('a'));
-        let text = h.app.terminals.selected_text(42).unwrap_or_default();
+        let copied = h.shortcut(Shortcut::command('c')).clipboard;
+        let text = copied.unwrap_or_default();
         if text.contains("L::::nimbeam") || Instant::now() >= deadline {
             break text;
         }
@@ -292,20 +293,24 @@ fn real_shell_in_tmpdir_respects_folder_env_running_title_and_clean_exit() {
         "leaked env in output: {text}"
     );
 
-    // Start a foreground process and confirm running(42) becomes true.
+    // Clear the title, start a foreground process and confirm the tab takes its name.
     h.click_at((grid.x + 12.0, grid.y + 12.0));
-    h.type_text("sleep 30");
+    h.type_text("printf '\\033]0;\\007'; sleep 30");
     h.key(Key::Enter);
-    wait_for(&mut h, |t| t.running(42));
+    wait_for(&mut h, |h| tab_named(h, "sleep"));
 
-    // Interrupt with Ctrl+C and confirm running(42) returns to false.
+    // Interrupt with Ctrl+C and confirm the shell is in front again.
     h.shortcut(Shortcut::new('c').ctrl());
-    wait_for(&mut h, |t| !t.running(42));
+    wait_for(&mut h, |h| !tab_named(h, "sleep"));
 
     // Close conversation and verify helper exits cleanly with no leftover process.
     h.app.terminals.close_conversation(42);
     let _ = pump(&mut h, Duration::from_millis(50));
     assert!(h.app.terminals.helper_pid().is_none());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(helper_pid) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(15));
+    }
     assert!(!alive(helper_pid), "helper process still alive after close");
     let _ = std::fs::remove_dir_all(&base);
 }

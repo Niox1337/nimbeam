@@ -7,9 +7,7 @@ use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, TerminateProcess};
@@ -84,7 +82,7 @@ impl ProcessJob {
     }
 
     fn attach(child: &Child) -> std::io::Result<Self> {
-        if let Some(job) = Self::create(child, false) {
+        if let Some(job) = Self::create(child) {
             return Ok(job);
         }
         child
@@ -93,7 +91,7 @@ impl ProcessJob {
             .map(|handle| Self(Target::Process(handle)))
     }
 
-    fn create(child: &Child, kill_on_close: bool) -> Option<Self> {
+    fn create(child: &Child) -> Option<Self> {
         // SAFETY: 默认的安全属性，不命名。失败时返回空句柄。
         let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if raw.is_null() {
@@ -101,24 +99,6 @@ impl ProcessJob {
         }
         // SAFETY: 句柄刚建立，所有权交给 job。
         let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-        if kill_on_close {
-            // SAFETY: 全零表示没有限制。
-            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
-            // SAFETY: 指针指向大小为 size 的有效结构，调用期间不被修改。
-            if unsafe {
-                SetInformationJobObject(
-                    raw,
-                    JobObjectExtendedLimitInformation,
-                    std::ptr::from_ref(&limits).cast(),
-                    size,
-                )
-            } == 0
-            {
-                return None;
-            }
-        }
         // SAFETY: 两个句柄分别由 job 和 child 持有，调用期间有效。
         let assigned = unsafe { AssignProcessToJobObject(raw, child.as_raw_handle()) };
         (assigned != 0).then_some(Self(Target::Job(job)))

@@ -25,7 +25,7 @@ pub(crate) fn failure(output: &[u8]) -> String {
         .position(explains)
         .or((!lines.is_empty()).then_some(0))
     else {
-        return "Git failed".to_owned();
+        return t!("Git failed").to_owned();
     };
     let line = lines[at]
         .trim()
@@ -72,7 +72,8 @@ fn settled(text: &str) -> String {
 /// 返回运行 `git` 失败的原因说明，用于展示给用户。
 pub(crate) fn describe(error: &RunError) -> String {
     match error {
-        RunError::Spawn(e) => format!("Couldn't run Git ({e})"),
-        other => format!("git {other}"),
+        RunError::Spawn(e) => t!("Couldn't run Git ({e})", e),
+        RunError::Timeout => t!("git Timed out").into(),
+        RunError::TooLarge => t!("git Too much output").into(),
     }
 }

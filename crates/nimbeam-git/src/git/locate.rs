@@ -1,4 +1,4 @@
-//! 查找本机的 `git` 程序：在 `PATH` 里找，或使用设置的程序（`git.path`）。
+//! 查找本机的 `git` 程序：在 `PATH` 里找。
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,25 +16,7 @@ impl Git {
     ///
     /// 找不到，或者 macOS 上找到的是没装开发者工具时的占位程序，返回 [`Unavailable`]。
     pub fn find(shell: &Shell) -> Result<Git, Unavailable> {
-        Git::find_with(shell, None)
-    }
-
-    /// 同 [`Git::find`]，`program` 是设置的 `git` 程序（`git.path`）：完整路径，或在 `PATH` 里
-    /// 查找的程序名；为 `None` 或空白时在 `PATH` 里找 `git`。
-    ///
-    /// # Errors
-    ///
-    /// 同 [`Git::find`]；设置的程序不存在或不能运行时返回 [`Unavailable::NotFound`]。
-    pub fn find_with(shell: &Shell, program: Option<&str>) -> Result<Git, Unavailable> {
-        let custom = program.map(str::trim).filter(|text| !text.is_empty());
-        let found = match custom {
-            Some(text) => {
-                let found = locate_program(shell, text);
-                found.ok_or_else(|| Unavailable::NotFound(text.to_owned()))?
-            }
-            None => shell.find("git").ok_or(Unavailable::NotInstalled)?,
-        };
-        let mut program = found;
+        let mut program = shell.find("git").ok_or(Unavailable::NotInstalled)?;
         if cfg!(target_os = "macos") && program == Path::new("/usr/bin/git") {
             program = developer_tools_git().ok_or(Unavailable::NoDeveloperTools)?;
         }
@@ -44,9 +26,7 @@ impl Git {
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
             && program.to_string_lossy().contains(['"', '%', '\r', '\n'])
         {
-            return Err(Unavailable::NotFound(
-                program.to_string_lossy().into_owned(),
-            ));
+            return Err(Unavailable::NotInstalled);
         }
         let msys = cfg!(windows) && super::msys::linked(&program);
         Ok(Git {
@@ -65,20 +45,6 @@ pub fn find_git_in_path(path: Option<&OsStr>) -> Option<PathBuf> {
         return developer_tools_git();
     }
     Some(program)
-}
-
-/// 查找设置的 `git` 程序 `text`：含路径分隔符时是文件的路径（开头的 `~/` 指用户的主目录），
-/// 否则是在 `PATH` 里查找的程序名。文件不存在时返回 `None`。
-fn locate_program(shell: &Shell, text: &str) -> Option<PathBuf> {
-    if !text.contains(['/', '\\']) {
-        return shell.find(text);
-    }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let path = match (text.strip_prefix("~/"), home) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(text),
-    };
-    path.is_file().then_some(path)
 }
 
 /// macOS 上已安装命令行开发者工具时返回其中的 `git` 路径，否则返回 `None`。

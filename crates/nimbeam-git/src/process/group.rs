@@ -92,13 +92,13 @@ impl Registration {
         self,
         child: Child,
         deadline: Instant,
-        stdout: Option<mpsc::Receiver<T>>,
+        stdout: mpsc::Receiver<T>,
         stderr: mpsc::Receiver<Vec<u8>>,
     ) -> (Result<ExitStatus, RunError>, Option<T>, Vec<u8>) {
         let (sender, exited) = mpsc::sync_channel(0);
         thread::spawn(move || {
             #[cfg(unix)]
-            let result = super::exited_unreaped(child.id(), true).map(|_| ());
+            let result = super::exited_unreaped(child.id());
             #[cfg(windows)]
             let mut child = child;
             #[cfg(windows)]
@@ -118,13 +118,10 @@ impl Registration {
             }
         };
         // 输出回调可能还在处理最后一批数据。终止持有管道的子进程后，仍允许回调用完剩余时间。
-        let stdout = stdout.and_then(|rx| {
-            let value = self.group.collect(&rx, deadline);
-            if value.is_none() {
-                status = Err(RunError::Timeout);
-            }
-            value
-        });
+        let stdout = self.group.collect(&stdout, deadline);
+        if stdout.is_none() {
+            status = Err(RunError::Timeout);
+        }
         // 标准错误仅用于诊断，持有写端的进程不应覆盖已经取得的退出状态。
         let diagnostics = deadline.min(Instant::now() + GRACE * 2);
         let stderr = self.group.collect(&stderr, diagnostics).unwrap_or_else(|| {

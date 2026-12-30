@@ -16,7 +16,7 @@ fn incomplete_git_dir_without_head_is_not_a_repository() {
     let child = incomplete.join("sub");
     std::fs::create_dir_all(&child).unwrap();
 
-    assert_eq!(are_repositories(&[&dir, &incomplete]), vec![true, false]);
+    assert_eq!(find_root(&dir), Some(dir.clone()));
     assert_eq!(find_root(&incomplete), Some(dir.clone()));
     assert_eq!(find_root(&child), Some(dir.clone()));
 

@@ -10,7 +10,7 @@ pub mod service;
 pub mod tab;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use client::{Client, Poll};
 use find::TermFind;
 use link::TermLink;
+use nimbeam_locale::{t, tr};
 use service::{Service, service_shell};
 use tab::{SETTLE, TabEnd, TermTab};
 use winc_pty::protocol::{
@@ -96,7 +97,6 @@ pub struct Terminals {
     client: Option<Client>,
     ready: bool,
     height: f32,
-    scrollback: u32,
     pub(crate) error: Option<String>,
     /// Why a terminal could not start.
     pub(crate) failure: Option<String>,
@@ -123,7 +123,7 @@ pub struct Terminals {
     pub(crate) grid_focused: bool,
     pub(crate) take_focus: bool,
     notify: Arc<dyn Fn() + Send + Sync>,
-    helper_override: Option<(PathBuf, Vec<String>)>,
+    helper_override: Option<PathBuf>,
     env_override: Option<Vec<(Vec<u8>, Vec<u8>)>>,
 }
 
@@ -136,7 +136,6 @@ impl Terminals {
             client: None,
             ready: false,
             height: DEFAULT_HEIGHT,
-            scrollback: SCROLLBACK,
             error: None,
             failure: None,
             crashed: false,
@@ -171,19 +170,11 @@ impl Terminals {
         }
     }
 
-    // Configures an explicit helper binary and arguments instead of invoking the current executable.
-    pub fn with_helper(
-        program: PathBuf,
-        args: Vec<String>,
-        notify: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
+    // Configures an explicit helper binary instead of invoking the current executable.
+    pub fn with_helper(program: PathBuf, notify: Arc<dyn Fn() + Send + Sync>) -> Self {
         let mut t = Self::new(notify);
-        t.helper_override = Some((program, args));
+        t.helper_override = Some(program);
         t
-    }
-
-    pub fn set_scrollback(&mut self, lines: u32) {
-        self.scrollback = lines;
     }
 
     pub fn set_env_override(&mut self, env: Option<Vec<(Vec<u8>, Vec<u8>)>>) {
@@ -340,35 +331,6 @@ impl Terminals {
         self.bump();
     }
 
-    // Reports whether any tab in the conversation runs a foreground process other than a shell.
-    pub fn running(&self, conversation: u64) -> bool {
-        self.groups
-            .get(&conversation)
-            .is_some_and(|g| g.tabs.iter().any(|t| t.busy().is_some()))
-    }
-
-    // Returns the active tab title or conversation folder name.
-    pub fn title(&self, conversation: u64) -> Option<&str> {
-        let group = self.groups.get(&conversation)?;
-        if let Some(tab) = group.active_tab() {
-            let label = tab.label();
-            if label != "Terminal" {
-                return Some(label);
-            }
-        }
-        group
-            .folder
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .or(Some("Terminal"))
-    }
-
-    // Returns selected text from the active tab of the conversation for adding to a prompt.
-    pub fn selected_text(&self, conversation: u64) -> Option<String> {
-        self.active_tab(conversation)?.selected_text_lossy()
-    }
-
     // Stops all terminals and waits for the helper process to terminate every shell.
     pub fn stop_all(&mut self) {
         for tab in self.groups.values().flat_map(|group| &group.tabs) {
@@ -495,16 +457,13 @@ impl Terminals {
         if self.client.is_some() {
             return;
         }
-        let (program, args) = match self.resolve_helper() {
-            Some(cmd) => cmd,
-            None => {
-                self.error = Some("Unable to locate terminal helper executable".into());
-                return;
-            }
+        let program = self.helper_override.clone();
+        let Some(program) = program.or_else(|| nimbeam_core::own_program().ok()) else {
+            self.error = Some(t!("Unable to locate terminal helper executable").into());
+            return;
         };
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let notify = Arc::clone(&self.notify);
-        match Client::start_with_args(&program, &arg_refs, move || notify()) {
+        match Client::start_with_args(&program, &[HELPER_ARG], move || notify()) {
             Ok(client) => {
                 if let Some(theme) = self.theme {
                     client.send(&ToHelper::Theme(theme));
@@ -515,20 +474,9 @@ impl Terminals {
                 self.error = None;
             }
             Err(error) => {
-                self.error = Some(format!("Failed to start terminal: {error}"));
+                self.error = Some(t!("Failed to start terminal: {error}", error));
             }
         }
-    }
-
-    fn resolve_helper(&self) -> Option<(PathBuf, Vec<String>)> {
-        if let Some((program, args)) = &self.helper_override {
-            return Some((program.clone(), args.clone()));
-        }
-        if let Some(path) = std::env::var_os("NIMBEAM_TERMINAL_HELPER") {
-            return Some((PathBuf::from(path), vec![HELPER_ARG.into()]));
-        }
-        let exe = std::env::current_exe().ok()?;
-        Some((exe, vec![HELPER_ARG.into()]))
     }
 
     fn flush_spawns(&mut self) {
@@ -552,11 +500,17 @@ impl Terminals {
                 pending.folder.clone()
             };
             let cwd = os_bytes(pending.folder.as_os_str());
+            // ssh starts its jump hosts under the name it was started with.
+            let login = far.is_none();
             let (program, args) = match (far, run) {
                 (Some((ssh, args)), _) => (
                     Some(ssh.into_bytes()),
                     args.into_iter().map(String::into_bytes).collect(),
                 ),
+                #[cfg(windows)]
+                (None, Some(_)) if nimbeam_core::network_folder(&pending.folder) => {
+                    service_shell("echo Commands cannot run in a network folder.& exit 1")
+                }
                 (None, Some(run)) => service_shell(run),
                 _ => Default::default(),
             };
@@ -565,10 +519,10 @@ impl Terminals {
                     tab: id,
                     program,
                     args,
-                    login: true,
+                    login,
                     cwd: os_bytes(place.as_os_str()),
                     env: base_env.clone(),
-                    scrollback: self.scrollback,
+                    scrollback: SCROLLBACK,
                     size,
                     integration: None,
                     banner: Vec::new(),
@@ -612,7 +566,7 @@ impl Terminals {
                     self.flush_spawns();
                 } else {
                     self.client = None;
-                    self.error = Some("Terminal helper protocol mismatch".into());
+                    self.error = Some(t!("Terminal helper protocol mismatch").into());
                 }
                 true
             }
@@ -723,8 +677,12 @@ impl Terminals {
                 error,
             } => {
                 let message = match reason {
-                    StartFailure::NotFound => format!("Shell not found: {program}"),
-                    StartFailure::Refused => format!("Could not start {program}: {error}"),
+                    StartFailure::NotFound => t!("Shell not found: {program}", program),
+                    StartFailure::Refused => t!(
+                        "Could not start {program}: {error}",
+                        program,
+                        error = tr(&error)
+                    ),
                 };
                 self.failure = Some(message);
                 let mut target = None;
@@ -759,16 +717,14 @@ impl Terminals {
         let has_tabs = self.groups.values().any(|g| !g.tabs.is_empty());
         self.crashed = has_tabs;
         if !has_tabs {
-            self.error = Some("Terminal helper exited".into());
+            self.error = Some(t!("Terminal helper exited").into());
         }
     }
 
     fn release_idle_client(&mut self) {
         let idle = self.groups.values().all(|g| g.tabs.is_empty()) && self.want.is_empty();
         if idle {
-            if let Some(client) = self.client.take() {
-                client.stop();
-            }
+            self.client = None;
             self.ready = false;
             self.crashed = false;
             self.requests.clear();
@@ -881,8 +837,4 @@ pub(crate) fn bytes_path(bytes: &[u8]) -> PathBuf {
 #[cfg(not(unix))]
 pub(crate) fn bytes_path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
-}
-
-pub(crate) fn folder_exists(path: &Path) -> bool {
-    path.exists()
 }

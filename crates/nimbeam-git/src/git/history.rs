@@ -16,7 +16,7 @@ impl Git {
         command.args(["merge-base", a, b]);
         let stdout = self
             .run(&mut command, SHOW_TIMEOUT)
-            .map_err(|_| "No fork point between the two branches was found".to_owned())?;
+            .map_err(|_| t!("No fork point between the two branches was found").to_owned())?;
         Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
     }
 
@@ -27,7 +27,7 @@ impl Git {
         let stdout = self.run(&mut command, SHOW_TIMEOUT)?;
         let oid = String::from_utf8_lossy(&stdout).trim().to_owned();
         if oid.is_empty() {
-            return Err("git hash-object returned no object id".to_owned());
+            return Err(t!("git hash-object returned no object id").to_owned());
         }
         Ok(oid)
     }

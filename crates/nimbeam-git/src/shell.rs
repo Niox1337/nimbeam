@@ -8,12 +8,6 @@ use std::{
 #[derive(Debug, Clone)]
 pub struct Shell(Arc<Vec<(OsString, OsString)>>);
 
-impl Default for Shell {
-    fn default() -> Self {
-        Self::with_vars(std::env::vars_os().collect())
-    }
-}
-
 impl Shell {
     /// 使用给定的环境变量创建，不运行登录 shell（测试用）。
     pub fn with_vars(vars: Vec<(OsString, OsString)>) -> Self {

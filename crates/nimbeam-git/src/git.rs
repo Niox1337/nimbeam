@@ -14,13 +14,15 @@ mod parse;
 mod sync;
 mod trust;
 
-pub use discover::{are_repositories, find_root};
+pub use discover::find_root;
 
 pub use locate::find_git_in_path;
 
 pub use trust::*;
 
 use parse::*;
+
+use nimbeam_locale::t;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -61,40 +63,19 @@ const REPOSITORY_ENV: [&str; 13] = [
     "GIT_COMMON_DIR",
 ];
 
-/// 停下来等用户处理冲突的操作。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Operation {
-    Merge,
-    Rebase,
-    CherryPick,
-    Revert,
-}
-
-impl Operation {
-    /// 从仓库目录 `git_dir` 里的标记文件看出正在进行的操作。
-    pub fn detect(git_dir: &Path) -> Option<Operation> {
-        let markers = [
-            ("rebase-merge", true, Operation::Rebase),
-            ("rebase-apply", true, Operation::Rebase),
-            ("MERGE_HEAD", false, Operation::Merge),
-            ("CHERRY_PICK_HEAD", false, Operation::CherryPick),
-            ("REVERT_HEAD", false, Operation::Revert),
-        ];
-        for (name, dir, operation) in markers {
-            if let Ok(meta) = std::fs::metadata(git_dir.join(name)) {
-                let present = if dir { meta.is_dir() } else { meta.is_file() };
-                if present {
-                    return Some(operation);
-                }
-            }
-        }
-        let todo = std::fs::read(git_dir.join("sequencer/todo")).ok()?;
-        match todo.split(|&b| b == b' ').next()? {
-            b"pick" => Some(Operation::CherryPick),
-            b"revert" => Some(Operation::Revert),
-            _ => None,
-        }
+/// 从仓库目录 `git_dir` 里的标记文件看出是否有停下来等用户处理冲突的操作。
+pub fn operation_in_progress(git_dir: &Path) -> bool {
+    if ["rebase-merge", "rebase-apply"]
+        .iter()
+        .any(|name| git_dir.join(name).is_dir())
+        || ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+            .iter()
+            .any(|name| git_dir.join(name).is_file())
+    {
+        return true;
     }
+    std::fs::read(git_dir.join("sequencer/todo"))
+        .is_ok_and(|todo| matches!(todo.split(|&b| b == b' ').next(), Some(b"pick" | b"revert")))
 }
 
 /// 仓库 `root` 的 `.git` 目录：工作树和子模块里 `.git` 是一个内容为 `gitdir: <路径>` 的文件。
@@ -112,19 +93,17 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unavailable {
     NotInstalled,
-    NotFound(String),
     NoDeveloperTools,
 }
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unavailable::NotInstalled => f.write_str("Git not found. Install Git, or check PATH"),
-            Unavailable::NotFound(program) => {
-                write!(f, "The configured Git program \"{program}\" was not found")
+            Unavailable::NotInstalled => {
+                f.write_str(t!("Git not found. Install Git, or check PATH"))
             }
             Unavailable::NoDeveloperTools => {
-                f.write_str("Command Line Developer Tools aren't installed")
+                f.write_str(t!("Command Line Developer Tools aren't installed"))
             }
         }
     }
@@ -176,8 +155,7 @@ impl Git {
     /// 在仓库 `root` 里运行会改动仓库的 `git` 操作 `args`。
     fn operate<S: AsRef<OsStr>>(&self, root: &Path, args: &[S]) -> Result<(), String> {
         self.require_trust(root)?;
-        let online = online(args.iter().map(AsRef::as_ref));
-        let mut command = self.build(root, root, online, true);
+        let mut command = self.command_with_hooks(root, root);
         command.args(args);
         self.finish(&mut command, Vec::new(), OPERATION_TIMEOUT)
     }
@@ -201,26 +179,21 @@ impl Git {
 
     /// Build a read-safe git command in `root` with untrusted protections applied.
     pub fn command(&self, root: &Path) -> Command {
-        self.command_with(root, false)
-    }
-
-    /// Build a git command in `root`, keeping network protocols when `online` is true.
-    pub fn command_with(&self, root: &Path, online: bool) -> Command {
-        self.command_in(root, root, online)
+        self.command_in(root, root)
     }
 
     /// Build a git command running in `cwd` with trust evaluated for repository `root`.
     /// It starts no hooks.
-    pub fn command_in(&self, root: &Path, cwd: &Path, online: bool) -> Command {
-        self.build(root, cwd, online, false)
+    pub fn command_in(&self, root: &Path, cwd: &Path) -> Command {
+        self.build(root, cwd, false)
     }
 
     /// Build a command as [`Git::command_in`] does, with the hooks of a trusted repository.
     pub fn command_with_hooks(&self, root: &Path, cwd: &Path) -> Command {
-        self.build(root, cwd, false, true)
+        self.build(root, cwd, true)
     }
 
-    fn build(&self, root: &Path, cwd: &Path, online: bool, hooks: bool) -> Command {
+    fn build(&self, root: &Path, cwd: &Path, hooks: bool) -> Command {
         let mut command = self.at(cwd);
         command
             .env("GIT_OPTIONAL_LOCKS", "0")
@@ -247,11 +220,9 @@ impl Git {
                     set_config(&mut command, ["filter.", key], name, "");
                 }
             }
-            if !online {
-                command
-                    .env("GIT_NO_LAZY_FETCH", "1")
-                    .env("GIT_ALLOW_PROTOCOL", "none");
-            }
+            command
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_ALLOW_PROTOCOL", "none");
         }
         command
     }
@@ -302,23 +273,6 @@ fn set_config(command: &mut Command, [start, end]: [&str; 2], name: &OsStr, valu
         .env(format!("GIT_CONFIG_KEY_{count}"), key)
         .env(format!("GIT_CONFIG_VALUE_{count}"), value)
         .env("GIT_CONFIG_COUNT", (count + 1).to_string());
-}
-
-const ONLINE: [&str; 6] = ["fetch", "pull", "push", "clone", "ls-remote", "remote"];
-
-fn online<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> bool {
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        if arg == "-c" {
-            args.next();
-            continue;
-        }
-        if arg.to_string_lossy().starts_with('-') {
-            continue;
-        }
-        return ONLINE.iter().any(|command| arg == *command);
-    }
-    false
 }
 
 #[cfg(test)]

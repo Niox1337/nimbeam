@@ -142,21 +142,3 @@ fn background_budget_caps_feed_work_per_turn() {
     let fed_fg = feed(&mut fg, &payload, &mut total, READ_BUDGET);
     assert_eq!(fed_fg, payload.len());
 }
-
-#[test]
-fn restore_output_preserves_cursor_or_clears_for_repainting_pty() {
-    let replay = b"old line 1\r\nold line 2\r\n";
-
-    let mut inherited = Terminal::new(80, 24, 100);
-    restore_output(&mut inherited, replay, false);
-    inherited.feed(b"\x1b[6n");
-    assert_eq!(inherited.take_responses(), b"\x1b[3;1R");
-
-    let mut repainting = Terminal::new(80, 24, 100);
-    restore_output(&mut repainting, replay, true);
-    repainting.feed(b"\x1b[6n");
-    assert_eq!(repainting.take_responses(), b"\x1b[1;1R");
-    let (_, lines) = repainting.history(0, 10);
-    assert!(lines.iter().any(|l| l.trimmed() == "old line 1"));
-    assert!(lines.iter().any(|l| l.trimmed() == "old line 2"));
-}

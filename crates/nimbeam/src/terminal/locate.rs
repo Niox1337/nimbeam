@@ -21,27 +21,8 @@ fn path_char(c: char) -> bool {
         || !c.is_ascii() && char_width(c) == 0
 }
 
-#[cfg(test)]
-fn cells(line: &Line) -> (Vec<char>, Vec<usize>, usize) {
-    let mut text = Vec::with_capacity(line.text.len());
-    let mut cols = Vec::with_capacity(line.text.len());
-    let mut col = 0;
-    for (c, w) in char_cells(logical_text(line)) {
-        text.push(c);
-        cols.push(col);
-        col += w;
-    }
-    (text, cols, col)
-}
-
-#[cfg(test)]
-pub fn locations(line: &Line, bare: bool) -> Vec<Location> {
-    let (text, cols, cell_end) = cells(line);
-    let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);
-    scan_locations(&text, &col_of, bare)
-}
-
-fn scan_locations(text: &[char], col_of: &impl Fn(usize) -> usize, bare: bool) -> Vec<Location> {
+/// 位置的 `start`、`end` 是 `text` 里的下标。
+fn scan_locations(text: &[char]) -> Vec<Location> {
     let mut out: Vec<Location> = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -65,8 +46,8 @@ fn scan_locations(text: &[char], col_of: &impl Fn(usize) -> usize, bare: bool) -
             && let Some((line_no, col_no, stop)) = position(text, end)
         {
             out.push(Location {
-                start: col_of(start),
-                end: col_of(stop),
+                start,
+                end: stop,
                 path,
                 line: Some(line_no),
                 col: col_no,
@@ -74,10 +55,10 @@ fn scan_locations(text: &[char], col_of: &impl Fn(usize) -> usize, bare: bool) -
             i = stop;
             continue;
         }
-        if bare && !path.is_empty() && path != "." && path != ".." {
+        if !path.is_empty() && path != "." && path != ".." {
             out.push(Location {
-                start: col_of(start),
-                end: col_of(path_end),
+                start,
+                end: path_end,
                 path,
                 line: None,
                 col: None,
@@ -85,7 +66,7 @@ fn scan_locations(text: &[char], col_of: &impl Fn(usize) -> usize, bare: bool) -
         }
         i = end;
     }
-    for found in python(text, col_of) {
+    for found in python(text) {
         let at = out.partition_point(|l| l.start < found.start);
         match out.get_mut(at) {
             Some(same) if same.start == found.start => *same = found,
@@ -135,16 +116,14 @@ pub fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usize, usiz
     })
 }
 
-pub fn location_across(rows: &[&Line], row: usize, col: usize, bare: bool) -> Option<Location> {
+pub fn location_across(rows: &[&Line], row: usize, col: usize) -> Option<Location> {
     let (text, places) = flatten_rows(rows);
-    scan_locations(&text, &|i| i, bare)
-        .into_iter()
-        .find_map(|mut found| {
-            let (s, e) = row_span(&places, found.start, found.end, row, col)?;
-            found.start = s;
-            found.end = e;
-            Some(found)
-        })
+    scan_locations(&text).into_iter().find_map(|mut found| {
+        let (s, e) = row_span(&places, found.start, found.end, row, col)?;
+        found.start = s;
+        found.end = e;
+        Some(found)
+    })
 }
 
 fn scan_urls(text: &[char]) -> Vec<(usize, usize, String)> {
@@ -212,7 +191,7 @@ fn scan_urls(text: &[char]) -> Vec<(usize, usize, String)> {
     out
 }
 
-fn is_url_stop(c: char) -> bool {
+pub(crate) fn is_url_stop(c: char) -> bool {
     c.is_whitespace()
         || c.is_control()
         || matches!(
@@ -349,7 +328,7 @@ pub(super) fn position(text: &[char], at: usize) -> Option<(usize, Option<usize>
     }
 }
 
-fn python(text: &[char], col_of: &impl Fn(usize) -> usize) -> Vec<Location> {
+fn python(text: &[char]) -> Vec<Location> {
     const HEAD: &str = "File \"";
     const LINE: &str = "\", line ";
     let s: String = text.iter().collect();
@@ -375,8 +354,8 @@ fn python(text: &[char], col_of: &impl Fn(usize) -> usize) -> Vec<Location> {
         {
             let index = |byte: usize| s[..byte].chars().count();
             out.push(Location {
-                start: col_of(index(path_start)),
-                end: col_of(index(path_start) + path.chars().count()),
+                start: index(path_start),
+                end: index(path_start) + path.chars().count(),
                 path: path.to_string(),
                 line: Some(line),
                 col: None,

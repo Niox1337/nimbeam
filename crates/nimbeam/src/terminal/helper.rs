@@ -67,10 +67,10 @@ struct Tab {
 }
 
 impl Tab {
-    fn new(term: Terminal, pty: Option<Pty>) -> Tab {
+    fn new(term: Terminal, pty: Pty) -> Tab {
         Tab {
             term,
-            pty,
+            pty: Some(pty),
             input: PendingInput::default(),
             credit: true,
             pasting: None,
@@ -352,11 +352,8 @@ impl Helper {
                 env,
                 scrollback,
                 size,
-                replay,
                 ..
-            } => self.spawn(
-                tab, program, args, login, &cwd, env, scrollback, size, &replay,
-            ),
+            } => self.spawn(tab, program, args, login, &cwd, env, scrollback, size),
             ToHelper::Input { tab, bytes, rest } => {
                 let Some(tab) = self.tabs.get_mut(&tab) else {
                     return;
@@ -439,7 +436,6 @@ impl Helper {
         env: Vec<(Vec<u8>, Vec<u8>)>,
         scrollback: u32,
         size: Size,
-        replay: &[u8],
     ) {
         if self.refuse_duplicate(id) {
             return;
@@ -481,18 +477,11 @@ impl Helper {
             cwd,
             env: &env,
             size,
-            #[cfg(windows)]
-            inherit_cursor: !replay.is_empty(),
         };
         match Pty::spawn(&command) {
             Ok(pty) => {
-                #[cfg(windows)]
-                let repaints = pty.repaints_on_resize();
-                #[cfg(not(windows))]
-                let repaints = false;
-                let term = self.terminal(size, scrollback, (replay, repaints));
-                let tab = Tab::new(term, Some(pty));
-                self.tabs.insert(id, tab);
+                let term = self.terminal(size, scrollback);
+                self.tabs.insert(id, Tab::new(term, pty));
                 self.spawned = true;
             }
             Err(error) => self.send(&FromHelper::Failed {
@@ -517,7 +506,7 @@ impl Helper {
         taken
     }
 
-    fn terminal(&self, size: Size, scrollback: u32, (replay, repaints): (&[u8], bool)) -> Terminal {
+    fn terminal(&self, size: Size, scrollback: u32) -> Terminal {
         let mut term = Terminal::new(
             usize::from(size.cols),
             usize::from(size.rows),
@@ -525,7 +514,6 @@ impl Helper {
         );
         term.resize(size);
         term.set_theme(self.theme);
-        restore_output(&mut term, replay, repaints);
         term
     }
 
@@ -752,21 +740,11 @@ fn split_lines(mut start: u64, lines: Vec<Line>, limit: usize) -> Vec<(u64, Vec<
 }
 
 fn coalesce(mut events: Vec<Event>) -> Vec<Event> {
-    events.retain(|e| !matches!(e, Event::Command(_)));
+    events.retain(|e| matches!(e, Event::Title(_) | Event::Cwd(_) | Event::Link(..)));
     if events.len() <= 1 {
         return events;
     }
-    let keep_last = |e: &Event| {
-        matches!(
-            e,
-            Event::Title(_)
-                | Event::Cwd(_)
-                | Event::Clipboard(_)
-                | Event::Notify { .. }
-                | Event::Status(_)
-                | Event::Bell
-        )
-    };
+    let keep_last = |e: &Event| matches!(e, Event::Title(_) | Event::Cwd(_));
     let mut seen = Vec::new();
     let mut out: Vec<Event> = Vec::with_capacity(events.len().min(64));
     for event in events.into_iter().rev() {
@@ -840,19 +818,8 @@ fn feed_output(tab: &mut Tab, buf: &mut [u8], budget: usize) -> bool {
     false
 }
 
-fn restore_output(term: &mut Terminal, replay: &[u8], repaints: bool) {
-    term.feed(replay);
-    if repaints && !replay.is_empty() {
-        term.feed(b"\x1b[2J\x1b[H");
-    }
-}
-
 fn resize(tab: &mut Tab, size: Size, buf: &mut [u8]) {
-    #[cfg(windows)]
-    let repaints = tab.pty.as_ref().is_some_and(Pty::repaints_on_resize);
-    #[cfg(not(windows))]
-    let repaints = false;
-    if repaints {
+    if cfg!(windows) && tab.pty.is_some() {
         feed_output(tab, buf, READ_BUDGET);
         tab.term.resize_keeping_history(size);
     } else {

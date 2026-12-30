@@ -328,10 +328,6 @@ fn taken_over(pgid: libc::pid_t, session: Option<libc::pid_t>) -> bool {
     sid > 0 && session != Some(sid)
 }
 
-pub fn job_alive(job: Pid) -> bool {
-    group_alive(job)
-}
-
 pub fn signal_group(pgid: libc::pid_t, signal: libc::c_int) {
     // SAFETY: pgid is positive so -pgid targets only that process group.
     unsafe {
@@ -339,7 +335,7 @@ pub fn signal_group(pgid: libc::pid_t, signal: libc::c_int) {
     }
 }
 
-pub fn group_alive(pgid: libc::pid_t) -> bool {
+pub fn job_alive(pgid: Pid) -> bool {
     // SAFETY: signal 0 only checks whether process group pgid exists.
     unsafe { libc::kill(-pgid, 0) == 0 }
 }

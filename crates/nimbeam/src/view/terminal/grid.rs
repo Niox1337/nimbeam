@@ -100,7 +100,6 @@ fn spare_cell(
 pub(super) struct Colors<'a> {
     pub(super) p: &'a TerminalPalette,
     pub(super) reverse: bool,
-    pub(super) min: f32,
 }
 
 impl Colors<'_> {
@@ -145,7 +144,7 @@ impl Colors<'_> {
         }
         let shape = fg;
         if !attrs.has(Attrs::HIDDEN) && !attrs.has(Attrs::DIM) {
-            fg = readable(fg, under, self.min);
+            fg = readable(fg, under);
         }
         Paint { fg, shape, bg }
     }

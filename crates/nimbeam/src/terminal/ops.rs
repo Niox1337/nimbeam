@@ -1,17 +1,17 @@
 //! Interactive terminal operations: input, paste, copy, search, resizing, and links.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use winc_pty::input;
-use winc_pty::protocol::{Frame, Line, Size, ToHelper};
+use winc_pty::protocol::{Line, Size, ToHelper};
 
 use super::find::TermFind;
 use super::link::{LinkTarget, TermLink, link_at};
 use super::tab::{Point, Selection, TabEnd, TermTab, Unit};
 use super::{
     ConversationGroup, INPUT_CHUNK, PendingPaste, PendingSpawn, REQUEST_LINES, RESIZE_SETTLE,
-    RESIZE_WAIT, Request, Terminals, earliest, folder_exists,
+    RESIZE_WAIT, Request, Terminals, earliest,
 };
 
 impl Terminals {
@@ -538,7 +538,7 @@ impl Terminals {
             let tab = group.active_tab()?;
             let root = (!group.folder.as_os_str().is_empty()).then_some(group.folder.as_path());
             let remote = nimbeam_core::is_remote(&group.folder.to_string_lossy());
-            let exists = |path: &Path| !remote && folder_exists(path);
+            let exists = |path: &Path| !remote && path.exists();
             let (start, end, target) = link_at(tab, point.line, point.col, root, held, &exists)?;
             Some(TermLink {
                 tab: tab.id,
@@ -560,35 +560,5 @@ impl Terminals {
         let link = self.link.take()?;
         self.bump();
         Some(link.target)
-    }
-
-    // Injects a pre-built terminal frame directly into a conversation tab for deterministic rendering.
-    pub fn inject_frame(&mut self, conversation: u64, folder: PathBuf, frame: Frame) {
-        self.visible = Some(conversation);
-        let group = self
-            .groups
-            .entry(conversation)
-            .or_insert_with(|| ConversationGroup {
-                folder,
-                tabs: Vec::new(),
-                active: 0,
-            });
-        if group.tabs.is_empty() {
-            self.next_id = self.next_id.wrapping_add(1).max(1);
-            let size = Size {
-                cols: frame.cols,
-                rows: frame.rows,
-                width: 0,
-                height: 0,
-            };
-            group.tabs.push(TermTab::new(self.next_id, size));
-            group.active = 0;
-        }
-        if let Some(tab) = group.active_tab_mut() {
-            tab.size.cols = frame.cols;
-            tab.size.rows = frame.rows;
-            tab.apply(frame);
-        }
-        self.bump();
     }
 }

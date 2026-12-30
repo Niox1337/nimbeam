@@ -44,7 +44,6 @@ pub struct Command<'a> {
     pub cwd: &'a [u8],
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     pub size: Size,
-    pub inherit_cursor: bool,
 }
 
 const PENDING_MAX: usize = 4 << 20;
@@ -95,7 +94,6 @@ impl Pty {
                 coord(command.size),
                 input_read.as_raw_handle() as HANDLE,
                 output_write.as_raw_handle() as HANDLE,
-                command.inherit_cursor,
             )
         };
         drop((input_read, output_write));
@@ -155,10 +153,6 @@ impl Pty {
             // SAFETY: mutex guards console against concurrent close by hang_up.
             unsafe { (self.api.resize)(console, coord(size)) };
         }
-    }
-
-    pub fn repaints_on_resize(&self) -> bool {
-        self.api.repaints_on_resize
     }
 
     pub fn hang_up(&self) {

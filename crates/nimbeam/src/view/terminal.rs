@@ -9,10 +9,11 @@ mod powerline;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use cpui::{Color, CursorIcon, Font, Frame, Key, Place, Rect, Sizing, Ui};
+use cpui::{Color, CursorIcon, Font, Frame, Key, Metrics, Place, Rect, Sizing, Ui};
+use nimbeam_locale::t;
 use winc_pty::protocol::{Modes, Size};
 
-use self::colors::{MINIMUM_CONTRAST, TerminalPalette};
+use self::colors::TerminalPalette;
 use self::grid::{Colors, GridFont, draw_cursor, draw_line, draw_preedit, width_at};
 use self::input::{TERMINAL_KEYS, handle_grid_input};
 use super::palettes::{ACCENT, FAULT, INK, LINE, MIST, PAPER, SOFT};
@@ -20,8 +21,8 @@ use super::theme::{Face, Look, caption, ink};
 use super::widgets::{
     action as overlay_action, corner, hint_label, icon_button, landing, menu_item, pixel, slide,
 };
-use crate::terminal::Terminals;
 use crate::terminal::tab::{Point, TabEnd, TermTab};
+use crate::terminal::{MIN_HEIGHT, Terminals};
 
 // CustomArea tag passed to App::paint for the terminal grid.
 pub const GRID_TAG: u32 = 0x5445_524D;
@@ -29,7 +30,6 @@ pub const GRID_TAG: u32 = 0x5445_524D;
 const HEADER_H: f32 = 34.0;
 const PAD_X: f32 = 12.0;
 const PAD_BOTTOM: f32 = 6.0;
-const MIN_PANEL_H: f32 = 96.0;
 
 // File target activated by a command-click on a path inside terminal output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,15 +196,15 @@ pub fn panel(
     }
 
     let (_, win_h) = ui.window_size();
-    let max_h = (win_h - above - look.spacing(72.)).max(MIN_PANEL_H);
-    let panel_h = pixel(ui, terminals.height().clamp(MIN_PANEL_H, max_h));
+    let max_h = (win_h - above - look.spacing(72.)).max(MIN_HEIGHT);
+    let panel_h = pixel(ui, terminals.height().clamp(MIN_HEIGHT, max_h));
     // Only the visible height takes space above the bottom edge of the sheet.
     let hidden = pixel(ui, panel_h * (1. - shown));
 
     let mut resize = ui.local(("term_resize", conversation), ResizeDrag::default);
     let font = code_font(look);
     let cell = ui.font_system().measure(font, "M").max(1.0);
-    let line_height = look.line_height(ui.font_system(), font).max(1.0);
+    let line_height = grid_line(font, ui.font_system().metrics(font));
     let scale = ui.scale_factor().max(1.0);
 
     ui.column()
@@ -218,7 +218,7 @@ pub fn panel(
             let handle = ui
                 .canvas(Sizing::FILL, 5)
                 .aria_role(cpui::accesskit::Role::Splitter)
-                .aria_label("Resize terminal")
+                .aria_label(t!("Resize terminal"))
                 .paint(|p| {
                     let (w, _) = p.size();
                     p.rect(Rect::new(0.0, 0.0, w, 1.0), look.color(LINE));
@@ -240,7 +240,7 @@ pub fn panel(
                 if ui.input().down {
                     if let Some((_, py)) = ui.pointer() {
                         let next_h =
-                            (resize.start_h + (resize.start_y - py)).clamp(MIN_PANEL_H, max_h);
+                            (resize.start_h + (resize.start_y - py)).clamp(MIN_HEIGHT, max_h);
                         terminals.set_height(next_h);
                     }
                 } else {
@@ -260,7 +260,7 @@ pub fn panel(
                 .track_pointer()
                 .revision(terminals.revision())
                 .aria_role(cpui::accesskit::Role::Terminal)
-                .aria_label("Terminal")
+                .aria_label(t!("Terminal"))
                 .response();
 
             if terminals.active_tab(conversation).is_none() {
@@ -270,7 +270,7 @@ pub fn panel(
                         super::widgets::symbol(ui, look, "exclamationmark.circle.fill", 14., FAULT);
                         error.as_str()
                     } else {
-                        "Starting terminal…"
+                        t!("Starting terminal…")
                     };
                     ink(ui, look, message, 13., Face::Regular, SOFT, false).w_fill();
                 });
@@ -296,13 +296,17 @@ pub fn panel(
             if let Some(tab) = terminals.active_tab(conversation)
                 && (tab.ended.is_some() || terminals.crashed)
             {
-                let mut msg = match tab.ended {
-                    Some(TabEnd::Exited(code)) => format!("Process exited with code {code}."),
-                    _ => "Terminal disconnected.".into(),
+                let msg = match (tab.ended, terminals.can_restart(tab)) {
+                    (Some(TabEnd::Exited(code)), true) => {
+                        t!(
+                            "Process exited with code {code}. Press Enter to restart.",
+                            code
+                        )
+                    }
+                    (Some(TabEnd::Exited(code)), _) => t!("Process exited with code {code}.", code),
+                    (_, true) => t!("Terminal disconnected. Press Enter to restart.").into(),
+                    _ => t!("Terminal disconnected.").into(),
                 };
-                if terminals.can_restart(tab) {
-                    msg.push_str(" Press Enter to restart.")
-                }
                 ui.row()
                     .w_fill()
                     .h(24)
@@ -430,15 +434,15 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
                         ui,
                         look,
                         strip.hovered(),
-                        &[("doc.on.doc", "Copy terminal output")],
+                        &[("doc.on.doc", t!("Copy terminal output"))],
                     )
                     .is_some()
                 });
             }
-            if icon_button(ui, look, "plus", "New terminal").clicked() {
+            if icon_button(ui, look, "plus", t!("New terminal")).clicked() {
                 create_tab = true;
             }
-            if icon_button(ui, look, "xmark", "Close terminal").clicked() {
+            if icon_button(ui, look, "xmark", t!("Close terminal")).clicked() {
                 hide_panel = true;
             }
         });
@@ -526,8 +530,8 @@ fn draw_find_bar(
                         .text_input(&mut find.query)
                         .small()
                         .unframed()
-                        .placeholder("Find")
-                        .aria_label("Find in terminal")
+                        .placeholder(t!("Find"))
+                        .aria_label(t!("Find in terminal"))
                         .w_fill()
                         .response();
                     if std::mem::take(&mut find.focus_input) {
@@ -546,9 +550,9 @@ fn draw_find_bar(
                         String::new()
                     } else if find.matches.is_empty() {
                         if find.needs_scan() || !find.loaded {
-                            "Searching…"
+                            t!("Searching…")
                         } else {
-                            "No match"
+                            t!("No match")
                         }
                         .into()
                     } else {
@@ -559,13 +563,13 @@ fn draw_find_bar(
                         crate::digits(ui, look, &count, 12., Face::Regular, SOFT);
                     }
                 }
-                if icon_button(ui, look, "chevron.up", "Previous match").clicked() {
+                if icon_button(ui, look, "chevron.up", t!("Previous match")).clicked() {
                     step = Some(true);
                 }
-                if icon_button(ui, look, "chevron.down", "Next match").clicked() {
+                if icon_button(ui, look, "chevron.down", t!("Next match")).clicked() {
                     step = Some(false);
                 }
-                if icon_button(ui, look, "xmark", "Close find").clicked() {
+                if icon_button(ui, look, "xmark", t!("Close find")).clicked() {
                     close = true;
                 }
             });
@@ -607,21 +611,22 @@ fn draw_paste_confirm(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, a
             .bg(look.color(PAPER))
             .shadow(16, 4, Color::hex(0).alpha(0.16))
             .children(|ui| {
-                let prompt = format!("Paste {lines} lines?");
+                let prompt = t!("Paste {lines} lines?", lines);
                 caption(ui, look, &prompt, 13.0, Face::Medium, INK);
                 caption(
                     ui,
                     look,
-                    "Newlines may run commands immediately.",
+                    t!("Newlines may run commands immediately."),
                     11.5,
                     Face::Regular,
                     SOFT,
                 );
                 ui.row().w_fill().justify_end().gap(6).children(|ui| {
-                    if ui.button("Cancel").ghost().small().clicked() || ui.take_key(Key::Escape) {
+                    if ui.button(t!("Cancel")).ghost().small().clicked() || ui.take_key(Key::Escape)
+                    {
                         decision = Some(false);
                     }
-                    if ui.button("Paste").primary().small().clicked() {
+                    if ui.button(t!("Paste")).primary().small().clicked() {
                         decision = Some(true);
                     }
                 });
@@ -631,6 +636,14 @@ fn draw_paste_confirm(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, a
     if let Some(accept) = decision {
         terminals.confirm_paste(accept);
     }
+}
+
+fn grid_line(font: Font, metrics: Metrics) -> f32 {
+    let natural = (metrics.ascent + metrics.descent).clamp(font.size, 1.55 * font.size);
+    natural
+        .ceil()
+        .max((font.size * 1.22).ceil())
+        .min(font.size * 2.1)
 }
 
 // Paints the terminal grid inside App::paint when tag == GRID_TAG and grants one frame credit.
@@ -650,11 +663,7 @@ pub fn paint(
     let font = code_font(look);
     let cell = frame.measure(font, "M").max(1.0);
     let metrics = frame.metrics(font);
-    let natural = (metrics.ascent + metrics.descent).clamp(font.size, 1.55 * font.size);
-    let line_height = natural
-        .ceil()
-        .max((font.size * 1.22).ceil())
-        .min(font.size * 2.1);
+    let line_height = grid_line(font, metrics);
     let gf = GridFont {
         size: font.size,
         cell,
@@ -665,6 +674,10 @@ pub fn paint(
         area: rect,
         cell,
         line_height,
+    };
+
+    let Some(tab) = terminals.active_tab(conversation) else {
+        return;
     };
 
     if let Some(error) = &terminals.error {
@@ -678,14 +691,9 @@ pub fn paint(
         return;
     }
 
-    let Some(tab) = terminals.active_tab(conversation) else {
-        return;
-    };
-
     let colors = Colors {
         p: &palette,
         reverse: tab.modes.has(Modes::REVERSE),
-        min: MINIMUM_CONTRAST,
     };
     if colors.reverse {
         frame.rect(rect, colors.default_bg());

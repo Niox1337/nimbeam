@@ -498,7 +498,7 @@ impl Git {
             Some(risks) => risks,
             None => self.inspect(root).unwrap_or_else(|_| {
                 Arc::new(Risks {
-                    items: vec!["Couldn't read the repository's configuration".to_owned()],
+                    items: vec![t!("Couldn't read the repository's configuration").to_owned()],
                     ..Risks::default()
                 })
             }),
@@ -517,7 +517,7 @@ impl Git {
         let key = trust_key(root);
         let risks = self.inspect(root).unwrap_or_else(|_| {
             Arc::new(Risks {
-                items: vec!["Couldn't read the repository's configuration".to_owned()],
+                items: vec![t!("Couldn't read the repository's configuration").to_owned()],
                 ..Risks::default()
             })
         });
@@ -526,8 +526,9 @@ impl Git {
             Ok(())
         } else {
             let commands = risks.items.join(", ");
-            Err(format!(
-                "This repository runs programs automatically during Git operations ({commands}). Trust the repository first"
+            Err(t!(
+                "This repository runs programs automatically during Git operations ({commands}). Trust the repository first",
+                commands
             ))
         }
     }

@@ -7,8 +7,12 @@ fn found(text: &str) -> Vec<(String, usize, Option<usize>, String)> {
         text: text.into(),
         ..Line::default()
     };
-    locations(&line, false)
-        .into_iter()
+    let mut all: Vec<_> = (0..text.chars().count())
+        .filter_map(|col| location_across(&[&line], 0, col))
+        .filter(|l| l.line.is_some())
+        .collect();
+    all.dedup();
+    all.into_iter()
         .map(|l| {
             let cells: String = text.chars().skip(l.start).take(l.end - l.start).collect();
             (l.path, l.line.unwrap(), l.col, cells)

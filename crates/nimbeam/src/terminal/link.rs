@@ -55,40 +55,22 @@ fn file_url(url: &str) -> Option<FileLocation> {
     Some((PathBuf::from(percent_decode(path)), pos))
 }
 
-fn file_url_target((path, pos): FileLocation) -> Option<LinkTarget> {
+fn file_url_target((path, pos): FileLocation) -> LinkTarget {
     let path = match path.to_str() {
         Some(text) if cfg!(windows) && drive_path(text) => PathBuf::from(&text[1..]),
         _ => path,
     };
     let (line, col) = pos.map_or((None, None), |(l, c)| (Some(l), c));
-    Some(LinkTarget::File { path, line, col })
+    LinkTarget::File { path, line, col }
 }
 
 fn drive_path(text: &str) -> bool {
     matches!(text.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
-const WRAP_ROWS: usize = 128;
+const WRAP_ROWS: u64 = 128;
 
-fn logical_rows(tab: &TermTab, line: u64) -> (Vec<&Line>, usize) {
-    let wraps = |l: u64| tab.line(l).is_some_and(|row| row.wrapped);
-    let mut first = line;
-    while first > tab.history.0 && line - first < WRAP_ROWS as u64 && wraps(first - 1) {
-        first -= 1;
-    }
-    let mut rows = Vec::new();
-    let mut at = first;
-    while let Some(row) = tab.line(at) {
-        rows.push(row);
-        if !row.wrapped || at >= line + WRAP_ROWS as u64 {
-            break;
-        }
-        at += 1;
-    }
-    (rows, (line - first) as usize)
-}
-
-fn osc8_at(tab: &TermTab, text: &Line, col: usize) -> Option<Option<(usize, usize, LinkTarget)>> {
+fn osc8_at(tab: &TermTab, text: &Line, col: usize) -> Option<(usize, usize, LinkTarget)> {
     let width: usize = winc_pty::width::cells(&text.text).map(|(_, w)| w).sum();
     let mut groups = text
         .runs
@@ -109,7 +91,7 @@ fn osc8_at(tab: &TermTab, text: &Line, col: usize) -> Option<Option<(usize, usiz
         };
         let Some(file) = file_url(uri) else {
             if col < end && openable_url(uri) {
-                return Some(Some((start, end, LinkTarget::Url(uri.clone()))));
+                return Some((start, end, LinkTarget::Url(uri.clone())));
             }
             continue;
         };
@@ -123,9 +105,7 @@ fn osc8_at(tab: &TermTab, text: &Line, col: usize) -> Option<Option<(usize, usiz
         if col >= stop {
             continue;
         }
-        let Some(mut target) = file_url_target(file) else {
-            return Some(None);
-        };
+        let mut target = file_url_target(file);
         if let LinkTarget::File { path, line, col } = &mut target
             && line.is_none()
         {
@@ -137,7 +117,7 @@ fn osc8_at(tab: &TermTab, text: &Line, col: usize) -> Option<Option<(usize, usiz
                 _ => trailing.map_or((None, None), |(l, c, _)| (Some(l), c)),
             };
         }
-        return Some(Some((start, stop, target)));
+        return Some((start, stop, target));
     }
     None
 }
@@ -169,18 +149,20 @@ pub fn link_at(
 ) -> Option<(usize, usize, LinkTarget)> {
     let text = tab.line(line)?;
     if let Some(link) = osc8_at(tab, text, col) {
-        return link;
+        return Some(link);
     }
-    let (rows, at) = logical_rows(tab, line);
+    let (first, last) = tab.logical_rows(line, WRAP_ROWS);
+    let rows: Vec<&Line> = (first..=last).filter_map(|l| tab.line(l)).collect();
+    let at = (line - first) as usize;
     if let Some((start, end, url)) = url_across(&rows, at, col) {
         let target = match file_url(&url) {
-            Some(path) => file_url_target(path)?,
+            Some(path) => file_url_target(path),
             None if openable_url(&url) => LinkTarget::Url(url),
             None => return None,
         };
         return Some((start, end, target));
     }
-    let found = location_across(&rows, at, col, true)?;
+    let found = location_across(&rows, at, col)?;
     let plain = !found.path.contains(['/', '\\', '.']);
     if plain && !held {
         return None;

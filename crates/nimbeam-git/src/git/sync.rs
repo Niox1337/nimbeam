@@ -19,7 +19,7 @@ impl Git {
     ) -> Result<(), String> {
         let source = format!("refs/heads/{branch}");
         if remote.starts_with('-') || target.starts_with('-') {
-            return Err("This repository has no remote configured".to_owned());
+            return Err(t!("This repository has no remote configured").to_owned());
         }
         let destination = match target.starts_with("refs/") {
             true => target.to_owned(),
@@ -42,7 +42,7 @@ impl Git {
         publish: bool,
     ) -> Result<(String, String), String> {
         if branch.starts_with('-') {
-            return Err("This repository has no remote configured".to_owned());
+            return Err(t!("This repository has no remote configured").to_owned());
         }
         if publish {
             let remote = self.publish_target(root, branch)?;
@@ -53,7 +53,7 @@ impl Git {
         let config = self.sync_config(root);
         SyncConfig::parse(&config, branch)
             .branch_target(branch)
-            .ok_or_else(|| format!("\"{branch}\" has no upstream branch"))
+            .ok_or_else(|| t!("\"{branch}\" has no upstream branch", branch))
     }
 
     fn head_ref(&self, root: &Path) -> Result<String, String> {
@@ -97,14 +97,14 @@ impl Git {
         let mut usable = remotes.iter().filter(|r| !r.starts_with('-'));
         let first = usable
             .next()
-            .ok_or_else(|| "This repository has no remote configured".to_owned())?;
+            .ok_or_else(|| t!("This repository has no remote configured").to_owned())?;
         if usable.next().is_none() {
             return Ok(first.clone());
         }
         let config = self.sync_config(root);
         SyncConfig::parse(&config, branch)
             .publish_remote(&remotes)
-            .ok_or_else(|| "This repository has no remote configured".to_owned())
+            .ok_or_else(|| t!("This repository has no remote configured").to_owned())
     }
 }
 

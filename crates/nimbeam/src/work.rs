@@ -5,6 +5,7 @@ use nimbeam_core::{
     on_saved, open_sign_in, poll_login, quit, remove_unused, sign_out, timeline_dir, use_key_agent,
     with_path,
 };
+use nimbeam_locale::t;
 use std::{
     mem::take,
     sync::{
@@ -12,7 +13,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Nanoseconds since the start, never zero.
@@ -21,23 +22,34 @@ pub fn now_ns() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
 }
 
+/// A deadline by both clocks, as the first one can stand still while the computer sleeps.
+type Due = (Instant, SystemTime);
+/// The longest wait before the clocks are read again.
+const ALARM_WAIT: Duration = Duration::from_secs(30);
+
+fn time_left((at, clock): Due) -> Duration {
+    let clock = clock.duration_since(SystemTime::now()).unwrap_or_default();
+    at.saturating_duration_since(Instant::now()).min(clock)
+}
+
 /// Wakes the application at the nearest deadline, also while its window is hidden.
-struct Alarm(Option<Sender<Option<Instant>>>);
+struct Alarm(Option<Sender<Option<Due>>>);
 impl Alarm {
     fn new(notify: Notify) -> Self {
         let (tx, rx) = mpsc::channel();
         let started = std::thread::Builder::new().spawn(move || {
-            let mut due: Option<Instant> = None;
+            let mut due: Option<Due> = None;
             loop {
                 let next = match due {
                     None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                    Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+                    Some(at) => rx.recv_timeout(time_left(at).min(ALARM_WAIT)),
                 };
                 match next {
                     Ok(at) => due = at,
                     Err(RecvTimeoutError::Timeout) => {
-                        due = None;
-                        notify()
+                        if due.take_if(|at| time_left(*at).is_zero()).is_some() {
+                            notify()
+                        }
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -47,7 +59,7 @@ impl Alarm {
     }
     fn set(&self, left: Option<Duration>) {
         if let Some(tx) = &self.0 {
-            let _ = tx.send(left.map(|d| Instant::now() + d));
+            let _ = tx.send(left.map(|d| (Instant::now() + d, SystemTime::now() + d)));
         }
     }
 }
@@ -63,6 +75,7 @@ pub struct Work {
     proxy: Option<String>,
     git: Option<GitThread>,
     config: Option<ConfigJob>,
+    language: LanguageWork,
     design: Option<Worker<Catalogue>>,
     #[cfg(unix)]
     look: Option<AppearanceWatch>,
@@ -93,9 +106,12 @@ pub struct Work {
     pub file: FileWork,
     pictures: PictureJob,
     media: Option<Worker<Decoded>>,
+    save_media: Option<Worker<Option<Export>>>,
     export: Option<(String, u64)>,
-    /// The content of the file whose place the user chooses.
-    saving: Vec<u8>,
+    /// The file whose place the user chooses.
+    saving: Option<Export>,
+    /// Writes the saved file. Its result is the notice of a failure.
+    writing: Option<Worker<Option<String>>>,
     pub links: Vec<String>,
     pub badge: Option<usize>,
     background: bool,
@@ -121,6 +137,7 @@ impl Work {
             alarm: Alarm::new(notify.clone()),
             git: Some(GitThread::start(notify.clone())?),
             config: Some(ConfigJob::new(file, notify.clone())),
+            language: LanguageWork::default(),
             #[cfg(unix)]
             look: watch_appearance(notify.clone()),
             dir,
@@ -153,8 +170,10 @@ impl Work {
             file: FileWork::default(),
             pictures: PictureJob::default(),
             media: None,
+            save_media: None,
             export: None,
-            saving: vec![],
+            saving: None,
+            writing: None,
             links: vec![],
             badge: None,
             background: false,
@@ -192,7 +211,7 @@ impl Work {
             search_status(s);
             let notify = self.notify.clone();
             if scan_files(s, &self.dir, move || notify()).is_err() {
-                s.notice = "Could not search the conversations.".into()
+                s.notice = t!("Could not search the conversations.").into()
             }
         }
         shortcut_notice(s);
@@ -203,6 +222,7 @@ impl Work {
         self.files(s);
         let told = self.phones.tick(s, &self.dir, now, &self.notify);
         let told = earlier(told, self.remotes.tick(s, now, &self.notify));
+        poll_keys(s, &mut self.keys, &self.notify);
         let mut due = earlier(self.play(s, now), told);
         s.meters.shown = window_visible();
         let path = self.path.clone();
@@ -212,7 +232,14 @@ impl Work {
             due = earlier(
                 due,
                 with_path(path, || {
-                    nimbeam_core::write_titles(&mut s.stage, titles, &s.models.cached, now, wake)
+                    let titled = nimbeam_core::write_titles(
+                        &mut s.stage,
+                        titles,
+                        &s.models.cached,
+                        now,
+                        wake,
+                    );
+                    earlier(titled, translate_languages(s, now, wake))
                 }),
             )
         }
@@ -250,9 +277,19 @@ impl Work {
         run_cues(s, &self.dir, now);
         inbox_work(s, &self.dir, now);
         for id in clicked_notices() {
+            if id == REFUSED {
+                s.notice = t!("Allow notifications for Nimbeam in System Settings.").into();
+                continue;
+            }
             bring_forward();
             let msg = Msg::Open(id);
             if prepare_message(s, &self.dir, &msg) {
+                if s.file.open() {
+                    if !saved_document(s) {
+                        continue;
+                    }
+                    s.update(Msg::File(FileMsg::Close))
+                }
                 s.update(msg)
             }
         }
@@ -266,7 +303,7 @@ impl Work {
         }
         s.guard.expiry_ns = menu_expiry(s, now);
         import_work(s, &self.dir, &mut self.import, &self.notify);
-        if let Some(msg) = host_work(s, &mut self.host, &self.notify)
+        if let Some(msg) = host_work(s, &mut self.host, &self.notify, now)
             && prepare_message(s, &self.dir, &msg)
         {
             s.update(msg)
@@ -275,6 +312,7 @@ impl Work {
         if let Some(config) = &mut self.config {
             poll_config(s, config, false)
         }
+        self.language.poll(s, &self.notify);
         self.messages(s);
         keep(s, &self.dir);
         keep_running(s, &self.dir, now);
@@ -286,9 +324,11 @@ impl Work {
         clock(s);
         let left = s.due_ms(now).map(|at| at.saturating_sub(s.now_ms));
         let after = due.map(|at| at.saturating_sub(now).div_ceil(1_000_000));
+        let retry = self.config.as_ref().and_then(|c| c.retry_in(s.now_ms));
         self.alarm.set(
             left.into_iter()
                 .chain(after)
+                .chain(retry)
                 .min()
                 .map(|ms| Duration::from_millis(ms.max(1))),
         )
@@ -297,12 +337,12 @@ impl Work {
     /// Work that needs the window: dialogs, the clipboard and pictures at the scale of the display.
     pub fn window(&mut self, s: &mut State, ui: &mut cpui::Ui<'_>) {
         use cpui::{FileDialog, FileDialogOutcome};
-        poll_keys(s, &mut self.keys, ui, &self.notify);
+        paste_key(s, ui);
         settings_work(s, &self.dir, &mut self.settings, ui, &self.notify);
         picture_work(s, &mut self.pictures, ui, &self.notify);
         file_work(s, &mut self.file, ui, &self.notify);
         if take(&mut s.choose_folder) {
-            let mut dialog = FileDialog::open_folder().title("Choose");
+            let mut dialog = FileDialog::open_folder().title(t!("Choose"));
             if !s.setup.folder.is_empty() && !nimbeam_core::is_remote(&s.setup.folder) {
                 dialog = dialog.directory(&s.setup.folder)
             }
@@ -317,7 +357,7 @@ impl Work {
                     }
                 }
                 FileDialogOutcome::Unavailable => {
-                    s.notice = "Could not open the folder picker.".into()
+                    s.notice = t!("Could not open the folder picker.").into()
                 }
                 _ => {}
             }
@@ -338,30 +378,51 @@ impl Work {
                     timeline_files(s, &self.dir, |_, _| Ok(path));
                 }
                 FileDialogOutcome::Unavailable => {
-                    s.notice = "The save dialogue could not be opened.".into()
+                    s.notice = t!("The save dialogue could not be opened.").into()
                 }
                 _ => {}
             }
         }
-        if let Some(file) = s.export.take() {
-            ui.show_file_dialog("save", FileDialog::save_file().file_name(file.name));
-            self.saving = file.bytes
-        }
-        if let Some(outcome) = ui.file_dialog_outcome("save") {
-            let bytes = take(&mut self.saving);
+        if let Some(outcome) = ui.file_dialog_outcome("save")
+            && let Some(file) = self.saving.take()
+        {
             match outcome {
                 FileDialogOutcome::Chosen(paths) => {
-                    if let Some(path) = paths.first().and_then(|p| p.to_str())
-                        && atomic_file(path, &bytes, true).is_err()
-                    {
-                        s.notice = format!("The file could not be saved to {path}.")
+                    if let Some(path) = paths.first().and_then(|p| p.to_str()) {
+                        let path = path.to_owned();
+                        let fault = t!("The file could not be saved to {path}.", path);
+                        let failed = fault.clone();
+                        let write = move || {
+                            let result = atomic_file(&path, &file.bytes, true);
+                            result.is_err().then_some(failed)
+                        };
+                        match Worker::start(&self.notify, write) {
+                            Ok(worker) => self.writing = Some(worker),
+                            Err(_) => s.notice = fault,
+                        }
                     }
                 }
                 FileDialogOutcome::Unavailable => {
-                    s.notice = "The save dialogue could not be opened.".into()
+                    s.notice = t!("The save dialogue could not be opened.").into()
                 }
                 _ => {}
             }
+        }
+        if let Some(result) = self.writing.as_ref().map(Worker::result)
+            && !matches!(result, Err(mpsc::TryRecvError::Empty))
+        {
+            if let Ok(Some(fault)) = result {
+                s.notice = fault
+            }
+            self.writing = None
+        }
+        save_media(s, &mut self.save_media, &self.notify);
+        if self.saving.is_none() && self.writing.is_none() {
+            self.saving = s.export.take()
+        }
+        // The dialog is asked for until its answer, as it does not open while another one is open.
+        if let Some(file) = &self.saving {
+            ui.show_file_dialog("save", FileDialog::save_file().file_name(&file.name))
         }
         if let Some(text) = s.copy.take() {
             ui.copy_text(&text);
@@ -408,7 +469,7 @@ impl Work {
             attach_files(s, &self.dir, input)
         }
         if take(&mut s.composer.attach) {
-            let mut dialog = FileDialog::open_files().title("Attach");
+            let mut dialog = FileDialog::open_files().title(t!("Attach"));
             if !s.setup.folder.is_empty() && !nimbeam_core::is_remote(&s.setup.folder) {
                 dialog = dialog.directory(&s.setup.folder)
             }
@@ -497,7 +558,9 @@ impl Work {
                 Purpose::SignOut if answer != Some(true) => sign_out_failed(s, member),
                 Purpose::Ask => {
                     if let Some(signed) = answer {
-                        s.stage.signed.insert(member.key(), signed);
+                        if s.stage.signed.insert(member.key(), signed) != Some(signed) {
+                            s.ranks.led = false
+                        }
                     } else if s.guard.play.is_some() {
                         check_failed(s, member)
                     }
@@ -521,7 +584,9 @@ impl Work {
     }
 
     fn search_models(&mut self, s: &mut State, now: u64) {
-        if s.finding || s.models.wanted.is_none() && !s.models.searching {
+        let shown = s.in_settings && s.page.section == Section::Threads;
+        let ask = (s.setup.orchestra || shown) && !s.ranks.led;
+        if s.finding || !ask && s.models.wanted.is_none() && !s.models.searching {
             return;
         }
         let mut done = None;
@@ -534,20 +599,23 @@ impl Work {
                 None => done = Some(list),
             }
         }
-        if s.setup.orchestra && !s.finding && !std::mem::replace(&mut s.ranks.led, true) {
+        if ask {
+            s.ranks.led = true;
             open_ranks(s)
         }
-        if let Some(agent) = find_models(s, done) {
+        let mut next = find_models(s, done);
+        while let Some(agent) = next {
             let list = Models {
                 agent,
                 ..Models::default()
             };
             let path = self.path.as_deref();
             match with_path(path, || list_models(agent, now)) {
-                Some(search) => self.models = Some((search, list)),
-                None => {
-                    find_models(s, Some(list));
+                Some(search) => {
+                    self.models = Some((search, list));
+                    break;
                 }
+                None => next = find_models(s, Some(list)),
             }
         }
     }
@@ -569,7 +637,7 @@ impl Work {
             self.ranks = None;
             s.ranks.loading = None
         }
-        if take(&mut s.ranks.wanted) {
+        if take(&mut s.ranks.wanted) && !s.ranks.data.fresh(s.now_ms) {
             let (dir, kept, now) = (s.page.data.clone(), s.ranks.data.clone(), s.now_ms);
             let ended = Arc::new(AtomicUsize::new(0));
             let (count, notify) = (ended.clone(), self.notify.clone());
@@ -658,13 +726,17 @@ impl Work {
             let body = match news {
                 News::Asks => match s.stage.question(id).map(|k| &s.stage.questions[k]) {
                     Some(q) => {
-                        format!("{} waits for you: {}", q.seat.agent.label(), q.ask.tool)
+                        t!(
+                            "{agent} waits for you: {tool}",
+                            agent = q.seat.agent.label(),
+                            tool = asked_tool(&q.ask)
+                        )
                     }
-                    None => "An agent waits for you".into(),
+                    None => t!("An agent waits for you").into(),
                 },
-                News::Ready => "The score is ready to play".into(),
-                News::Finished => "Finished".into(),
-                News::Failed => "Stopped with an error".into(),
+                News::Ready => t!("The score is ready to play").into(),
+                News::Finished => t!("Finished").into(),
+                News::Failed => t!("Stopped with an error").into(),
                 News::Unread => continue,
             };
             send_notice(&Note {
@@ -726,6 +798,9 @@ impl Work {
         s.stage.saves.extend(&s.unsaved);
         keep(s, &self.dir);
         finish_saves(&self.dir, None);
+        if let Some(fault) = self.writing.take().and_then(Worker::finish).flatten() {
+            let _ = nimbeam_core::keep_notice(fault);
+        }
         if let Some(mut work) = self.keys.take().and_then(Worker::finish) {
             work.bytes.fill(0)
         }
@@ -755,14 +830,17 @@ pub fn find_agents(s: &mut State) {
 }
 fn sign_out_failed(s: &mut State, m: Member) {
     if s.stage.signed.get(&m.key()) != Some(&false) {
-        s.notice = format!(
-            "The removed {} account could not be signed out.",
-            m.agent.label()
+        s.notice = t!(
+            "The removed {agent} account could not be signed out.",
+            agent = m.agent.label()
         )
     }
 }
 fn sign_in_by_hand(s: &mut State, m: Member) {
-    s.notice = format!("To sign in, run \"{}\" in a terminal.", m.sign_in_line())
+    s.notice = t!(
+        "To sign in, run \"{command}\" in a terminal.",
+        command = m.sign_in_line()
+    )
 }
 /// The state at the start, and the settings file it was read with.
 pub fn start(

@@ -1,6 +1,7 @@
 //! 运行外部程序：写入标准输入，同时收集标准输出和标准错误；超时时连同它启动的子进程
 //! 一起终止。
 
+use nimbeam_locale::t;
 use std::io::{self, Write};
 
 use std::process::{Command, ExitStatus, Stdio};
@@ -45,8 +46,8 @@ impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RunError::Spawn(e) => write!(f, "{e}"),
-            RunError::Timeout => f.write_str("Timed out"),
-            RunError::TooLarge => f.write_str("Too much output"),
+            RunError::Timeout => f.write_str(t!("Timed out")),
+            RunError::TooLarge => f.write_str(t!("Too much output")),
         }
     }
 }
@@ -106,7 +107,7 @@ pub fn run_streaming(
         let _ = sender.send(Ok(()));
     }
     let stderr = pipe::capture(child.stderr.take(), group, MAX_OUTPUT);
-    let (status, stdout_res, stderr) = registration.finish(child, deadline, Some(stdout), stderr);
+    let (status, stdout_res, stderr) = registration.finish(child, deadline, stdout, stderr);
     if !matches!(status, Err(RunError::TooLarge))
         && let Some(Err(err)) = stdout_res
     {
@@ -145,7 +146,7 @@ fn run_local(
     }
     let stdout = pipe::capture(child.stdout.take(), group, limit);
     let stderr = pipe::capture(child.stderr.take(), group, MAX_OUTPUT);
-    let (status, stdout, stderr) = registration.finish(child, deadline, Some(stdout), stderr);
+    let (status, stdout, stderr) = registration.finish(child, deadline, stdout, stderr);
     Ok(Output {
         status: status?,
         stdout: stdout.unwrap_or_default(),
@@ -154,14 +155,13 @@ fn run_local(
 }
 
 #[cfg(unix)]
-pub fn exited_unreaped(pid: u32, block: bool) -> io::Result<bool> {
-    let flags = libc::WEXITED | libc::WNOWAIT | if block { 0 } else { libc::WNOHANG };
+fn exited_unreaped(pid: u32) -> io::Result<()> {
+    let flags = libc::WEXITED | libc::WNOWAIT;
     loop {
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
         // SAFETY: info 可写，WNOWAIT 不回收子进程。
         if unsafe { libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), flags) } == 0 {
-            // SAFETY: waitid 成功；未观察到退出时 si_pid 为零。
-            return Ok(unsafe { info.assume_init_ref().si_pid() } != 0);
+            return Ok(());
         }
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {

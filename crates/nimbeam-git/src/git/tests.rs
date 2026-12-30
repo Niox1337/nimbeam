@@ -14,12 +14,12 @@ fn trust(git: &Git, root: &Path, fingerprint: u64) {
 
 pub(super) fn real_git() -> Option<Git> {
     static GIT: std::sync::OnceLock<Option<Git>> = std::sync::OnceLock::new();
-    let mut git = GIT.get_or_init(|| real_git_with(None)).clone()?;
+    let mut git = GIT.get_or_init(find_git).clone()?;
     git.trust = Arc::default();
     Some(git)
 }
 
-pub(super) fn real_git_with(program: Option<&str>) -> Option<Git> {
+fn find_git() -> Option<Git> {
     let mut vars: Vec<_> = std::env::vars_os().collect();
     for (k, v) in [
         ("GIT_AUTHOR_NAME", "t"),
@@ -32,7 +32,7 @@ pub(super) fn real_git_with(program: Option<&str>) -> Option<Git> {
     ] {
         vars.push((k.into(), v.into()));
     }
-    Git::find_with(&Shell::with_vars(vars), program).ok()
+    Git::find(&Shell::with_vars(vars)).ok()
 }
 
 pub(super) fn git_with_shell(shell: Shell) -> Option<Git> {
@@ -126,7 +126,11 @@ fn reading_scopes_one_by_one_finds_the_same_risks() {
                     echo \"error: unknown option \\`show-scope'\" >&2; exit 129\n  fi\ndone\n\
                     exec git \"$@\"\n";
         crate::test_util::write_script(&fake, body);
-        let old = Git::find_with(&git.shell, Some(&fake.to_string_lossy())).unwrap();
+        let old = Git {
+            program: fake,
+            trust: Arc::default(),
+            ..git.clone()
+        };
         let inspected = old.inspect(&root).unwrap();
         assert_eq!(inspected.items, expected.items);
         assert_eq!(inspected.fingerprint, expected.fingerprint);

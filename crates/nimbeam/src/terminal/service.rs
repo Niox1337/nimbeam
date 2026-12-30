@@ -184,7 +184,7 @@ fn tail(lines: &[Line]) -> String {
 #[test]
 fn a_restart_after_a_crash_never_runs_a_command_again() {
     let missing = PathBuf::from("/nimbeam-no-such-helper");
-    let mut terminals = Terminals::with_helper(missing, vec![], std::sync::Arc::new(|| ()));
+    let mut terminals = Terminals::with_helper(missing, std::sync::Arc::new(|| ()));
     let size = terminals.last_size;
     let tab = |id: u16, service: bool, ended| {
         let mut tab = super::TermTab::new(id, size);

@@ -142,11 +142,11 @@ pub fn contrast(a: Color, b: Color) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// 返回调整后的 `fg`：在 `bg` 上的对比度至少为 `min`。
-pub fn readable(fg: Color, bg: Color, min: f32) -> Color {
+/// 返回调整后的 `fg`：在 `bg` 上的对比度至少为 [`MINIMUM_CONTRAST`]。
+pub fn readable(fg: Color, bg: Color) -> Color {
     const WHITE: Color = Color::hex(0xFFFFFF);
     const BLACK: Color = Color::hex(0x000000);
-    if min <= 1.0 || fg == bg || contrast(fg, bg) >= min {
+    if fg == bg || contrast(fg, bg) >= MINIMUM_CONTRAST {
         return fg;
     }
     let lighter = luminance(fg) > luminance(bg);
@@ -155,11 +155,12 @@ pub fn readable(fg: Color, bg: Color, min: f32) -> Color {
     } else {
         (BLACK, WHITE)
     };
-    let toward = if contrast(near, bg) >= min || contrast(near, bg) >= contrast(far, bg) {
-        near
-    } else {
-        far
-    };
+    let toward =
+        if contrast(near, bg) >= MINIMUM_CONTRAST || contrast(near, bg) >= contrast(far, bg) {
+            near
+        } else {
+            far
+        };
     if toward == far {
         return far;
     }
@@ -168,7 +169,7 @@ pub fn readable(fg: Color, bg: Color, min: f32) -> Color {
     for _ in 0..12 {
         let mid = (lo + hi) / 2.0;
         let c = fg.mix(toward, mid);
-        if past(c) && contrast(c, bg) >= min {
+        if past(c) && contrast(c, bg) >= MINIMUM_CONTRAST {
             hi = mid;
         } else {
             lo = mid;

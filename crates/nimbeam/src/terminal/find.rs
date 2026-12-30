@@ -14,7 +14,6 @@ const FIND_REFRESH: Duration = Duration::from_millis(250);
 #[derive(Default)]
 pub struct TermFind {
     pub query: String,
-    pub case_sensitive: bool,
     pub focus_input: bool,
     pub tab: u16,
     chunks: Vec<(u64, Vec<(String, bool)>)>,
@@ -189,7 +188,7 @@ impl TermFind {
                 .map(|(line, wrapped)| (line.as_str(), *wrapped))
         };
 
-        let needle_lower = (!self.case_sensitive).then(|| self.query.to_lowercase());
+        let needle = self.query.to_lowercase();
         let mut found = Vec::new();
         let started = Instant::now();
         let mut joined = String::new();
@@ -217,7 +216,7 @@ impl TermFind {
                 let col = col_at(part, byte.saturating_sub(start));
                 Point { line, col }
             };
-            let hits = find_hits(&joined, &self.query, needle_lower.as_deref());
+            let hits = find_hits(&joined, &needle);
             found.extend(
                 hits.into_iter()
                     .rev()
@@ -271,55 +270,43 @@ impl TermFind {
     }
 }
 
-fn find_hits(haystack: &str, query: &str, needle_lower: Option<&str>) -> Vec<(usize, usize)> {
+fn find_hits(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
     let mut hits = Vec::new();
-    if let Some(needle) = needle_lower {
-        if needle.is_empty() {
+    if needle.is_empty() {
+        return hits;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle.as_bytes();
+        if h.len() < n.len() {
             return hits;
         }
-        if haystack.is_ascii() && needle.is_ascii() {
-            let h = haystack.as_bytes();
-            let n = needle.as_bytes();
-            if h.len() < n.len() {
-                return hits;
+        let mut i = 0;
+        while i + n.len() <= h.len() {
+            if h[i..i + n.len()].eq_ignore_ascii_case(n) {
+                hits.push((i, i + n.len()));
+                i += n.len();
+            } else {
+                i += 1;
             }
-            let mut i = 0;
-            while i + n.len() <= h.len() {
-                if h[i..i + n.len()].eq_ignore_ascii_case(n) {
-                    hits.push((i, i + n.len()));
-                    i += n.len();
-                } else {
-                    i += 1;
-                }
-            }
-            return hits;
-        }
-        let mut lower = String::with_capacity(haystack.len());
-        let mut map = Vec::with_capacity(haystack.len());
-        for (orig_idx, ch) in haystack.char_indices() {
-            for lc in ch.to_lowercase() {
-                let start = lower.len();
-                lower.push(lc);
-                map.resize(lower.len(), (orig_idx, orig_idx + ch.len_utf8()));
-                let _ = start;
-            }
-        }
-        let mut pos = 0;
-        while let Some(at) = lower[pos..].find(needle) {
-            let start = pos + at;
-            let end = start + needle.len();
-            if let (Some(&(a, _)), Some(&(_, b))) = (map.get(start), map.get(end - 1)) {
-                hits.push((a, b));
-            }
-            pos = end;
         }
         return hits;
     }
+    let mut lower = String::with_capacity(haystack.len());
+    let mut map = Vec::with_capacity(haystack.len());
+    for (orig_idx, ch) in haystack.char_indices() {
+        for lc in ch.to_lowercase() {
+            lower.push(lc);
+            map.resize(lower.len(), (orig_idx, orig_idx + ch.len_utf8()));
+        }
+    }
     let mut pos = 0;
-    while let Some(at) = haystack[pos..].find(query) {
+    while let Some(at) = lower[pos..].find(needle) {
         let start = pos + at;
-        let end = start + query.len();
-        hits.push((start, end));
+        let end = start + needle.len();
+        if let (Some(&(a, _)), Some(&(_, b))) = (map.get(start), map.get(end - 1)) {
+            hits.push((a, b));
+        }
         pos = end;
     }
     hits

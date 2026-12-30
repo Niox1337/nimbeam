@@ -383,7 +383,7 @@ enum DragMode {
     #[default]
     None,
     Select,
-    Mouse(u8),
+    Mouse(Button),
 }
 
 fn handle_pointer(
@@ -413,7 +413,7 @@ fn handle_pointer(
     if !reports_mouse
         && terminals.active_tab(conversation).is_some()
         && ui.context_menu(resp).children(|ui| {
-            let mut item = ui.menu_item("Copy terminal output");
+            let mut item = ui.menu_item(nimbeam_locale::t!("Copy terminal output"));
             if let Some(icon) = super::super::widgets::common_symbol("doc.on.doc") {
                 item = item.icon(icon);
             }
@@ -493,7 +493,7 @@ fn handle_pointer(
                     (x, y),
                     shift,
                 );
-                drag.mode = DragMode::Mouse(0);
+                drag.mode = DragMode::Mouse(Button::Left);
             } else {
                 start_selection(
                     terminals,
@@ -541,7 +541,7 @@ fn handle_pointer(
                 (x, y),
                 shift,
             );
-            drag.mode = DragMode::Mouse(1);
+            drag.mode = DragMode::Mouse(Button::Middle);
         }
     } else if resp.clicked()
         && resp.clicks() >= 2
@@ -579,12 +579,7 @@ fn handle_pointer(
                     }
                 }
             }
-            DragMode::Mouse(btn) => {
-                let button = match btn {
-                    1 => Button::Middle,
-                    2 => Button::Right,
-                    _ => Button::Left,
-                };
+            DragMode::Mouse(button) => {
                 let cell = terminals
                     .active_tab(conversation)
                     .and_then(|tab| geom.cell_at(tab, x, y));
@@ -630,12 +625,7 @@ fn handle_pointer(
 
     if released || middle_released {
         match drag.mode {
-            DragMode::Mouse(btn) => {
-                let button = match btn {
-                    1 => Button::Middle,
-                    2 => Button::Right,
-                    _ => Button::Left,
-                };
+            DragMode::Mouse(button) => {
                 if let Some((x, y)) = pointer {
                     report_mouse(
                         terminals,

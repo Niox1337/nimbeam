@@ -195,29 +195,6 @@ impl TermTab {
         (!uri.is_empty()).then_some(uri)
     }
 
-    /// 里面有程序在运行时返回它的名字：前台进程不是 shell 本身。
-    pub fn busy(&self) -> Option<&str> {
-        const SHELLS: &[&str] = &[
-            "zsh",
-            "bash",
-            "fish",
-            "sh",
-            "dash",
-            "ksh",
-            "tcsh",
-            "csh",
-            "nu",
-            "cmd.exe",
-            "powershell.exe",
-            "pwsh.exe",
-        ];
-        if matches!(self.ended, Some(TabEnd::Exited(_))) {
-            return None;
-        }
-        let process = self.process.trim_start_matches('-');
-        (!process.is_empty() && !SHELLS.contains(&process)).then_some(process)
-    }
-
     /// 标签上显示的名字：程序设的标题、前台进程名，都没有时是 "Terminal"。
     pub fn label(&self) -> &str {
         if let Some(service) = &self.service {
@@ -227,7 +204,7 @@ impl TermTab {
         } else if !self.process.is_empty() {
             &self.process
         } else {
-            "Terminal"
+            nimbeam_locale::t!("Terminal")
         }
     }
 
@@ -488,11 +465,11 @@ impl TermTab {
             }
             Unit::Line => (
                 Point {
-                    line: self.logical_rows(from.line).0,
+                    line: self.logical_rows(from.line, WRAP_ROWS).0,
                     col: 0,
                 },
                 Point {
-                    line: self.logical_rows(to.line).1,
+                    line: self.logical_rows(to.line, WRAP_ROWS).1,
                     col: usize::MAX,
                 },
             ),
@@ -666,14 +643,15 @@ impl TermTab {
         Some((from, to))
     }
 
-    pub fn logical_rows(&self, line: u64) -> (u64, u64) {
+    /// `line` 所在的软换行段落的首行和末行，向上、向下各最多查看 `cap` 行。
+    pub fn logical_rows(&self, line: u64, cap: u64) -> (u64, u64) {
         let wraps = |l: u64| self.line(l).is_some_and(|row| row.wrapped);
         let mut first = line;
-        while first > self.history.0 && line - first < WRAP_ROWS && wraps(first - 1) {
+        while first > self.history.0 && line - first < cap && wraps(first - 1) {
             first -= 1;
         }
         let mut last = line;
-        while last - line < WRAP_ROWS && wraps(last) && self.line(last + 1).is_some() {
+        while last - line < cap && wraps(last) && self.line(last + 1).is_some() {
             last += 1;
         }
         (first, last)
