@@ -1,6 +1,4 @@
-use super::{
-    Host, gate::open_gate, hang_up, host_of, hosts, is_remote, known, own_path, remote_folder,
-};
+use super::{Host, hang_up, host_of, hosts, is_remote, known, own_path, remote_folder};
 use crate::{
     Change, Comparison, Disk, FileJob, Folders, GitError, GitReply, GitWork, MergeResult,
     PullBranch, PullText, Sources, Untrusted,
@@ -107,15 +105,14 @@ pub(super) const PROXY_VARIABLE: &str = "NIMBEAM_PROXY";
 
 /// Lets a program on the host of the folder reach the network through the chosen proxy.
 pub(crate) fn with_proxy(folder: &str, exec: Exec) -> Exec {
-    match host_of(folder).and_then(|target| Some((known(&target)?, target))) {
-        Some((host, target)) => proxied(&target, &host, exec),
+    match host_of(folder).and_then(|target| known(&target)) {
+        Some(host) => proxied(&host, exec),
         None => exec,
     }
 }
 
-fn proxied(target: &Target, host: &Host, mut exec: Exec) -> Exec {
-    let gate = || host.gate.get_or_init(|| open_gate(target).ok()).clone();
-    match host_proxy(host.proxy, gate) {
+fn proxied(host: &Host, mut exec: Exec) -> Exec {
+    match host_proxy(host.proxy, || Some(host.gate.as_ref()?.proxy())) {
         HostProxy::Own => exec,
         HostProxy::Off => exec.env(PROXY_VARIABLE, PROXY_OFF),
         HostProxy::Carried(variables) => {
@@ -173,7 +170,7 @@ pub(super) fn ask<R: DeserializeOwned>(
     );
     let mut exec = program(host, login, "call").keep_stdin();
     if login || matches!(call, Call::Git(_)) {
-        exec = proxied(target, host, exec)
+        exec = proxied(host, exec)
     }
     let mut running = remote::spawn(&root, &exec)?;
     // Dropping the input closes it.

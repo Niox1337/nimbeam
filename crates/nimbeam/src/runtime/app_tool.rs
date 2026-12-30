@@ -10,7 +10,7 @@ use crate::{
 };
 use nimbeam_core::{
     AppAction, Ask, Cue, Member, Mode, NewThread, News, Prompt, Seat, ServiceCall, Setup, Thread,
-    Trigger, bundle, local_file, media,
+    Trigger, bundle, is_remote, local_file, media, shown_folder,
 };
 use nimbeam_link::Outcome;
 use nimbeam_locale::t;
@@ -50,7 +50,7 @@ pub(super) fn approval(
         }
         AppAction::Read(id) => {
             let t = &s.stage.threads[place(s, *id)?];
-            let detail = format!("{}\n{}", t.title, t.home());
+            let detail = format!("{}\n{}", t.title, shown_folder(t.home()));
             (t.home() != own.home()).then(|| ask(t!("Read thread"), detail, Mode::Ask))
         }
         AppAction::New(new) => {
@@ -97,7 +97,7 @@ fn about(s: &State, setup: &Setup) -> String {
         run,
     ];
     let words: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
-    format!("{}\n{}", words.join(", "), setup.folder)
+    format!("{}\n{}", words.join(", "), shown_folder(&setup.folder))
 }
 
 /// The setup of a new thread, which has the permissions of the run that asks for it.
@@ -257,7 +257,12 @@ fn show(s: &mut State, dir: &str, own: u64, action: AppAction) -> Result<String,
         }
         AppAction::File(path) => {
             let folder = &s.stage.threads[place(s, own)?].folder;
-            let file = local_file(folder, &path);
+            // A folder on a host is only read when the file opens.
+            let file = if is_remote(folder) {
+                Some(path.clone())
+            } else {
+                local_file(folder, &path)
+            };
             let file = file.ok_or_else(|| format!("There is no file {path} in this project."))?;
             if viewable(&file) || bundle(&file) || media(&path).is_some() {
                 return Err("Only text can be shown. Link this file in your reply.".into());

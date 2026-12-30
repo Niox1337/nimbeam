@@ -74,6 +74,14 @@ fn a_read_only_turn_may_ask_and_read_settings_but_not_start_a_service() {
 }
 
 #[test]
+fn an_agent_on_a_host_never_operates_the_apps_of_this_computer() {
+    let mut services = Services::start("nimbeam".into(), Arc::new(|| ())).unwrap();
+    services.computer = true;
+    let host = remote_folder(&ssh_target("dev@box").unwrap(), "/work");
+    assert!(services.operates("/work") && !services.operates(&host));
+}
+
+#[test]
 fn an_action_in_the_app_needs_its_fields() {
     let parse = |value: Value| parse_app(&value);
     let sent = AppAction::Send(7, "Go on".into());

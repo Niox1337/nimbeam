@@ -13,7 +13,7 @@ Open **Settings → About → config.json** to edit the file or reveal it in Fin
 }
 ```
 
-You can also ask an agent to change settings or build a workflow. Nimbeam shows you each change first. This does not work in folders on a host.
+You can also ask an agent to change settings or build a workflow. Nimbeam shows you each change first.
 
 The file lives in Nimbeam’s data folder. Set `NIMBEAM_HOME` to choose another location.
 

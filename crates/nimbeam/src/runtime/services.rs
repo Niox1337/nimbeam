@@ -11,7 +11,8 @@ use crate::{
 };
 use nimbeam_core::{
     Ask, Event, LANGUAGES, Mode, ProjectCommand, Seat, ServiceAction, ServiceCall, Settings,
-    explain_settings, known_id, propose_settings, read_language, still_fits,
+    explain_settings, is_remote, known_id, propose_settings, read_language, shown_folder,
+    still_fits,
 };
 use nimbeam_locale::{mark, t};
 use std::{
@@ -183,7 +184,10 @@ impl ServiceWork {
                 let at = s.stage.find(seat.thread);
                 let mut detail = command.clone();
                 if at.is_none_or(|at| s.stage.threads[at].folder != call.folder) {
-                    detail.push_str(&format!("\n\n{}", t!("In {folder}", folder = call.folder)))
+                    detail.push_str(&format!(
+                        "\n\n{}",
+                        t!("In {folder}", folder = shown_folder(&call.folder))
+                    ))
                 }
                 let ask = Ask {
                     tool: mark!("Background service").into(),
@@ -347,7 +351,7 @@ impl ServiceWork {
             return call.reply("The conversation is closed.", true);
         };
         let folder = call.folder.clone();
-        if !Path::new(&folder).is_dir() {
+        if !is_remote(&folder) && !Path::new(&folder).is_dir() {
             let text = format!("Nothing was started. The folder {folder} no longer exists.");
             return call.reply(&text, true);
         }

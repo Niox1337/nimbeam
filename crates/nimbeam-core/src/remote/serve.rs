@@ -21,7 +21,6 @@ use std::{
     io::{self, Read, Write},
     path::Path,
     process::Command,
-    sync::OnceLock,
     time::Duration,
 };
 
@@ -96,6 +95,10 @@ pub fn serve() -> io::Result<i32> {
             let p: Prepare = header()?;
             let mut command = setup_command(&p.command, &p.copy, &p.origin);
             wait(&mut command, None)
+        }
+        Some(crate::SERVICE_ARG) => {
+            crate::serve_tool()?;
+            Ok(0)
         }
         Some("gate") => {
             keep_gate()?;
@@ -245,12 +248,13 @@ fn describe(names: &[String]) -> io::Result<Host> {
     });
     Ok(Host {
         home: home_dir().unwrap_or_default(),
+        program: std::env::current_exe()?.to_string_lossy().into_owned(),
         data,
         proxy: has_proxy(&variables),
         variables,
         agents,
         ready: false,
-        gate: OnceLock::new(),
+        gate: None,
     })
 }
 

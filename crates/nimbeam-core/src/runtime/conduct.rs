@@ -105,7 +105,7 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             continue;
         }
         g.equip(i, &mut job);
-        if !job.compact && !remote::is_remote(&job.folder) {
+        if !job.compact {
             let services = g.services.as_mut();
             job.services = services.and_then(|s| s.admit(seat, job.mode, &job.folder));
         }

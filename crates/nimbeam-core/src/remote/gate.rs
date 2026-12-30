@@ -1,4 +1,4 @@
-//! Lets programs on a host use the proxy of this computer.
+//! Lets programs on a host reach the proxy of this computer and the tools of Nimbeam.
 //!
 //! Programs connect to a port of the host. For each of them the host sends a byte, and this
 //! computer answers with a connection to a second port. The two are then joined.
@@ -27,7 +27,23 @@ use winc_backend::{
 const KEY_BYTES: usize = 64;
 
 /// The key and the two ports of a gate.
-type Gate = (String, [u8; 4]);
+#[derive(Clone, Debug)]
+pub(super) struct Gate {
+    key: String,
+    ports: [u8; 4],
+}
+
+impl Gate {
+    /// The port on the host for the programs there.
+    pub(super) fn programs(&self) -> u16 {
+        port(&self.ports)
+    }
+
+    /// The address of the proxy for programs there.
+    pub(super) fn proxy(&self) -> String {
+        bridge_address(self.programs(), &self.key)
+    }
+}
 
 /// The last gate of each host. A program that still runs there knows its address.
 static GATES: Mutex<Option<HashMap<Target, Gate>>> = Mutex::new(None);
@@ -111,12 +127,26 @@ fn join_answers(answers: &TcpListener, waiting: Receiver<TcpStream>, key: [u8; K
     })
 }
 
-/// Starts the side of the host. Returns the address of the proxy for programs there.
-pub(super) fn open_gate(target: &Target) -> io::Result<String> {
+/// Passes a program on the host on to what it asks for. A call of a tool is a JSON object and shows
+/// the token of its run, everything else is for the proxy.
+fn serve(program: TcpStream, key: &str) {
+    let _ = program.set_read_timeout(Some(Duration::from_secs(60)));
+    let mut first = [0];
+    if matches!(program.peek(&mut first), Ok(1)) && first == *b"{" {
+        if let Ok(calls) = crate::services::open_call() {
+            let _ = join(program, calls);
+        }
+    } else {
+        bridge(program, key)
+    }
+}
+
+/// Starts the side of the host.
+pub(super) fn open_gate(target: &Target) -> io::Result<Gate> {
     let gates = || GATES.lock().unwrap_or_else(PoisonError::into_inner);
     let before = gates().as_ref().and_then(|all| all.get(target).cloned());
     let (key, wanted) = match before.clone() {
-        Some(gate) => gate,
+        Some(gate) => (gate.key, gate.ports),
         None => (random_key()?, [0; 4]),
     };
     let root = winc_backend::virtual_path(target, b"/");
@@ -131,10 +161,15 @@ pub(super) fn open_gate(target: &Target) -> io::Result<String> {
         gates().as_mut().and_then(|all| all.remove(target));
         return open_gate(target);
     }
-    let gate = (key.clone(), ports);
-    gates().get_or_insert_default().insert(target.clone(), gate);
+    let gate = Gate {
+        key: key.clone(),
+        ports,
+    };
+    let mut all = gates();
+    all.get_or_insert_default()
+        .insert(target.clone(), gate.clone());
+    drop(all);
     let answers = port(&ports[2..]);
-    let address = bridge_address(port(&ports), &key);
     let target = target.clone();
     thread::Builder::new().spawn(move || {
         // The host stops once its input is dropped.
@@ -146,12 +181,12 @@ pub(super) fn open_gate(target: &Target) -> io::Result<String> {
                 if let Ok(mut program) = remote::open_port(&target, answers)
                     && program.write_all(key.as_bytes()).is_ok()
                 {
-                    bridge(program, &key)
+                    serve(program, &key)
                 }
             });
         }
     })?;
-    Ok(address)
+    Ok(gate)
 }
 
 #[cfg(test)]

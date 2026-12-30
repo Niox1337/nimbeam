@@ -93,6 +93,11 @@ pub fn explain_settings(
     };
     let rules = if topic == LANGUAGES { "" } else { RULES };
     let mut out = format!("{rules}\n\n{}\nNow: {now}", section.unwrap_or_default());
+    if is_remote(folder) {
+        out.push_str(&format!(
+            "\nYou work on a host. Paths here are of the user's computer, which names your folder {folder}."
+        ))
+    }
     if topic == "agents" {
         out.push_str(&format!("\nKnown: {}", ENSEMBLE.map(agent_name).join(", ")));
         for added in &s.custom_agents {

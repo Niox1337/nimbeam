@@ -149,6 +149,11 @@ pub(super) fn start(
             variables.push(("BASH_MAX_TIMEOUT_MS".into(), "7200000".into()));
         }
     }
+    if let Some(link) = &job.services
+        && matches!(seat.agent, Agent::Claude | Agent::Pi)
+    {
+        variables.push((crate::services::SERVICE_VAR.into(), link.address.clone()));
+    }
     let folder = job.folder.clone();
     job.folder = remote::own_path(&folder).into_owned();
     let far = remote::is_remote(&folder);
@@ -192,11 +197,6 @@ pub(super) fn start(
         check_folder(seat.agent, &job.folder)?;
         let mut cmd = member_command(seat.member(), args, &job.folder)?;
         cmd.envs(variables);
-        if let Some(link) = &job.services
-            && matches!(seat.agent, Agent::Claude | Agent::Pi)
-        {
-            cmd.env(crate::services::SERVICE_VAR, &link.address);
-        }
         // A process that rests in a copy would keep its folder from being removed.
         if !in_copy(&job.folder) {
             key = command_key(&cmd)

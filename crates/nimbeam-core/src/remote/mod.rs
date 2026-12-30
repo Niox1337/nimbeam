@@ -19,12 +19,14 @@ pub use connect::*;
 pub use held::{end_with_connection, parted_hosts};
 pub use serve::serve;
 
+use gate::Gate;
+
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 pub use winc_backend::Target;
 use winc_backend::{
@@ -39,6 +41,8 @@ pub struct Host {
     pub home: String,
     /// The folder for the data of Nimbeam.
     data: String,
+    /// The program of Nimbeam there.
+    program: String,
     /// The variables of the login shell that Nimbeam needs itself.
     variables: Vec<(String, String)>,
     agents: Vec<String>,
@@ -47,9 +51,9 @@ pub struct Host {
     /// Whether this belongs to the present connection.
     #[serde(skip)]
     ready: bool,
-    /// The address on the host of the proxy of this computer, once it was needed.
+    /// The way back to this computer, for the proxy and the tools of agents.
     #[serde(skip)]
-    gate: OnceLock<Option<String>>,
+    gate: Option<Gate>,
 }
 
 static HOSTS: Mutex<Option<HashMap<Target, Arc<Host>>>> = Mutex::new(None);
@@ -134,6 +138,13 @@ pub(crate) fn variable(folder: &str, name: &str) -> Option<String> {
     let host = known(&target)?;
     let found = host.variables.iter().find(|(known, _)| known == name);
     found.map(|(_, value)| value.clone())
+}
+
+/// The program on the host of the folder that offers the tools of Nimbeam there, and the port on
+/// which it reaches this computer.
+pub(crate) fn tool_place(folder: &str) -> Option<(String, u16)> {
+    let host = known(&host_of(folder)?)?;
+    Some((host.program.clone(), host.gate.as_ref()?.programs()))
 }
 
 /// Whether a program can be started on the computer that holds the folder.

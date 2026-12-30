@@ -3,6 +3,7 @@ use super::{
     askpass::{Listener, SshQuestion},
     call::{Call, ask},
     forget,
+    gate::open_gate,
     held::{CONNECTED, await_stops, kept, owner},
     hosts, sentence,
 };
@@ -157,6 +158,7 @@ fn connect(
     forget(target);
     remote::register(target.clone(), connection);
     send(DialEvent::Stage(mark!("Reading the environment")));
+    let gate = open_gate(target).ok();
     loop {
         let told = kept();
         let call = Call::Host {
@@ -169,6 +171,7 @@ fn connect(
             e.to_string()
         })?;
         host.ready = true;
+        host.gate.clone_from(&gate);
         let mut hosts = hosts();
         let now = kept();
         // The host has to end an agent that was stopped in the meantime.

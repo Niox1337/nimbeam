@@ -121,7 +121,10 @@ enum ResultItem {
 pub struct Task {
     worker: Worker<ResultItem>,
     branch: Option<u64>,
+    /// The user has left the thread.
     obsolete: bool,
+    /// The folder has been read again since.
+    outdated: bool,
 }
 fn enqueue(
     next: &mut Vec<Task>,
@@ -134,6 +137,7 @@ fn enqueue(
             worker,
             branch,
             obsolete: false,
+            outdated: false,
         });
         true
     } else {
@@ -143,8 +147,9 @@ fn enqueue(
 pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
     use ResultItem::*;
     running.retain_mut(|t| {
-        if t.branch.is_some() && (t.branch != s.current || s.reading.refresh) {
-            t.obsolete = true
+        if t.branch.is_some() {
+            t.obsolete |= t.branch != s.current;
+            t.outdated |= s.reading.refresh
         }
         let result = match t.worker.result() {
             Ok(r) => r,
@@ -155,6 +160,7 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             return false;
         }
         match result {
+            Branch(_) | Indexed(_) if t.outdated => {}
             Branch(name) => s.reading.branch = name,
             Notice(message) => s.notice = message.into(),
             Opened(file) => {

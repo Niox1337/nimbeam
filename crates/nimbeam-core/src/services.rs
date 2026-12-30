@@ -13,7 +13,7 @@ use std::{
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -26,6 +26,14 @@ const SERVICE: &str = "service";
 const ASK: &str = "ask";
 const CALL_BYTES: u64 = 65_536;
 const PROGRESS: Duration = Duration::from_secs(10);
+
+/// The port on this computer that takes the calls.
+static PORT: AtomicU16 = AtomicU16::new(0);
+
+/// Connects a program on a host with the calls of this computer.
+pub(crate) fn open_call() -> io::Result<TcpStream> {
+    TcpStream::connect((Ipv4Addr::LOCALHOST, PORT.load(Ordering::Relaxed)))
+}
 
 /// How one run reaches its tools. The address holds the port and the token of the run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,6 +344,7 @@ impl Services {
     pub fn start(program: String, notify: Arc<dyn Fn() + Send + Sync>) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
+        PORT.store(port, Ordering::Relaxed);
         let (tx, calls) = mpsc::channel();
         thread::Builder::new().spawn(move || {
             for stream in listener.incoming() {
@@ -357,16 +366,26 @@ impl Services {
     }
 
     pub(crate) fn admit(&mut self, seat: Seat, mode: Mode, folder: &str) -> Option<ServiceLink> {
-        let tools = offered(seat, mode, self.computer);
+        let tools = offered(seat, mode, self.operates(folder));
+        let (program, port) = if remote::is_remote(folder) {
+            remote::tool_place(folder)?
+        } else {
+            (self.program.clone(), self.port)
+        };
         let token = crate::random_key().ok()?;
-        let address = format!("{}:{token}", self.port);
+        let address = format!("{port}:{token}");
         self.dismiss(seat);
         self.runs.push((seat, mode, token, folder.into()));
         Some(ServiceLink {
-            program: self.program.clone(),
+            program,
             address,
             tools,
         })
+    }
+
+    /// Whether an agent in this folder may operate applications. One on a host never may.
+    pub(crate) fn operates(&self, folder: &str) -> bool {
+        self.computer && !remote::is_remote(folder)
     }
 
     pub(crate) fn dismiss(&mut self, seat: Seat) {
@@ -382,7 +401,7 @@ impl Services {
             };
             let (seat, mode) = (run.0, run.1);
             call.folder.clone_from(&run.3);
-            if !offered(seat, mode, self.computer).contains(&call.tool.as_str()) {
+            if !offered(seat, mode, self.operates(&call.folder)).contains(&call.tool.as_str()) {
                 call.reply("This tool is not available.", true);
                 continue;
             }
