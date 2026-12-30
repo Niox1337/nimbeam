@@ -1,20 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0.88" y2="1">
-      <stop stop-color="#4686fa"/>
-      <stop offset="1" stop-color="#3949cd"/>
+    <path id="tile" d="M373 100H651C738.52778 100 778 100 820 121C856 139 885 168 903 204C924 246 924 285.47222 924 373V651C924 738.52778 924 778 903 820C885 856 856 885 820 903C778 924 738.52778 924 651 924H373C285.47222 924 246 924 204 903C168 885 139 856 121 820C100 778 100 738.52778 100 651V373C100 285.47222 100 246 121 204C139 168 168 139 204 121C246 100 285.47222 100 373 100Z"/>
+    <path id="mark" d="M309.87 437L324.98 295.72A74 74 0 0 1 464.75 270.50L586.08 513.16A21 21 0 0 0 625.80 505.40L637.9 350.27C638.82 338.45 639.75 326.64 643.86 314.83A116 72 -26 1 1 778.74 371.59C774.5 373.6 753.02 383.6 742 404C731.67 423.14 728.17 455.82 714.13 587L699.02 728.28A74 74 0 0 1 559.25 753.50L437.92 510.84A21 21 0 0 0 398.20 518.60L386.10 673.73C385.18 685.55 384.25 697.36 380.14 709.17A116 72 -26 1 1 245.26 652.41C249.50 650.40 270.98 640.40 282 620C292.33 600.86 295.83 568.18 309.87 437Z"/>
+    <path id="note" d="M398.20 518.60C409.09 379.02 425.51 321.59 478.50 298L538.50 238V120H100V900H384.20Z"/>
+    <clipPath id="frame"><use xlink:href="#tile"/></clipPath>
+    <clipPath id="shape"><use xlink:href="#mark"/></clipPath>
+    <linearGradient id="black" gradientUnits="userSpaceOnUse" x1="677" y1="206" x2="347" y2="818">
+      <stop offset="0" stop-color="#17191c"/>
+      <stop offset="1" stop-color="#0d0e10"/>
     </linearGradient>
-    <linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="316" y1="651" x2="708" y2="373">
-      <stop stop-color="#fff"/>
-      <stop offset="1" stop-color="#a4ffeb"/>
+    <radialGradient id="haze" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(574 423) rotate(-30) scale(528 380)">
+      <stop offset="0" stop-color="#b7d6f3" stop-opacity=".142"/>
+      <stop offset=".17" stop-color="#b7d6f3" stop-opacity=".134"/>
+      <stop offset=".4" stop-color="#b7d6f3" stop-opacity=".1"/>
+      <stop offset=".68" stop-color="#b7d6f3" stop-opacity=".042"/>
+      <stop offset=".87" stop-color="#b7d6f3" stop-opacity=".008"/>
+      <stop offset="1" stop-color="#b7d6f3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="420" y1="290" x2="604" y2="734">
+      <stop offset="0" stop-color="#8495a9"/>
+      <stop offset=".32" stop-color="#9fafc1"/>
+      <stop offset=".58" stop-color="#adbbcb"/>
+      <stop offset="1" stop-color="#7f90a5"/>
     </linearGradient>
+    <linearGradient id="left" gradientUnits="userSpaceOnUse" x1="420" y1="215" x2="250" y2="800">
+      <stop offset="0" stop-color="#e4e8ee"/>
+      <stop offset=".4" stop-color="#e0e5eb"/>
+      <stop offset="1" stop-color="#c9d2dd"/>
+    </linearGradient>
+    <linearGradient id="right" gradientUnits="userSpaceOnUse" x1="420" y1="215" x2="250" y2="800">
+      <stop offset="0" stop-color="#c7d1dd"/>
+      <stop offset=".35" stop-color="#d5dde6"/>
+      <stop offset="1" stop-color="#e4e8ee"/>
+    </linearGradient>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="300" x2="0" y2="520">
+      <stop offset="0" stop-color="#1b2738" stop-opacity="0"/>
+      <stop offset=".3" stop-color="#1b2738" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#1b2738" stop-opacity=".42"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <use id="shadow" xlink:href="#note" transform="translate(7 2)" fill="url(#fade)" filter="url(#soft)"/>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
-  <path fill="url(#beam)" d="
-    M320 324 Q320 280 364 280 H391 Q418 280 433 304
-    L616 596 V376 C616 306 681 252 756 252
-    C862 252 843 412 704 412 V700
-    Q704 744 660 744 H633 Q606 744 591 720
-    L408 428 V648 C408 718 343 772 268 772
-    C162 772 181 612 320 612 Z"/>
+  <g clip-path="url(#frame)">
+    <use xlink:href="#tile" fill="url(#black)"/>
+    <use xlink:href="#tile" fill="url(#haze)"/>
+    <use xlink:href="#tile" fill="none" stroke="#545b64" stroke-width="5"/>
+  </g>
+  <g transform="translate(512 512) scale(0.74) translate(-512 -512)" clip-path="url(#shape)">
+    <use xlink:href="#mark" fill="url(#beam)"/>
+    <use xlink:href="#shadow"/>
+    <use xlink:href="#shadow" transform="rotate(180 512 512)"/>
+    <use xlink:href="#note" fill="url(#left)"/>
+    <use xlink:href="#note" transform="rotate(180 512 512)" fill="url(#right)"/>
+  </g>
 </svg>
