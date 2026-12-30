@@ -1,5 +1,6 @@
 use super::stage::queue;
 use crate::*;
+use nimbeam_locale::mark;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RunMark {
@@ -56,7 +57,11 @@ impl Stage {
         };
         self.threads[i].phase = phase;
         queue(self, i, &text);
-        self.threads[i].push(EntryKind::Step, agent, "Continued after interruption");
+        self.threads[i].push(
+            EntryKind::Step,
+            agent,
+            mark!("Continued after interruption"),
+        );
         true
     }
 }

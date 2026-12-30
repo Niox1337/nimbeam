@@ -1,5 +1,7 @@
 use crate::*;
+use nimbeam_locale::{mark, t, tr};
 use serde_json::Value;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub struct Category {
@@ -118,15 +120,24 @@ fn eq_fold(a: &str, b: &str) -> bool {
 fn agy_group(model: &str) -> &'static str {
     let family = model.to_ascii_lowercase();
     if family.contains("gemini") {
-        "Gemini Models"
+        mark!("Gemini Models")
     } else if family.contains("claude") || family.contains("gpt") {
-        "Claude and GPT models"
+        mark!("Claude and GPT models")
     } else {
         ""
     }
 }
 
 impl Limit {
+    /// The name as the user reads it.
+    pub fn label(&self) -> Cow<'_, str> {
+        let minutes = self.name.strip_suffix(" min");
+        match minutes.and_then(|n| n.parse::<u64>().ok()) {
+            Some(n) => t!("{n} min", n).into(),
+            None => tr(&self.name).into(),
+        }
+    }
+
     pub(super) fn applies(&self, model: &str) -> bool {
         if !self.scope.is_empty() || !self.model.is_empty() {
             if model.is_empty() {
@@ -235,8 +246,8 @@ pub(crate) fn claude_usage(v: &Value) -> Option<Reading> {
     }
     for l in rows(list) {
         let mut name = match text_at(l, "kind") {
-            "session" => "5 hours",
-            "weekly_all" => "Week",
+            "session" => mark!("5 hours"),
+            "weekly_all" => mark!("Week"),
             kind => kind,
         };
         let model = &l["scope"]["model"];
@@ -256,6 +267,17 @@ pub(crate) fn claude_usage(v: &Value) -> Option<Reading> {
     }
     Some(r)
 }
+
+/// What Claude names the parts of a context.
+pub const CONTEXT_PARTS: [&str; 7] = [
+    mark!("System prompt"),
+    mark!("System tools"),
+    mark!("MCP tools"),
+    mark!("Custom agents"),
+    mark!("Memory files"),
+    mark!("Skills"),
+    mark!("Messages"),
+];
 
 pub(crate) fn claude_context(v: &Value) -> Option<Reading> {
     let mut c = Context {
@@ -289,7 +311,7 @@ pub(crate) fn claude_context(v: &Value) -> Option<Reading> {
             .fold(c.used, |n, item| n.saturating_sub(item.tokens));
         if rest > 0 {
             c.categories.push(Category {
-                name: "Other".into(),
+                name: mark!("Other").into(),
                 tokens: rest,
             })
         }
@@ -305,8 +327,8 @@ pub(crate) fn claude_rate(v: &Value) -> Option<Reading> {
     let info = v.get("rate_limit_info")?;
     let kind = text_at(info, "rateLimitType");
     let name = match kind {
-        "five_hour" => "5 hours",
-        "seven_day" => "Week",
+        "five_hour" => mark!("5 hours"),
+        "seven_day" => mark!("Week"),
         "seven_day_opus" => "Opus",
         "seven_day_sonnet" => "Sonnet",
         "" => return None,
@@ -455,8 +477,8 @@ pub(crate) fn agy_usage(text: &str) -> Option<Reading> {
             continue;
         };
         let name = match name {
-            "Weekly Limit Remaining" => "Week",
-            "Five Hour Limit Remaining" => "5 hours",
+            "Weekly Limit Remaining" => mark!("Week"),
+            "Five Hour Limit Remaining" => mark!("5 hours"),
             _ => name,
         };
         r.limits.push(Limit {

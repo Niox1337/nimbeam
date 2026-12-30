@@ -168,6 +168,9 @@ fn only_a_commit_starts_the_programs_of_a_repository() -> Result {
     git(&dir, &["config", "diff.submodule", "diff"])?;
     git(&sub, &["config", "core.fsmonitor", &program])?;
     git(&sub, &["config", "diff.external", &program])?;
+    git(&sub, &["config", "filter.x.clean", &program])?;
+    fs::write(format!("{sub}/.gitattributes"), "* filter=x\n")?;
+    let branch = git(&dir, &["symbolic-ref", "HEAD"])?;
     fs::write(format!("{dir}/.gitattributes"), "* filter=x=y\n")?;
     fs::write(format!("{dir}/a"), "b")?;
     fs::write(format!("{sub}/a"), "b")?;
@@ -177,6 +180,7 @@ fn only_a_commit_starts_the_programs_of_a_repository() -> Result {
             repo.load_change(&report.comparison, file)?;
         }
         assert!(matches!(repo.compare(7, 1, None, 0)?, GitReply::Compared(p) if p.count == 2));
+        assert!(repo.clean(branch.trim(), false).is_err());
         Ok(())
     };
     look()?;

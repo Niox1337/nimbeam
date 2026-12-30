@@ -16,7 +16,7 @@ pub fn continuation_ready(s: &mut State, i: usize, k: usize, due: u64) -> bool {
     if !s.stage.can_run(m) {
         s.guard.checks.remove(&t.id);
         s.stage.threads[i].cues[k].trigger = Trigger::Waiting;
-        s.notice = "The cued agent is unavailable.".into();
+        s.notice = t!("The cued agent is unavailable.").into();
         return false;
     }
     if !m.can_read() {
@@ -48,6 +48,6 @@ pub fn continuation_ready(s: &mut State, i: usize, k: usize, due: u64) -> bool {
         }
     }
     s.stage.threads[i].cues[k].trigger = Trigger::Waiting;
-    s.notice = "Could not confirm the limit reset. The cue is still waiting.".into();
+    s.notice = t!("Could not confirm the limit reset. The cue is still waiting.").into();
     false
 }

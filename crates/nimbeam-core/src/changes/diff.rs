@@ -1,3 +1,4 @@
+use nimbeam_locale::mark;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -37,7 +38,7 @@ pub struct Change {
     pub(super) fingerprint: String,
 }
 
-fn boundary(bytes: &[u8], marker: &[u8]) -> usize {
+pub(super) fn boundary(bytes: &[u8], marker: &[u8]) -> usize {
     bytes
         .windows(marker.len())
         .position(|w| w == marker)
@@ -134,7 +135,7 @@ fn read_header(bytes: &[u8]) -> Change {
                 return c;
             }
         } else if line.starts_with("Binary files ") {
-            add_line(&mut c, LineKind::Place, "Binary file");
+            add_line(&mut c, LineKind::Place, mark!("Binary file"));
         }
     }
     c

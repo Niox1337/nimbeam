@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -231,7 +232,7 @@ fn claude_found(m: Member, path: &Path) -> Option<Conversation> {
     let title = [custom, written, headline(&first, 60)]
         .into_iter()
         .find(|t| !t.is_empty())
-        .unwrap_or_else(|| "Untitled".into());
+        .unwrap_or_else(|| t!("Untitled").into());
     Some(Conversation {
         member: m,
         session: file_stem(path).into(),
@@ -321,7 +322,7 @@ fn codex_found(m: Member, path: &Path, names: &HashMap<String, String>) -> Optio
         session: session.into(),
         title: title
             .or_else(|| Some(headline(&first, 60)).filter(|t| !t.is_empty()))
-            .unwrap_or_else(|| "Untitled".into()),
+            .unwrap_or_else(|| t!("Untitled").into()),
         folder: folder.into(),
         at_ms: modified_ms(path)?,
         path: path.into(),
@@ -423,7 +424,10 @@ fn claude_prompt(v: &Value) -> String {
 /// Builds a thread from a stored session. Also returns whether its oldest part was left out.
 pub fn import_conversation(c: &Conversation) -> Result<(Thread, bool), String> {
     if !Path::new(&c.folder).is_dir() {
-        return Err(format!("The folder {} no longer exists.", c.folder));
+        return Err(t!(
+            "The folder {folder} no longer exists.",
+            folder = c.folder
+        ));
     }
     let seat = Seat {
         agent: c.member.agent,
@@ -446,12 +450,12 @@ pub fn import_conversation(c: &Conversation) -> Result<(Thread, bool), String> {
     } else {
         read_codex(&c.path, &mut told)
     };
-    read.map_err(|e| format!("Could not read this conversation. {e}"))?;
+    read.map_err(|e| t!("Could not read this conversation. {e}", e))?;
     told.settle();
     told.shorten(1);
     let mut t = told.stage.threads.remove(0);
     if !t.entries.iter().any(|e| e.kind == EntryKind::Prompt) {
-        return Err("This conversation has no messages that can be read.".into());
+        return Err(t!("This conversation has no messages that can be read.").into());
     }
     t.remember(seat.agent, &c.session, seat.account);
     t.mark_seen(seat.agent, seat.account);

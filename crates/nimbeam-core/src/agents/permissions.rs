@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -14,10 +15,10 @@ pub(crate) fn claude_confirmation(offered: &Value, scope: &str) -> String {
         return String::new();
     }
     match destination {
-        "localSettings" => format!("Always allow {scope} in this project"),
-        "projectSettings" => format!("Always allow {scope} in project settings"),
-        "userSettings" => format!("Always allow {scope} across projects"),
-        "session" => format!("Allow {scope} for this session"),
+        "localSettings" => t!("Always allow {scope} in this project", scope),
+        "projectSettings" => t!("Always allow {scope} in project settings", scope),
+        "userSettings" => t!("Always allow {scope} across projects", scope),
+        "session" => t!("Allow {scope} for this session", scope),
         _ => String::new(),
     }
 }
@@ -71,8 +72,8 @@ fn acp_permits(options: &Value) -> Vec<Permit> {
 /// The name of an option, which always says when the answer lasts.
 fn permit_name(kind: &str, name: &str) -> String {
     let lasting = match kind {
-        "allow_always" => "Always allow",
-        "reject_always" => "Always deny",
+        "allow_always" => t!("Always allow"),
+        "reject_always" => t!("Always deny"),
         _ => return name.into(),
     };
     match name.to_ascii_lowercase().as_str() {
@@ -112,12 +113,12 @@ pub(crate) fn acp_step(call: &Value) -> String {
         return step;
     }
     let verb = match text_at(call, "kind") {
-        "execute" => "Run",
-        "edit" => "Edit",
-        "read" => "Read",
-        "search" => "Search",
-        "fetch" => "Fetch",
-        _ => "Tool",
+        "execute" => mark!("Run"),
+        "edit" => mark!("Edit"),
+        "read" => mark!("Read"),
+        "search" => mark!("Search"),
+        "fetch" => mark!("Fetch"),
+        _ => mark!("Tool"),
     };
     let target = acp_target(call);
     // Titles often begin with the same verb.
@@ -143,9 +144,9 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
     let answers = answers.filter(|o| !text_at(o, "optionId").is_empty());
     if job.mode == Mode::Bypass || answers.count() == 0 {
         let action = if acp_option(options, "allow_once").is_some() {
-            "Allowed once"
+            mark!("Allowed once")
         } else {
-            "Cancelled"
+            mark!("Cancelled")
         };
         out.push(Event::Step(format!("{action}  {}", acp_step(&call))));
         return Event::Send(acp_outcome(&id, options, Answer::Allow));
@@ -161,15 +162,15 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
         return Event::Send(acp_outcome(&id, options, Answer::Deny));
     }
     let mut tool = match kind {
-        "execute" => "Shell",
-        "edit" => "File edit",
+        "execute" => mark!("Shell"),
+        "edit" => mark!("File edit"),
         _ => text_at(&call, "name"),
     };
     if tool.is_empty() {
         tool = text_at(&call, "title")
     }
     if tool.is_empty() {
-        tool = if kind.is_empty() { "Tool" } else { kind }
+        tool = if kind.is_empty() { mark!("Tool") } else { kind }
     }
     let input = params.get("options").map_or_else(|| "[]".into(), encode);
     let mut ask = Ask {

@@ -1,5 +1,6 @@
 use super::{Change, Comparison, GitError, Repository, reader};
 use crate::remote::{Call, there};
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -54,7 +55,7 @@ impl Repository {
         let mut total = 0u64;
         let mut line = 0;
         let mut body = false;
-        let status = root.stream(&args, |bytes| {
+        let status = root.stream(&args, "", |bytes| {
             total += bytes.len() as u64;
             let mut from = buf.len();
             buf.extend_from_slice(bytes);
@@ -102,7 +103,10 @@ impl Repository {
         if let Some(s) = status
             && !(s.success() || file.extra && s.code() == Some(1))
         {
-            return Err(GitError::new(format!("Could not search {}.", file.path)));
+            return Err(GitError::new(t!(
+                "Could not search {file}.",
+                file = file.path
+            )));
         }
         Ok(())
     }

@@ -59,7 +59,7 @@ pub fn update_prompt(s: &mut State, action: PromptMsg) {
         }
         PromptMsg::Steer(thread, ticket) => {
             if s.current == Some(thread) && !s.stage.steer(thread, ticket) {
-                s.notice = "The turn is no longer available.".into()
+                s.notice = t!("The turn is no longer available.").into()
             }
         }
         PromptMsg::Drag(thread, ticket, event) => drag_prompt(s, thread, ticket, event),
@@ -73,6 +73,14 @@ pub fn update_prompt(s: &mut State, action: PromptMsg) {
             }
         }
         PromptMsg::Cancel => {
+            let held = |id| s.stage.prompts.held.contains(&id);
+            // The end of this edit sends the queue.
+            if s.current.is_some_and(held) && git_intercepts(s, &Msg::Send) {
+                if s.notice.is_empty() {
+                    s.notice = t!("Wait for Git to finish.").into()
+                }
+                return;
+            }
             finish_revision(s, false);
             s.focus(Focus::Composer)
         }
@@ -168,7 +176,7 @@ pub fn finish_revision(s: &mut State, save: bool) {
             return;
         }
         if !s.stage.revise(id, r.ticket, prompt) {
-            s.notice = "The queued prompt is no longer available.".into();
+            s.notice = t!("The queued prompt is no longer available.").into();
             return;
         }
     }
@@ -178,12 +186,22 @@ pub fn finish_revision(s: &mut State, save: bool) {
     s.stage.prompts.editing.remove(&id);
     s.composer.show(r.draft.text);
     s.composer.files = r.draft.files;
-    s.composer.drafts.dirty = true
+    s.composer.drafts.dirty = true;
+    if s.stage.prompts.held.remove(&id)
+        && !s.stage.busy(id)
+        && let Some(i) = s.stage.find(id)
+    {
+        if s.stage.send_next(i) {
+            s.to_end = true
+        } else {
+            s.notice = t!("The queued agent is unavailable.").into()
+        }
+    }
 }
 impl State {
     pub fn next_thread_id(&mut self) -> Option<u64> {
         if self.skipped.folder {
-            self.notice = "Could not read the conversation folder.".into();
+            self.notice = t!("Could not read the conversation folder.").into();
             return None;
         }
         let mut id = self.now_ms;

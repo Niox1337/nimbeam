@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::Value;
 
 pub(crate) fn acp_opening(_: Job) -> String {
@@ -210,7 +211,7 @@ pub(super) fn decode_acp_request(
 }
 
 pub(crate) fn signed_out(agent: Agent) -> String {
-    format!("{} is not signed in.", agent.label())
+    t!("{agent} is not signed in.", agent = agent.label())
 }
 
 fn acp_error(error: &Value, agent: Agent) -> String {
@@ -233,18 +234,22 @@ fn acp_error(error: &Value, agent: Agent) -> String {
         .any(|term| lower.contains(term))
     {
         if matches!(agent, Agent::Custom(_)) {
-            let first = format!("Sign in to {} in a terminal first.", agent.label());
+            let first = t!(
+                "Sign in to {agent} in a terminal first.",
+                agent = agent.label()
+            );
             return format!("{first}\n\n{message}").trim().into();
         }
         return format!(
-            "{} Sign in from the settings.\n\n{message}",
-            signed_out(agent)
+            "{} {}\n\n{message}",
+            signed_out(agent),
+            t!("Sign in from the settings.")
         )
         .trim()
         .into();
     }
     if message.is_empty() {
-        format!("{} refused the request.", agent.label())
+        t!("{agent} refused the request.", agent = agent.label())
     } else {
         message.into()
     }
@@ -254,8 +259,9 @@ fn acp_error(error: &Value, agent: Agent) -> String {
 pub(crate) fn drop_servers(job: &mut Job) -> Event {
     job.servers.clear();
     let label = job.seat.agent.label();
-    Event::Step(format!(
-        "{label} refused the MCP servers. This run goes on without them."
+    Event::Step(t!(
+        "{label} refused the MCP servers. This run goes on without them.",
+        label
     ))
 }
 
@@ -344,7 +350,7 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
             && !job.servers.is_empty()
             && !acp_error(error, agent).starts_with(&signed_out(agent))
         {
-            out.push(drop_servers(job));
+            job.refused = std::mem::take(&mut job.servers);
             out.push(if job.session.is_empty() {
                 acp_new(job)
             } else {
@@ -358,6 +364,7 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
             && (lost || agent != Agent::Antigravity)
         {
             job.acp.waiting = "2".into();
+            job.servers.append(&mut job.refused);
             out.push(acp_fresh(job));
             return;
         }
@@ -373,12 +380,17 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
             && !auth
         {
             out.push(Event::Step(
-                "Bypass mode was refused. Approving individual requests.".into(),
+                mark!("Bypass mode was refused. Approving individual requests.").into(),
             ));
             return acp_configure("3", job, out);
         }
         out.push(Event::Fault(if id == "6" && !auth {
-            format!("{} refused model {}. {message}", agent.label(), job.model)
+            t!(
+                "{agent} refused model {model}. {message}",
+                agent = agent.label(),
+                model = job.model,
+                message
+            )
         } else {
             message
         }));
@@ -398,7 +410,9 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
             job.acp_request = 2;
             let start = acp_session(result, job);
             if job.compact && job.session.is_empty() {
-                out.push(Event::Fault("The session could not be resumed.".into()));
+                out.push(Event::Fault(
+                    mark!("The session could not be resumed.").into(),
+                ));
                 out.push(Event::Finished);
                 return;
             }
@@ -418,23 +432,31 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
         }
         "2" => {
             job.loading = false;
-            if job.session.is_empty() {
+            let new = job.session.is_empty();
+            if new {
                 job.session = text_at(result, "sessionId").into()
             }
             if job.session.is_empty() {
-                out.push(Event::Fault(format!(
-                    "{} did not return a session ID.",
-                    agent.label()
+                out.push(Event::Fault(t!(
+                    "{agent} did not return a session ID.",
+                    agent = agent.label()
                 )));
                 out.push(Event::Finished);
                 return;
+            }
+            if !std::mem::take(&mut job.refused).is_empty() {
+                out.push(drop_servers(job))
             }
             out.push(Event::Session(job.session.clone()));
             acp_model_usage(result, job, out);
             if needs_plan(job) {
                 job.acp.mode = AcpSelect::default()
             }
-            let list = acp_options(result, job);
+            let mut list = acp_options(result, job);
+            if new {
+                list.default.clone_from(&job.acp.model.current);
+                list.level.clone_from(&job.acp.effort.current)
+            }
             if let Some(mode) = acp_mode(job) {
                 job.acp_request = 3;
                 let failed = matches!(mode, Event::Fault(_));
@@ -465,7 +487,10 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
             }
             let reason = text_at(result, "stopReason");
             if reason != "end_turn" {
-                out.push(Event::Fault(format!("The turn did not finish ({reason}).")))
+                out.push(Event::Fault(t!(
+                    "The turn did not finish ({reason}).",
+                    reason
+                )))
             }
             out.push(Event::Finished)
         }

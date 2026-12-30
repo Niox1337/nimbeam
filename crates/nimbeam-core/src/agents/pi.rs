@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::Value;
 use std::{fs, io};
 
@@ -95,11 +96,11 @@ fn pi_call(tool: &str, input: &str) -> (String, String) {
         "bash" | "powershell"
             if shown(&["command", "timeout"]) && !text_at(&v, "command").is_empty() =>
         {
-            return ("Shell".into(), text_at(&v, "command").into());
+            return (mark!("Shell").into(), text_at(&v, "command").into());
         }
         "write" if shown(&["path", "content"]) && !path.is_empty() => {
             return (
-                "File edit".into(),
+                mark!("File edit").into(),
                 format!("{path}\n{}", signed("", text_at(&v, "content"))),
             );
         }
@@ -108,7 +109,7 @@ fn pi_call(tool: &str, input: &str) -> (String, String) {
             for edit in rows(&v["edits"]) {
                 detail.push_str(&signed(text_at(edit, "oldText"), text_at(edit, "newText")))
             }
-            return ("File edit".into(), detail);
+            return (mark!("File edit").into(), detail);
         }
         _ => {}
     }
@@ -151,7 +152,8 @@ fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
             };
             if mode == Mode::Bypass {
                 out.push(Event::Step(format!(
-                    "Confirmed  {}",
+                    "{}  {}",
+                    mark!("Confirmed"),
                     headline(&ask.detail, 120)
                 )));
                 out.push(Event::Send(pi_reply(ask, Answer::Allow)));
@@ -199,7 +201,7 @@ fn pi_response(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
         settle_message(job, out);
         out.push(Event::Fault(
             match text_at(v, "error") {
-                "" => "Pi refused the request.",
+                "" => mark!("Pi refused the request."),
                 s => s,
             }
             .into(),
@@ -212,7 +214,9 @@ fn pi_response(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
         "get_state" => {
             job.session = text_at(data, "sessionId").into();
             if job.session.is_empty() {
-                out.push(Event::Fault("Pi did not return a session ID.".into()));
+                out.push(Event::Fault(
+                    mark!("Pi did not return a session ID.").into(),
+                ));
                 out.push(Event::Finished);
                 return;
             }
@@ -327,7 +331,7 @@ fn pi_message(message: &mut Value, job: &mut Job, out: &mut Vec<Event>) {
     let reason = text_at(message, "stopReason");
     if matches!(reason, "error" | "aborted") {
         job.pi_error = match text_at(message, "errorMessage") {
-            "" => format!("The turn did not finish ({reason})."),
+            "" => t!("The turn did not finish ({reason}).", reason),
             s => s.into(),
         };
     }
@@ -397,7 +401,10 @@ fn decode_pi(mut v: Value, job: &mut Job, out: &mut Vec<Event>) {
             if !job.pi_error.is_empty() {
                 out.push(Event::Fault(std::mem::take(&mut job.pi_error)))
             } else if flag_at(&v, "aborted") {
-                out.push(Event::Fault("The turn did not finish (aborted).".into()))
+                out.push(Event::Fault(t!(
+                    "The turn did not finish ({reason}).",
+                    reason = "aborted"
+                )))
             }
             out.push(Event::Finished)
         }

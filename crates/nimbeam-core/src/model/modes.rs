@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{t, tr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Copy, Hash, serde::Serialize, Default)]
 pub enum Mode {
@@ -83,6 +84,9 @@ pub(crate) fn return_plan(g: &mut Stage, i: usize, seat: Seat) {
         .entries
         .last()
         .filter(|e| e.kind == EntryKind::Fault)
-        .map_or_else(|| "Plan was not sent.".into(), |e| headline(&e.text, 120));
+        .map_or_else(
+            || t!("Plan was not sent.").into(),
+            |e| headline(tr(&e.text), 120),
+        );
     g.plan_results.push((seat.thread, prompt, error));
 }

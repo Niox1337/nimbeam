@@ -1,7 +1,10 @@
 use super::{lanes::waits, stage::queue, workflow::round_note};
 use crate::*;
+use nimbeam_locale::{mark, t, tr};
 
 pub(crate) const FENCE: &str = "```score";
+/// The reply that stands for a score without a note.
+pub(crate) const SCORE_READY: &str = mark!("The score is ready.");
 
 /// A conductor reply split into its explanation and its parts.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -11,16 +14,27 @@ pub struct Draft {
 }
 
 /// The request to split a prompt among these agents. With `ranked` models each part names its
-/// kind of work, which chooses the model.
-pub fn conductor_brief(prompt: &str, available: &[Agent], ranked: bool) -> String {
+/// kind of work, which chooses the model, and `unranked` agents have to be named.
+pub fn conductor_brief(
+    prompt: &str,
+    available: &[Agent],
+    ranked: bool,
+    unranked: &[Agent],
+) -> String {
     let names: Vec<_> = available.iter().map(|a| a.name()).collect();
     let example = names.first().copied().unwrap_or_default();
     let (kinds, field) = if ranked {
         let work = Aspect::ALL.into_iter().filter(|&a| a != Aspect::Cost);
         let work: Vec<_> = work.map(|a| a.label().to_lowercase()).collect();
+        let unranked: Vec<_> = unranked.iter().map(|a| a.name()).collect();
+        let or = if unranked.is_empty() {
+            String::new()
+        } else {
+            format!(", or that is meant for {}", unranked.join(" or "))
+        };
         (
             format!(
-                "\n\n\"kind\" is the work of a part: {}. It chooses the agent and model. Add \"agent\" only to a part for which the request names one.",
+                "\n\n\"kind\" is the work of a part: {}. It chooses the agent and model. Add \"agent\" only to a part for which the request names one{or}.",
                 work.join(", ")
             ),
             "\"kind\": \"coding\"".into(),
@@ -173,7 +187,7 @@ impl Stage {
         let own = self.available.iter().filter(|m| m.agent == agent);
         // Of accounts with the same number of prompts, the first one counts.
         own.rev()
-            .max_by_key(|&&m| prompts_to(&self.threads, m))
+            .max_by_key(|&&m| (self.can_run(m), prompts_to(&self.threads, m)))
             .copied()
             .unwrap_or(Member { agent, account: 0 })
     }
@@ -193,8 +207,16 @@ impl Stage {
     }
 
     pub(super) fn brief(&self, prompt: &str) -> String {
-        let ranked = !self.ranks(Aspect::Coding).is_empty();
-        conductor_brief(prompt, &self.agents(), ranked)
+        let ranked = self.ranks(Aspect::Coding);
+        let agents = self.agents();
+        let without = |a: &&Agent| !ranked.iter().any(|m| m.agent == **a);
+        let unranked: Vec<_> = agents.iter().filter(without).copied().collect();
+        conductor_brief(prompt, &agents, !ranked.is_empty(), &unranked)
+    }
+
+    /// The model that the policy chooses for coding.
+    pub fn coding_model(&self) -> Option<RankedModel> {
+        self.policy.choose(&self.ranks(Aspect::Coding)).cloned()
     }
 
     /// Gives a part the model that this policy chooses. An agent the user has named stays.
@@ -286,18 +308,23 @@ impl Stage {
             let words = [c.agent.label(), &c.model, &c.effort];
             words.map(str::trim).join(" ").trim_end().to_owned()
         };
-        let why = headline(&part.result, 120);
-        let why = if why.is_empty() {
-            String::new()
+        let why = headline(tr(&part.result), 120);
+        let text = if why.is_empty() {
+            t!(
+                "{title} failed with {last}, {next} tries again",
+                title = part.title,
+                last = named(&last),
+                next = named(&next)
+            )
         } else {
-            format!(" ({why})")
+            t!(
+                "{title} failed with {last} ({why}), {next} tries again",
+                title = part.title,
+                last = named(&last),
+                why,
+                next = named(&next)
+            )
         };
-        let text = format!(
-            "{} failed with {}{why}, {} tries again",
-            part.title,
-            named(&last),
-            named(&next)
-        );
         let t = &mut self.threads[i];
         let part = &mut t.score[p];
         part.agent = next.agent;
@@ -329,9 +356,9 @@ fn chosen_by_policy(part: &Part) -> bool {
 }
 
 pub(crate) fn score_fault(m: Member) -> String {
-    format!(
-        "{} is unavailable. Check the agent and its sign-in.",
-        m.agent.label()
+    t!(
+        "{agent} is unavailable. Check the agent and its sign-in.",
+        agent = m.agent.label()
     )
 }
 
@@ -380,7 +407,10 @@ pub(super) fn advance(g: &mut Stage, i: usize) {
             part.status = PartStatus::Failed;
             part.result = if others && !g.available.contains(&member) {
                 let name = member.agent.label();
-                format!("The {name} account of this step no longer exists. Choose another one.")
+                t!(
+                    "The {name} account of this step no longer exists. Choose another one.",
+                    name
+                )
             } else {
                 score_fault(member)
             };
@@ -474,6 +504,17 @@ pub(super) fn part_job(g: &Stage, i: usize, p: usize, prompt: String, fresh_prom
     }
 }
 
+/// The title of a score as the user reads it, or nothing for another text.
+pub fn score_title(text: &str) -> Option<String> {
+    match text.strip_prefix("Score with ")? {
+        "1 part" => Some(t!("Score with 1 part").into()),
+        rest => {
+            let n: usize = rest.strip_suffix(" parts")?.parse().ok()?;
+            Some(t!("Score with {n} parts", n))
+        }
+    }
+}
+
 /// Puts a new score at the end of the thread. An earlier one becomes a step.
 pub(super) fn show_score(t: &mut Thread, agent: Agent, parts: Vec<Part>, title: &str) {
     for entry in &mut t.entries {
@@ -512,20 +553,20 @@ pub(super) fn take_score(g: &mut Stage, i: usize, agent: Agent) -> bool {
             t.push(
                 EntryKind::Fault,
                 agent,
-                "The score could not be read. Ask for it again.",
+                mark!("The score could not be read. Ask for it again."),
             );
         }
         return false;
     };
     let reply = &mut t.entries[n - 1];
     reply.text = if note.is_empty() {
-        "The score is ready.".into()
+        SCORE_READY.into()
     } else {
         note
     };
     reply.rev = reply.rev.wrapping_add(1);
     let title = if parts.len() == 1 {
-        "Score with 1 part".into()
+        mark!("Score with 1 part").into()
     } else {
         format!("Score with {} parts", parts.len())
     };

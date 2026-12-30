@@ -5,7 +5,7 @@ pub struct Activity {
     pub open: HashSet<u64>,
     /// The thread that stops when Escape comes again, and when it came first.
     pub halting: Option<(u64, u64)>,
-    /// When a key or a choice last answered a request.
+    /// When a request was last answered, or its confirmation opened or closed.
     answered_ms: u64,
     /// When a prompt was last sent.
     pub sent_ms: u64,
@@ -20,7 +20,7 @@ impl State {
 }
 /// Whether an answer comes right after another, as from a held key or a double click, which must
 /// not answer the requests that follow.
-fn too_soon(s: &mut State) -> bool {
+pub fn too_soon(s: &mut State) -> bool {
     let last = std::mem::replace(&mut s.activity.answered_ms, s.now_ms);
     s.now_ms.saturating_sub(last) < 500
 }
@@ -40,7 +40,21 @@ fn choose(s: &mut State, at: usize, i: usize, k: usize) {
     item.choose(k);
     if send {
         let (seat, id) = (q.seat, q.ask.id.clone());
-        update_activity(s, ActivityMsg::Send(seat, id, FormAction::Accept))
+        respond(s, seat, &id, FormAction::Accept)
+    }
+}
+fn respond(s: &mut State, seat: Seat, id: &str, action: FormAction) {
+    let mut questions = s.stage.questions.iter();
+    let form = questions.any(|q| q.seat == seat && q.ask.id == id && q.ask.form);
+    if s.stage.respond(seat, id, action) {
+        s.focus(Focus::Composer)
+    } else {
+        s.notice = if form {
+            t!("Check the required fields and values.")
+        } else {
+            t!("Answer each question before sending.")
+        }
+        .into()
     }
 }
 /// Presses the main or the other button of the open request.
@@ -61,7 +75,7 @@ fn answer_key(s: &mut State, yes: bool) {
             (false, true) => FormAction::Decline,
             (false, false) => return,
         };
-        return update_activity(s, ActivityMsg::Send(seat, id, action));
+        return respond(s, seat, &id, action);
     }
     match (q.confirming, yes) {
         (true, true) => s.stage.answer(seat, &id, Answer::Always),
@@ -83,7 +97,7 @@ pub enum ActivityMsg {
 }
 pub fn update_activity(s: &mut State, msg: ActivityMsg) {
     if let ActivityMsg::MediaError = msg {
-        s.notice = "Could not read the media file.".into();
+        s.notice = t!("Could not read the media file.").into();
         return;
     }
     if let ActivityMsg::Fold(id) = msg {
@@ -122,17 +136,10 @@ pub fn update_activity(s: &mut State, msg: ActivityMsg) {
             }
         }
         ActivityMsg::Send(seat, id, action) if seat == q.seat && id == q.ask.id => {
-            let form = q.ask.form;
-            if s.stage.respond(seat, &id, action) {
-                s.focus(Focus::Composer)
-            } else {
-                s.notice = if form {
-                    "Check the required fields and values."
-                } else {
-                    "Answer each question before sending."
-                }
-                .into()
+            if too_soon(s) {
+                return;
             }
+            respond(s, seat, &id, action)
         }
         _ => {}
     }
@@ -146,7 +153,8 @@ pub fn confirm_always(s: &mut State, seat: Seat, id: &str, on: bool) {
     };
     let q = &mut s.stage.questions[k];
     if q.seat == seat && q.ask.id == id && !q.ask.rules.is_empty() && q.ask.questions.is_empty() {
-        q.confirming = on
+        q.confirming = on;
+        s.activity.answered_ms = s.now_ms
     }
 }
 
@@ -157,6 +165,14 @@ pub struct Steps {
     pub found: HashSet<usize>,
     pub detail: HashSet<usize>,
 }
+/// The name of what an agent asks for, for the user to read.
+pub fn asked_tool(ask: &Ask) -> &str {
+    match ask.tool.as_str() {
+        "Shell" | "File edit" | "More permissions" | "Question" | "Tool" => tr(&ask.tool),
+        tool if ask.service => tr(tool),
+        tool => tool,
+    }
+}
 pub fn step_text(call: &Tool) -> String {
     let mut lines = vec![];
     if !call.command.is_empty() {
@@ -164,7 +180,7 @@ pub fn step_text(call: &Tool) -> String {
     }
     let code;
     if let Some(bad) = call.bad_code() {
-        code = format!("Exit code {bad}");
+        code = t!("Exit code {code}", code = bad);
         lines.push(&code)
     }
     let output = plain_console(&call.output);
@@ -285,7 +301,7 @@ impl StepSearch {
             if e.kind != EntryKind::Step {
                 continue;
             }
-            if !needle.is_empty() && found(&e.text) {
+            if !needle.is_empty() && found(&crate::view::steps::step_words(&e.text)) {
                 rows.found.insert(n);
             }
             if let Some(call) = log.details.get(&n) {

@@ -308,8 +308,8 @@ impl Thread {
     }
 
     fn open_reply(&mut self) -> Option<&mut Entry> {
-        let i = reply_end(self).checked_sub(1)?;
-        let entry = self.entries.get_mut(i).filter(|e| e.open)?;
+        let own = |e: &&mut Entry| e.parent.is_none() && !e.child && e.kind != EntryKind::Prompt;
+        let entry = self.entries.iter_mut().rfind(own).filter(|e| e.open)?;
         entry.rev = entry.rev.wrapping_add(1);
         Some(entry)
     }
@@ -429,6 +429,15 @@ impl<E> Thread<E> {
 }
 
 impl Entry {
+    /// The text of a reply as the user reads it.
+    pub fn reply(&self) -> &str {
+        if self.text == SCORE_READY {
+            nimbeam_locale::tr(SCORE_READY)
+        } else {
+            &self.text
+        }
+    }
+
     fn heading(&self) -> String {
         match self.kind {
             EntryKind::Prompt => "\n\nUser:\n".into(),

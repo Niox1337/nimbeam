@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use std::{
     collections::BTreeMap,
     sync::{PoisonError, RwLock},
@@ -41,13 +42,13 @@ impl CustomAgent {
                 .name
                 .contains(|c: char| c.is_control() || "\"\\,".contains(c))
         {
-            "Use up to 40 letters, digits or spaces"
+            t!("Use up to 40 letters, digits or spaces")
         } else if ENSEMBLE
             .iter()
             .any(|a| same(a.label()) || same(a.program()))
             || all.iter().any(|a| a.id != self.id && same(&a.name))
         {
-            "This name is taken"
+            t!("This name is taken")
         } else {
             ""
         }
@@ -122,7 +123,7 @@ pub(crate) fn custom_named(matches: impl Fn(&str) -> bool) -> Option<Agent> {
 
 pub(crate) fn custom_profile(agent: Agent) -> Profile {
     let (label, program) =
-        look_up(agent, |e| (e.label, e.program)).unwrap_or(("Removed agent", ""));
+        look_up(agent, |e| (e.label, e.program)).unwrap_or((t!("Removed agent"), ""));
     Profile {
         label,
         program,

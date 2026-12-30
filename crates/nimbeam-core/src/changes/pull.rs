@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{headline, text_at};
 use nimbeam_git::process::{self, RunError};
+use nimbeam_locale::{mark, t, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -16,10 +17,10 @@ use std::{
 
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 const GH_OUTPUT: usize = 4 << 20;
-const NO_GH: &str = "Install the GitHub CLI (gh) to use pull requests.";
-const SIGNED_OUT: &str = "To sign in to GitHub, run \"gh auth login\" in a terminal.";
-const ELSEWHERE: &str = "The push remote of this branch is not on GitHub.";
-const UNREADABLE: &str = "The answer of the GitHub CLI could not be read.";
+const NO_GH: &str = mark!("Install the GitHub CLI (gh) to use pull requests.");
+const SIGNED_OUT: &str = mark!("To sign in to GitHub, run \"gh auth login\" in a terminal.");
+const ELSEWHERE: &str = mark!("The push remote of this branch is not on GitHub.");
+const UNREADABLE: &str = mark!("The answer of the GitHub CLI could not be read.");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PullPhase {
@@ -87,11 +88,14 @@ impl PullBranch {
     /// Why no pull request can be created for the branch.
     pub fn refusal(&self) -> Option<String> {
         if let Some(pull) = &self.pull {
-            Some(format!("This branch has pull request #{}.", pull.number))
+            Some(t!(
+                "This branch has pull request #{number}.",
+                number = pull.number
+            ))
         } else if self.commits.is_empty() {
-            Some(format!(
-                "This branch has no commits that are not on {}.",
-                self.base
+            Some(t!(
+                "This branch has no commits that are not on {branch}.",
+                branch = self.base
             ))
         } else {
             None
@@ -177,10 +181,10 @@ fn create_args(branch: &PullBranch, text: &PullText) -> Vec<String> {
 /// Turns the error output of gh into one short message.
 fn gh_failure(code: Option<i32>, stderr: &str) -> GitError {
     if code == Some(4) || stderr.contains("HTTP 401") {
-        return GitError::new(SIGNED_OUT);
+        return GitError::new(tr(SIGNED_OUT));
     }
     if stderr.contains("known GitHub host") {
-        return GitError::new(ELSEWHERE);
+        return GitError::new(tr(ELSEWHERE));
     }
     let lines: Vec<_> = stderr
         .lines()
@@ -195,7 +199,7 @@ fn gh_failure(code: Option<i32>, stderr: &str) -> GitError {
         .trim_start_matches("GraphQL: ")
         .trim_end_matches(" (createPullRequest)");
     GitError::new(if text.is_empty() {
-        "The GitHub CLI could not finish."
+        t!("The GitHub CLI could not finish.")
     } else {
         text
     })
@@ -250,7 +254,7 @@ impl Repository {
         input: &str,
     ) -> Result<String, GitError> {
         let root = self.trust_root();
-        let git = self.git().command_in(&root, &root, false);
+        let git = self.git().command(&root);
         let mut cmd = Command::new(program);
         cmd.env_clear();
         let mut count = 0;
@@ -299,9 +303,9 @@ impl Repository {
         };
         let out = out.map_err(|e| {
             GitError::new(match e {
-                RunError::Spawn(_) => "The GitHub CLI could not be started.",
-                RunError::Timeout => "GitHub did not answer in time.",
-                RunError::TooLarge => UNREADABLE,
+                RunError::Spawn(_) => t!("The GitHub CLI could not be started."),
+                RunError::Timeout => t!("GitHub did not answer in time."),
+                RunError::TooLarge => tr(UNREADABLE),
             })
         })?;
         if !out.status.success() {
@@ -320,7 +324,7 @@ impl Repository {
         args: &[impl AsRef<str>],
     ) -> Result<Value, GitError> {
         serde_json::from_str(&self.gh(program, folder, args, "")?)
-            .map_err(|_| GitError::new(UNREADABLE))
+            .map_err(|_| GitError::new(tr(UNREADABLE)))
     }
 
     fn exists(&self, name: &str) -> bool {
@@ -389,7 +393,7 @@ impl Repository {
             found.get("number").and_then(Value::as_u64),
             safe_link(host, text_at(found, "url")),
         ) else {
-            return Err(GitError::new(UNREADABLE));
+            return Err(GitError::new(tr(UNREADABLE)));
         };
         let checks = self.gh_json(
             gh,
@@ -439,13 +443,13 @@ pub fn look_up_pull(folder: &str, path: Option<&str>) -> Result<PullBranch, GitE
     let mut repo = reader_with_path(folder, path)?;
     repo.cwd = repo
         .run(&["rev-parse", "--show-toplevel"], "")
-        .map_err(|_| GitError::new("This folder is not a Git repository."))?;
-    let gh = gh_program(path).ok_or_else(|| GitError::new(NO_GH))?;
+        .map_err(|_| GitError::new(t!("This folder is not a Git repository.")))?;
+    let gh = gh_program(path).ok_or_else(|| GitError::new(tr(NO_GH)))?;
     let root = Path::new(&repo.cwd);
     let git = repo.git();
     let branch = git
         .current_branch(root)
-        .ok_or_else(|| GitError::new("Check out a branch first."))?;
+        .ok_or_else(|| GitError::new(t!("Check out a branch first.")))?;
     let head = repo.run(&["rev-parse", "-q", "--verify", "HEAD"], "")?;
     let mut publish = git.branch_destination(root, &branch, false).is_err();
     let place = |publish| {
@@ -465,11 +469,11 @@ pub fn look_up_pull(folder: &str, path: Option<&str>) -> Result<PullBranch, GitE
         .to_owned();
     let base = text_at(&base, "url")
         .strip_prefix("https://")
-        .ok_or_else(|| GitError::new(UNREADABLE))?
+        .ok_or_else(|| GitError::new(tr(UNREADABLE)))?
         .to_owned();
     let (host, base_path) = base
         .split_once('/')
-        .ok_or_else(|| GitError::new(UNREADABLE))?;
+        .ok_or_else(|| GitError::new(tr(UNREADABLE)))?;
     // A branch that only follows the default branch is pushed under its own name.
     if target == format!("refs/heads/{default}") && branch != default {
         publish = true;
@@ -478,16 +482,16 @@ pub fn look_up_pull(folder: &str, path: Option<&str>) -> Result<PullBranch, GitE
     let target = target.strip_prefix("refs/heads/").unwrap_or(&target);
     let mut own = repo
         .remote(&remote)
-        .ok_or_else(|| GitError::new(ELSEWHERE))?;
+        .ok_or_else(|| GitError::new(tr(ELSEWHERE)))?;
     if own.host != host && !(own.ssh && ssh_host(&own.host).as_deref() == Some(host)) {
-        return Err(GitError::new(ELSEWHERE));
+        return Err(GitError::new(tr(ELSEWHERE)));
     }
     if !own.path.eq_ignore_ascii_case(base_path) {
         let full = format!("{host}/{}", own.path);
         let fork = repo.gh_json(&gh, None, &["repo", "view", "--json=url", "--", &full])?;
         own.path = text_at(&fork, "url")
             .strip_prefix(&format!("https://{host}/"))
-            .ok_or_else(|| GitError::new(UNREADABLE))?
+            .ok_or_else(|| GitError::new(tr(UNREADABLE)))?
             .into()
     }
     let from = match own.path.split_once('/') {
@@ -566,7 +570,7 @@ pub fn create_pull(
         return crate::remote::call::create_pull(branch, text);
     }
     let repo = git_command(&branch.root, path)?;
-    let gh = gh_program(path).ok_or_else(|| GitError::new(NO_GH))?;
+    let gh = gh_program(path).ok_or_else(|| GitError::new(tr(NO_GH)))?;
     repo.check_head(&branch.head, &branch.branch)?;
     if branch.push.is_some() {
         repo.require_trust()?;

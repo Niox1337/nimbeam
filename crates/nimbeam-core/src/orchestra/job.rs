@@ -118,6 +118,8 @@ pub struct Job {
     pub(crate) told: bool,
     /// The MCP servers of the user this run may use.
     pub(crate) servers: Vec<Server>,
+    /// The servers left out of the second attempt to open an ACP session.
+    pub(crate) refused: Vec<Server>,
     /// The variables these servers name, with their values.
     pub(crate) values: Vec<(String, String)>,
 }
@@ -165,6 +167,7 @@ impl Default for Job {
             instructions: Default::default(),
             told: Default::default(),
             servers: Default::default(),
+            refused: Default::default(),
             values: Default::default(),
         }
     }

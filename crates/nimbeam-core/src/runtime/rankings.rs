@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::Value;
 use std::{
     fs,
@@ -42,14 +43,14 @@ impl Aspect {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Coding => "Coding",
-            Self::Web => "Web pages",
-            Self::Writing => "Writing",
-            Self::Reasoning => "Reasoning",
-            Self::Instructions => "Instructions",
-            Self::Office => "Office work",
-            Self::Tools => "Tool use",
-            Self::Cost => "Cost",
+            Self::Coding => mark!("Coding"),
+            Self::Web => mark!("Web pages"),
+            Self::Writing => mark!("Writing"),
+            Self::Reasoning => mark!("Reasoning"),
+            Self::Instructions => mark!("Instructions"),
+            Self::Office => mark!("Office work"),
+            Self::Tools => mark!("Tool use"),
+            Self::Cost => mark!("Cost"),
         }
     }
 
@@ -150,8 +151,8 @@ impl Policy {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Balanced => "Balanced",
-            Self::Best => "Best",
+            Self::Balanced => t!("Balanced"),
+            Self::Best => t!("Best"),
         }
     }
 
@@ -328,7 +329,6 @@ fn fetch_board(aspect: Aspect) -> io::Result<Board> {
     let mut cmd = super::usage::curl()?;
     cmd.args(["--disable", "--silent", "--fail", "--max-time", "40"])
         .arg(url)
-        .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

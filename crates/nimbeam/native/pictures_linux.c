@@ -8,6 +8,8 @@
     F(int, gdk_pixbuf_loader_write, (void *, const uint8_t *, size_t, void **)) \
     F(int, gdk_pixbuf_loader_close, (void *, void **)) \
     F(void *, gdk_pixbuf_loader_get_pixbuf, (void *)) \
+    F(const char *, gdk_pixbuf_get_option, (void *, const char *)) \
+    F(void *, gdk_pixbuf_apply_embedded_orientation, (void *)) \
     F(int, gdk_pixbuf_get_width, (void *)) \
     F(int, gdk_pixbuf_get_height, (void *)) \
     F(void *, gdk_pixbuf_new_from_data, (uint8_t *, int, int, int, int, int, int, void *, void *)) \
@@ -28,7 +30,7 @@ static void load(void) {
     available = 1;
 }
 
-typedef struct { Canvas canvas; Placement *place; int valid; } Request;
+typedef struct { Canvas canvas; int w, h, valid; } Request;
 
 static void prepared(void *loader, int w, int h, void *data) {
     Request *r = data;
@@ -37,9 +39,12 @@ static void prepared(void *loader, int w, int h, void *data) {
         gdk_pixbuf_loader_set_size(loader, 1, 1);
         return;
     }
-    *r->place = placement(r->canvas, w, h);
-    if (r->place->w < w && r->place->h < h)
-        gdk_pixbuf_loader_set_size(loader, r->place->w, r->place->h);
+    r->w = w;
+    r->h = h;
+    // The orientation is known only after loading, so the size is enough for both directions.
+    Placement p = placement(r->canvas, w, h), turned = placement(r->canvas, h, w);
+    if (turned.h > p.w) p = (Placement){0, 0, turned.h, turned.w};
+    if (p.w < w && p.h < h) gdk_pixbuf_loader_set_size(loader, p.w, p.h);
 }
 
 static int decode(Canvas c, const uint8_t *bytes, size_t len, Placement *p) {
@@ -53,13 +58,17 @@ static int decode(Canvas c, const uint8_t *bytes, size_t len, Placement *p) {
     if (!available) return 0;
     void *loader = gdk_pixbuf_loader_new_with_type(type, NULL);
     if (!loader) return 0;
-    Request request = {c, p, 0};
+    Request request = {c, 0, 0, 0};
     int ok = g_signal_connect_data(loader, "size-prepared", prepared, &request, NULL, 0) &&
              gdk_pixbuf_loader_write(loader, bytes, len, NULL);
     ok = gdk_pixbuf_loader_close(loader, NULL) && ok && request.valid;
-    void *image = ok ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
+    void *stored = ok ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
+    void *image = stored ? gdk_pixbuf_apply_embedded_orientation(stored) : NULL;
     void *target = image ? gdk_pixbuf_new_from_data(c.pixels, 0, 1, 8, c.width, c.height, c.width * 4, NULL, NULL) : NULL;
     if (target) {
+        const char *orientation = gdk_pixbuf_get_option(stored, "orientation");
+        *p = orientation && *orientation >= '5' ? placement(c, request.h, request.w)
+                                                : placement(c, request.w, request.h);
         gdk_pixbuf_scale(image, target, p->x > 0 ? p->x : 0, p->y > 0 ? p->y : 0,
                          p->w < c.width ? p->w : c.width, p->h < c.height ? p->h : c.height,
                          p->x, p->y, (double)p->w / gdk_pixbuf_get_width(image),
@@ -68,6 +77,7 @@ static int decode(Canvas c, const uint8_t *bytes, size_t len, Placement *p) {
         for (int i = 0; i < c.width * c.height * 4; i += 4)
             for (int k = 0; k < 3; ++k) c.pixels[i + k] = (c.pixels[i + k] * c.pixels[i + 3] + 127) / 255;
     }
+    if (image) g_object_unref(image);
     g_object_unref(loader);
     return target != NULL;
 }

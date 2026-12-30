@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::mark;
 use serde_json::Value;
 
 pub(crate) fn claude_profile() -> Profile {
@@ -50,8 +51,7 @@ pub(crate) fn claude_arguments(job: Job) -> Vec<String> {
     if job.titling {
         let rest = "--no-session-persistence --strict-mcp-config --tools";
         args.extend(rest.split(' ').map(String::from));
-        args.extend(["", "--system-prompt", "You write titles."].map(String::from));
-        args.extend(["--settings", r#"{"disableAllHooks":true}"#].map(String::from));
+        args.extend(["", "--system-prompt", PLAIN].map(String::from));
         return args;
     }
     if job.mode == Mode::Bypass {
@@ -220,6 +220,7 @@ pub(super) fn decode_claude_request(
             "init" => {
                 let session = text_at(&v, "session_id");
                 out.push(Event::Session(session.into()));
+                note_default(job, text_at(&v, "model"), "", out);
                 job.handed = true;
                 if job.session.is_empty() && !job.instructions.is_empty() {
                     out.push(Event::Told(job.instructions.clone()))
@@ -247,6 +248,7 @@ pub(super) fn decode_claude_request(
         }
         "assistant" => {
             let parent = parent.to_owned();
+            let failed = !v["error"].is_null();
             if let Some(Value::Array(content)) = v
                 .get_mut("message")
                 .and_then(|m| m.get_mut("content"))
@@ -254,6 +256,8 @@ pub(super) fn decode_claude_request(
             {
                 for mut block in content {
                     match text_at(&block, "type") {
+                        // The result that follows carries the same text as the fault.
+                        "text" if failed && parent.is_empty() => {}
                         "text" => {
                             let text = take_text(&mut block, "text");
                             out.push(if parent.is_empty() {
@@ -278,7 +282,7 @@ pub(super) fn decode_claude_request(
                 out.push(Event::Send(format!(
                     "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":{id},\"response\":{{\"action\":\"decline\"}}}}}}\n"
                 )));
-                out.push(Event::Step("Unsupported form declined.".into()));
+                out.push(Event::Step(mark!("Unsupported form declined.").into()));
                 return;
             }
             let Some(mut ask) = claude_ask(text_at(&v, "request_id"), request, raw) else {
@@ -288,7 +292,8 @@ pub(super) fn decode_claude_request(
             let tool = text_at(request, "tool_use_id");
             if !parent.is_empty() {
                 ask.child = child_name(job, parent)
-            } else if job.children.contains_key(tool) {
+            } else if (ask.tool != "Skill" || !agent.is_empty()) && job.children.contains_key(tool)
+            {
                 ask.child = child_name(job, tool)
             } else if !agent.is_empty() {
                 ask.child = child_name(job, agent)
@@ -320,7 +325,13 @@ pub(super) fn decode_claude_request(
         "result" => {
             claude_result(&v, out);
             if flag_at(&v, "is_error") {
-                out.push(Event::Fault(run_error(job, text_at(&v, "result"))))
+                let mut reason = text_at(&v, "result").to_owned();
+                if reason.is_empty() {
+                    let errors = rows(&v["errors"]).iter().filter_map(Value::as_str);
+                    let shown = errors.filter(|e| !e.starts_with("[ede_diagnostic]"));
+                    reason = shown.collect::<Vec<_>>().join("\n")
+                }
+                out.push(Event::Fault(run_error(job, &reason)))
             }
             out.push(Event::Finished)
         }

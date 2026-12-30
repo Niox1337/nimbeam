@@ -77,4 +77,54 @@ fn antigravity_ring_follows_the_thread_model_then_the_session_model_then_the_tig
     assert_eq!(usage_share(&s, &data, &c), Some(67));
     s.stage.threads[0].model.clear();
     assert_eq!(usage_share(&s, &data, &Context::default()), Some(67));
+    let account = s
+        .stage
+        .usage
+        .accounts
+        .entry(s.setup.lead().key())
+        .or_default();
+    account.data.context = Some(Context {
+        model: "gemini-4-neon-high".into(),
+        ..Default::default()
+    });
+    assert_eq!(usage_share(&s, &data, &Context::default()), Some(21));
+}
+#[test]
+fn the_default_names_the_model_that_an_agent_uses() {
+    let mut s = sample();
+    let list = |agent, default: &str| Models {
+        agent,
+        default: default.into(),
+        ..Default::default()
+    };
+    s.models.cached = vec![list(Agent::Claude, "claude-opus-5-6[1m]")];
+    let claude = s.setup.lead();
+    assert_eq!(unchosen_model(&s, claude).0, "opus");
+    let agy = Member {
+        agent: Agent::Antigravity,
+        account: 0,
+    };
+    let mut found = list(agy.agent, "");
+    for (id, name) in [
+        ("gemini-4-neon", "Gemini Neon"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+    ] {
+        found.names.push(nimbeam_core::ModelItem {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        })
+    }
+    s.models.listed.push(found);
+    for (read, id, level) in [
+        ("gemini-4-neon-high", "gemini-4-neon", "high"),
+        ("orchestrator-carbon", "gemini-pro-orchestrator", ""),
+    ] {
+        let account = s.stage.usage.accounts.entry(agy.key()).or_default();
+        account.data.context = Some(Context {
+            model: read.into(),
+            ..Default::default()
+        });
+        assert_eq!(unchosen_model(&s, agy), (id.into(), level.into()));
+    }
 }

@@ -3,6 +3,7 @@ use super::{
     git::TempFile,
     process::{read_bytes, read_text},
 };
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -68,7 +69,7 @@ fn time_left(until: u64) -> Result<Option<Duration>, GitError> {
         return Ok(None);
     }
     match until.saturating_sub(checkpoint_now()) {
-        0 => Err(GitError::new("Checkpoint timed out.")),
+        0 => Err(GitError::new(t!("Checkpoint timed out."))),
         left => Ok(Some(Duration::from_nanos(left))),
     }
 }
@@ -152,7 +153,7 @@ impl Repository {
             std::str::from_utf8(path).is_ok_and(|p| !Path::new(&self.cwd).join(p).is_dir())
         };
         let (mut rest, mut modules) = (Vec::new(), Vec::new());
-        self.stream(&["ls-files", "--stage", "-z"], |bytes| {
+        self.stream(&["ls-files", "--stage", "-z"], "", |bytes| {
             rest.extend_from_slice(bytes);
             if let Some(end) = rest.iter().rposition(|b| *b == 0) {
                 for entry in rest[..end].split(|b| *b == 0) {
@@ -505,17 +506,17 @@ fn read_differences(raw: &[u8]) -> Result<Vec<Difference>, GitError> {
         let entry = String::from_utf8_lossy(entry);
         let parts: Vec<_> = entry.trim_start_matches(':').split(' ').collect();
         let [mode, _, id, _, status] = parts[..] else {
-            return Err(GitError::new("Could not identify a file change."));
+            return Err(GitError::new(t!("Could not identify a file change.")));
         };
         let kind = match status {
             "A" => RestoreKind::Added,
             "D" => RestoreKind::Removed,
             "M" | "T" => RestoreKind::Changed,
-            _ => return Err(GitError::new("Could not identify a file change.")),
+            _ => return Err(GitError::new(t!("Could not identify a file change."))),
         };
         let path = fields
             .next()
-            .ok_or_else(|| GitError::new("Missing file path."))?
+            .ok_or_else(|| GitError::new(t!("Missing file path.")))?
             .to_vec();
         all.push(Difference {
             mode: mode.into(),
@@ -536,8 +537,9 @@ fn check_collisions(changed: &[RestoreFile], extra: &str) -> Result<(), GitError
         let mut path = name.strip_suffix('/').unwrap_or(name);
         while !path.is_empty() {
             if paths.contains(path) {
-                return Err(GitError::new(format!(
-                    "Restoring {path} would replace an ignored file."
+                return Err(GitError::new(t!(
+                    "Restoring {path} would replace an ignored file.",
+                    path
                 )));
             }
             path = path.rsplit_once('/').map_or("", |(parent, _)| parent);

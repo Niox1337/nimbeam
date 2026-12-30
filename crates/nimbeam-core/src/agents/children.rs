@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::mark;
 use serde_json::Value;
 
 pub(crate) fn child_name(job: &Job, id: &str) -> String {
@@ -29,7 +30,7 @@ pub(crate) fn note_child(
     let mut call = Tool {
         id: id.into(),
         child: true,
-        label: format!("Agent  {name}"),
+        label: format!("{}  {name}", mark!("Agent")),
         output: output_tail(message),
         ..Default::default()
     };
@@ -43,12 +44,12 @@ pub(crate) fn note_child(
         }
         "completed" => {
             if !message.is_empty() {
-                call.result = "Completed".into()
+                call.result = mark!("Completed").into()
             }
             call.done = true
         }
         "interrupted" => {
-            call.result = "Interrupted".into();
+            call.result = mark!("Interrupted").into();
             call.done = true
         }
         "shutdown" | "notFound" => call.done = true,

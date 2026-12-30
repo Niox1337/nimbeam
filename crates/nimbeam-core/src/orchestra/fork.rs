@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use std::io;
 
 /// The session a fork continues from, until its agent reports one of its own.
@@ -160,7 +161,7 @@ impl Stage {
                         .is_some_and(|e| e.kind == EntryKind::Prompt)
             })
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let title = format!("Before rewind: {}", t.title);
+        let title = t!("Before rewind: {title}", title = t.title);
         let mut full = t.branch(copy, title, t.setup(), t.entries.len());
         full.sessions.clone_from(&t.sessions);
         full.seen.clone_from(&t.seen);

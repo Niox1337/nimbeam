@@ -93,7 +93,7 @@ int32_t nimbeam_appearance_fd(void) {
 
 // 1 when the desktop asks for dark windows. Takes back the signal of the last change.
 uint32_t nimbeam_dark(void) {
-    if (!bus) return 0;
+    if (!bus && nimbeam_appearance_fd() < 0) return 0;
     p_dbus_connection_read_write(bus, 0);
     bool changed = false;
     for (DBusMessage *m; (m = p_dbus_connection_pop_message(bus)); p_dbus_message_unref(m)) {

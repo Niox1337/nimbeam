@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::mark;
 use serde_json::Value;
 
 fn codex_bucket(v: &Value, r: &mut Reading) {
@@ -12,14 +13,14 @@ fn codex_bucket(v: &Value, r: &mut Reading) {
     } else {
         text_at(v, "normalModelSlug")
     };
-    for field in ["primary", "secondary"] {
+    for field in [mark!("primary"), mark!("secondary")] {
         let window = &v[field];
         let Some(used) = count_at(window, "usedPercent") else {
             continue;
         };
         let name = match count_at(window, "windowDurationMins") {
-            Some(300) => "5 hours".into(),
-            Some(10080) => "Week".into(),
+            Some(300) => mark!("5 hours").into(),
+            Some(10080) => mark!("Week").into(),
             Some(n) => format!("{n} min"),
             None => field.into(),
         };
@@ -38,7 +39,7 @@ fn codex_bucket(v: &Value, r: &mut Reading) {
     {
         r.limits.push(Limit {
             group: group.into(),
-            name: "Budget".into(),
+            name: mark!("Budget").into(),
             used: 100 - left.min(100),
             reset: count_at(limit, "resetsAt").unwrap_or_default() as i64,
             ..Default::default()

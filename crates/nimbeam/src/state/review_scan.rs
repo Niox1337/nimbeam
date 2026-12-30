@@ -3,6 +3,7 @@ use nimbeam_core::{
     Change, Comparison, DiffHit, EntryKind, GitError, Report, Sources, list_changes, load_change,
     search_changes,
 };
+use nimbeam_locale::t;
 #[derive(Default)]
 pub struct DiffFind {
     pub open: bool,
@@ -48,7 +49,7 @@ fn read_changes(folder: String, action: ReviewRequest) -> ReviewResult {
     };
     run().unwrap_or_else(|e| {
         ReviewResult::Failed(if e.is_io() {
-            "Could not read changes.".into()
+            t!("Could not read changes.").into()
         } else {
             e.to_string()
         })
@@ -166,7 +167,7 @@ pub fn look(s: &mut State, scans: &mut Option<Worker<ReviewResult>>, notify: &No
                     scanned(
                         s,
                         result.unwrap_or_else(|_| {
-                            ReviewResult::Failed("Could not read changes.".into())
+                            ReviewResult::Failed(t!("Could not read changes.").into())
                         }),
                     )
                 }
@@ -190,7 +191,7 @@ pub fn look(s: &mut State, scans: &mut Option<Worker<ReviewResult>>, notify: &No
         }
         Err(_) => scanned(
             s,
-            ReviewResult::Failed("Could not start the review.".into()),
+            ReviewResult::Failed(t!("Could not start the review.").into()),
         ),
     }
 }

@@ -1,5 +1,7 @@
 use super::player::{deliver, finish, listen, start, start_fault};
 use crate::*;
+use nimbeam_locale::{mark, t};
+use std::path::Path;
 
 /// Drain ready output and return the next absolute deadline in nanoseconds.
 pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wake) -> Option<u64> {
@@ -27,6 +29,9 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             i += 1;
         }
     }
+
+    let parted = players.iter().filter(|p| p.is_parted());
+    g.parted = parted.map(|p| p.seat.thread).collect();
 
     let dir = timeline_dir();
     g.hear_saves(&dir);
@@ -82,11 +87,20 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
         g.threads[i].run = Some(run_mark(&job, phase));
         if job.mark == Mark::Failed {
             let error = if job.from_cue {
-                "The queued cue could not be saved. Nothing was sent."
+                mark!("The queued cue could not be saved. Nothing was sent.")
             } else {
-                "The run could not be saved. Nothing was sent."
+                mark!("The run could not be saved. Nothing was sent.")
             };
             g.hear(seat, Event::Fault(error.into()));
+            g.ended(seat, Outcome::Failed);
+            continue;
+        }
+        if !job.folder.is_empty()
+            && !remote::is_remote(&job.folder)
+            && matches!(Path::new(&job.folder).try_exists(), Ok(false))
+        {
+            let error = t!("The folder {folder} no longer exists.", folder = job.folder);
+            g.hear(seat, Event::Fault(error));
             g.ended(seat, Outcome::Failed);
             continue;
         }

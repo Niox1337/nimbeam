@@ -48,15 +48,19 @@ fn only_a_matching_turn_accepts_a_steer_and_a_refusal_leaves_the_queue_intact()
     let line: Value = serde_json::from_str(&steering_line(&mut g, &mut j))?;
     assert!(line["method"] == "turn/steer" && line["params"]["expectedTurnId"] == "turn");
     let ack = json!({"id":line["id"],"result":{"turnId":"turn"}}).to_string();
+    g.hear(j.seat, Event::Delta("Hello ".into()));
     for _ in 0..2 {
         for e in decode(&mut j, &ack) {
             g.hear(j.seat, e)
         }
     }
+    g.hear(j.seat, Event::Delta("world".into()));
+    g.hear(j.seat, Event::Message("Hello world".into()));
     assert!(
-        g.threads[0].entries.len() == 1
-            && g.threads[0].entries[0].text == "Follow\n/a"
-            && g.threads[0].entries[0].account == 8
+        g.threads[0].entries.len() == 2
+            && g.threads[0].entries[0].text == "Hello world"
+            && g.threads[0].entries[1].text == "Follow\n/a"
+            && g.threads[0].entries[1].account == 8
     );
     assert!(g.steer(1, 4));
     let second: Value = serde_json::from_str(&steering_line(&mut g, &mut j))?;

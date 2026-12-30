@@ -1,10 +1,15 @@
 //! The files of a project folder, on the computer that holds them.
 
-use crate::remote::{self, Call, is_remote};
+use crate::{
+    flush_file,
+    remote::{self, Call, is_remote},
+};
+use nimbeam_locale::mark;
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::{
+    borrow::Cow,
     collections::{HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -98,11 +103,11 @@ fn read_disk(path: &str, stamp: FileStamp, limit: u64) -> Option<Disk> {
         message: String::new(),
     };
     if stamp.size > limit {
-        disk.message = "File larger than 2 MB".into()
+        disk.message = mark!("File larger than 2 MB").into()
     } else {
         let bytes = bounded(Path::new(path), limit, true)?;
         if bytes.contains(&0) {
-            disk.message = "Binary file".into()
+            disk.message = mark!("Binary file").into()
         } else {
             disk.text = String::from_utf8(bytes).unwrap_or_else(|e| {
                 disk.readonly = true;
@@ -116,16 +121,20 @@ pub fn local_file(folder: &str, link: &str) -> Option<String> {
     if folder.is_empty() || link.is_empty() || link.starts_with("//") {
         return None;
     }
-    let name = if let Some((path, line)) = link.split_once(':') {
+    // The colon of a Windows drive does not start a line number.
+    let drive = cfg!(windows)
+        && matches!(link.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+    let start = if drive { 2 } else { 0 };
+    let name = if let Some((path, line)) = link[start..].split_once(':') {
         if path.is_empty() || line.is_empty() || !line.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        path
+        &link[..start + path.len()]
     } else {
         link
     };
     #[cfg(windows)]
-    if Path::new(name).has_root() {
+    if !drive && Path::new(name).has_root() {
         return None;
     }
     let root = fs::canonicalize(folder).ok()?;
@@ -134,7 +143,7 @@ pub fn local_file(folder: &str, link: &str) -> Option<String> {
         return None;
     }
     let name = plain(path.to_str()?);
-    (path.is_file() || path.is_dir() && bundle(name)).then(|| name.into())
+    (path.is_file() || path.is_dir() && bundle(&name)).then(|| name.into())
 }
 fn extension(path: &str) -> String {
     Path::new(path)
@@ -163,10 +172,14 @@ pub fn bundle(path: &str) -> bool {
     )
 }
 /// The path without the `\\?\` prefix of Windows, which other programs do not accept.
-pub fn plain(path: &str) -> &str {
+pub fn plain(path: &str) -> Cow<'_, str> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}").into();
+    }
     path.strip_prefix(r"\\?\")
         .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
         .unwrap_or(path)
+        .into()
 }
 
 /// A file of a project to read again or to store.
@@ -221,7 +234,7 @@ impl FileJob {
             f.write_all(text.as_bytes())?;
             #[cfg(unix)]
             f.set_permissions(fs::Permissions::from_mode(stamp.mode))?;
-            f.sync_all()?;
+            flush_file(&f)?;
             drop(f);
             if !self.unchanged(stamp) {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -365,7 +378,7 @@ pub fn existing_links(folder: &str, names: Vec<String>) -> Vec<String> {
 
 fn git_files(folder: &str) -> Option<Vec<String>> {
     use std::{sync::mpsc, time::Duration};
-    let mut command = Command::new("git");
+    let mut command = Command::new(crate::locate("git")?);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(
         &mut command,

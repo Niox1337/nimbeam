@@ -3,6 +3,7 @@ use super::{
     workflow::{hand_over, reaches, round_parts},
 };
 use crate::*;
+use nimbeam_locale::{mark, t, tr};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The copies of the project in which the steps of a workflow run at the same time.
@@ -162,7 +163,7 @@ impl Thread {
         for lane in std::mem::take(&mut self.lanes).copies.into_values() {
             if lane.open {
                 let folder = remote::shown_folder(&lane.folder);
-                let text = format!("The changes in {folder} were not merged");
+                let text = t!("The changes in {folder} were not merged", folder);
                 self.push(EntryKind::Step, self.conductor, text)
             }
         }
@@ -266,9 +267,9 @@ impl Stage {
             let part = &mut t.score[p];
             part.status = PartStatus::Playing;
             part.activity = match step {
-                Setup | SettingUp => "Setting up the copy",
-                _ if copied => "Copying the project",
-                _ => "Merging the changes",
+                Setup | SettingUp => mark!("Setting up the copy"),
+                _ if copied => mark!("Copying the project"),
+                _ => mark!("Merging the changes"),
             }
             .into()
         }
@@ -368,7 +369,10 @@ impl Stage {
             .filter(|lane| done.kept.contains(&lane.root))
             .map(|lane| {
                 let folder = remote::shown_folder(&lane.folder);
-                format!("The copy in {folder} stays because it may have newer changes")
+                t!(
+                    "The copy in {folder} stays because it may have newer changes",
+                    folder
+                )
             })
             .collect();
         for text in kept {
@@ -415,7 +419,10 @@ impl Stage {
                 t.push(
                     EntryKind::Step,
                     lead,
-                    format!("Steps run one after another because {reason}"),
+                    t!(
+                        "Steps run one after another because {reason}",
+                        reason = tr(&reason)
+                    ),
                 );
                 let id = t.id;
                 let (own, rest) = std::mem::take(&mut self.preparations)
@@ -493,6 +500,7 @@ impl Stage {
             return;
         }
         self.threads[i].phase = Phase::Idle;
+        self.prompts.held.remove(&id);
         if outcome == Outcome::Failed {
             self.news.push((id, News::Failed))
         }
@@ -520,8 +528,16 @@ impl Stage {
         files: Vec<String>,
         mark: String,
     ) {
+        let t = &self.threads[i];
+        // The other parts that start from this copy wait for the end of the conflict too.
+        let same = |w: &mut Preparation| {
+            let merges = w.thread == t.id && w.step == Merge;
+            merges && t.merge_for(w.part).sources.iter().any(|s| s.lane == lane)
+        };
+        let queued = self.preparations.extract_if(.., same);
+        let queued: Vec<_> = queued.filter_map(|w| w.part).collect();
         let t = &mut self.threads[i];
-        if let Some(p) = work.part {
+        for p in queued.into_iter().chain(work.part) {
             t.score[p].status = PartStatus::Waiting;
             t.score[p].activity.clear()
         }
@@ -529,7 +545,11 @@ impl Stage {
         let inside = |&p: &usize| lanes[p] == Some(lane) && t.score[p].status == PartStatus::Done;
         let last = (0..lanes.len()).rev().find(inside);
         let (Some(p), Some(copy)) = (last, t.lanes.copies.get_mut(&lane)) else {
-            return self.unprepared(i, work.part, "The copies could not be merged.".into());
+            return self.unprepared(
+                i,
+                work.part,
+                mark!("The copies could not be merged.").into(),
+            );
         };
         let conflict = copy.conflict.get_or_insert_default();
         if !mark.is_empty() {
@@ -547,11 +567,11 @@ impl Stage {
         }
         if tried {
             part.status = PartStatus::Failed;
-            part.activity = format!("Conflicts in {names}");
+            part.activity = t!("Conflicts in {names}", names);
             return self.rest(i, Outcome::Failed);
         }
         part.status = PartStatus::Playing;
-        part.activity = format!("Resolving {names}");
+        part.activity = t!("Resolving {names}", names);
         let whole = format!(
             "You ran the step \"{}\" with this result:\n{}\n\n{prompt}",
             part.title, part.result

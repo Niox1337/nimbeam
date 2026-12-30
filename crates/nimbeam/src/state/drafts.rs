@@ -1,4 +1,6 @@
 use super::*;
+use std::thread::{self, JoinHandle};
+
 #[derive(Default)]
 pub struct Drafts {
     pub saved: Vec<SavedPrompt>,
@@ -6,6 +8,8 @@ pub struct Drafts {
     pub due_ns: u64,
     pub unreadable: bool,
     pub failed: bool,
+    /// Writes the drafts and tells whether that worked.
+    pub writing: Option<JoinHandle<bool>>,
 }
 impl Composer {
     pub fn prompt(&self) -> Prompt {
@@ -130,25 +134,51 @@ pub fn read_drafts(s: &mut State, dir: &str) {
     }
     s.composer.drafts.saved = saved
 }
+/// Saves the drafts in the background about once a second, or directly when `closing`.
 pub fn keep_drafts(s: &mut State, dir: &str, now: u64, closing: bool) {
     let d = &mut s.composer.drafts;
+    if let Some(write) = d.writing.take_if(|w| closing || w.is_finished()) {
+        d.failed = !write.join().unwrap_or(false);
+        if d.failed {
+            s.notice = t!("Drafts could not be saved.").into()
+        }
+    }
+    let next = now.saturating_add(1_000_000_000);
     if !(d.dirty || closing && d.failed) {
+        if d.writing.is_none() {
+            d.due_ns = 0
+        } else if now >= d.due_ns {
+            d.due_ns = next
+        }
         return;
     }
     if !closing && d.due_ns == 0 {
-        d.due_ns = now.saturating_add(1_000_000_000)
+        d.due_ns = next
     }
     if !closing && now < d.due_ns {
+        return;
+    }
+    if d.writing.is_some() {
+        d.due_ns = next;
         return;
     }
     d.due_ns = 0;
     let n = d.saved.len();
     s.park();
     let d = &mut s.composer.drafts;
-    d.failed = d.unreadable || save_drafts(dir, &d.saved).is_err();
+    d.failed = d.unreadable;
+    if !d.failed && closing {
+        d.failed = save_drafts(dir, &d.saved).is_err()
+    } else if !d.failed {
+        let (dir, saved) = (dir.to_owned(), d.saved.clone());
+        let write = move || save_drafts(&dir, &saved).is_ok();
+        d.writing = thread::Builder::new().spawn(write).ok();
+        d.failed = d.writing.is_none();
+        d.due_ns = next
+    }
     d.saved.truncate(n);
     if d.failed {
-        s.notice = "Drafts could not be saved.".into()
+        s.notice = t!("Drafts could not be saved.").into()
     }
     d.dirty = false
 }

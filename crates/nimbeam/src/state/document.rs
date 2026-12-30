@@ -39,6 +39,7 @@ pub struct Document {
     newline: String,
     bom: bool,
     pub sel: Selection,
+    /// The cell that the caret keeps while it moves up and down.
     column: Option<usize>,
     undo: VecDeque<Revision>,
     redo: Vec<Revision>,
@@ -92,6 +93,21 @@ impl Default for Document {
     fn default() -> Self {
         document("")
     }
+}
+/// The byte and the cell of each caret place in a line, with tabs of up to four cells.
+fn stops(line: &str) -> Vec<(usize, usize)> {
+    let (mut at, mut cell) = (0, 0);
+    let mut out = vec![(at, cell)];
+    for (c, width) in winc_pty::width::cells(line) {
+        at += c.len_utf8();
+        cell = if c == '\t' {
+            (cell / 4 + 1) * 4
+        } else {
+            cell + width
+        };
+        out.push((at, cell))
+    }
+    out
 }
 impl Document {
     pub fn dirty(&self) -> bool {
@@ -281,19 +297,19 @@ impl Document {
     }
     pub fn vertical(&mut self, down: bool, mods: Mods) {
         let p = self.sel.caret;
-        let col = self.column.unwrap_or(p.col);
         let last = self.last();
         if primary(mods) || down && p.row == last.row || !down && p.row == 0 {
             self.go(if down { last } else { Position::default() }, mods.shift)
         } else {
-            self.go(
-                Position {
-                    row: if down { p.row + 1 } else { p.row - 1 },
-                    col,
-                },
-                mods.shift,
-            );
-            self.column = Some(col)
+            let row = if down { p.row + 1 } else { p.row - 1 };
+            let (line, target) = (&self.lines[p.row], &self.lines[row]);
+            let here = || stops(&line[..p.col]).last().map_or(0, |s| s.1);
+            let cell = self.column.unwrap_or_else(here);
+            let near = stops(&target[..line_end(target)]).into_iter().rev();
+            let near = near.min_by_key(|s| s.1.abs_diff(cell));
+            let col = near.map_or(0, |s| s.0);
+            self.go(Position { row, col }, mods.shift);
+            self.column = Some(cell)
         }
     }
     pub(super) fn newline(&self) -> &str {

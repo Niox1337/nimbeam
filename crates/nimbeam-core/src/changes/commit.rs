@@ -4,7 +4,8 @@ use super::{
     git::TempFile,
     process::{read_bytes, read_text},
 };
-use nimbeam_git::git::Operation;
+use nimbeam_git::git::operation_in_progress;
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::Path};
 
@@ -65,8 +66,9 @@ pub(super) fn check_paths(
     }
     for path in changed.split('\0') {
         if !path.is_empty() && !allowed.contains(path) {
-            return Err(GitError::new(format!(
-                "The commit would overwrite staged changes in {path}."
+            return Err(GitError::new(t!(
+                "The commit would overwrite staged changes in {path}.",
+                path
             )));
         }
     }
@@ -113,9 +115,9 @@ impl Repository {
         ];
         let diff = read_bytes(&args, self.execute(&args, index, Vec::new(), None)?)?;
         if !matches_review(files, &diff) {
-            return Err(GitError::new(
-                "The files changed. Review the changes again.",
-            ));
+            return Err(GitError::new(t!(
+                "The files changed. Review the changes again."
+            )));
         }
         drop(diff);
         // Publish the locked index only after the hooks and signing succeed.
@@ -157,13 +159,44 @@ impl Repository {
         self.git
             .commit_with_index(Path::new(&self.cwd), message, Path::new(index))
             .map_err(GitError::new)?;
+        // Takes the changes of the hooks into the index, which is published even without them.
+        let _ = self.take_hooked(files, &staged, &tree, lock);
         guard.publish(&real)
+    }
+
+    /// Gives an index the files that differ between a tree and the last commit, except those that
+    /// the user has staged and not selected.
+    fn take_hooked(
+        &self,
+        files: &[Selection],
+        staged: &str,
+        tree: &str,
+        index: &str,
+    ) -> Result<(), GitError> {
+        let args = ["diff", "--no-renames", "--name-only", "-z", tree, "HEAD"];
+        let hooked = self.run(&args, "")?;
+        let mut kept: HashSet<_> = staged.split('\0').collect();
+        kept.insert("");
+        for file in files {
+            kept.remove(file.path.as_str());
+        }
+        let paths: Vec<_> = hooked.split('\0').filter(|p| !kept.contains(p)).collect();
+        // Without a path the reset would take the whole index.
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let reset = ["reset", "-q", LISTED[0], LISTED[1], "HEAD"];
+        let input = paths.join("\0").into_bytes();
+        read_text(&reset, self.execute(&reset, index, input, None)?)?;
+        Ok(())
     }
 
     pub fn check_operation(&self) -> Result<(), GitError> {
         let dir = self.run(&["rev-parse", "--absolute-git-dir"], "")?;
-        if Operation::detect(Path::new(&dir)).is_some() {
-            return Err(GitError::new("Finish the Git operation in progress first."));
+        if operation_in_progress(Path::new(&dir)) {
+            return Err(GitError::new(t!(
+                "Finish the Git operation in progress first."
+            )));
         }
         Ok(())
     }

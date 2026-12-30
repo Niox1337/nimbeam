@@ -65,18 +65,30 @@ pub fn cue_label(local: u64, now: u64) -> String {
         return time;
     }
     if day == today + 1 {
-        return format!("Tomorrow {time}");
+        return t!("Tomorrow {time}", time);
     }
     let Some(date) = civil(local, false) else {
         return time;
     };
     let months = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        t!("Jan"),
+        t!("Feb"),
+        t!("Mar"),
+        t!("Apr"),
+        t!("May"),
+        t!("Jun"),
+        t!("Jul"),
+        t!("Aug"),
+        t!("Sep"),
+        t!("Oct"),
+        t!("Nov"),
+        t!("Dec"),
     ];
-    format!(
-        "{:02} {} {time}",
-        date.tm_mday,
-        months.get(date.tm_mon as usize).unwrap_or(&"")
+    t!(
+        "{day} {month} {time}",
+        day = format!("{:02}", date.tm_mday),
+        month = months.get(date.tm_mon as usize).unwrap_or(&""),
+        time
     )
 }
 pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
@@ -102,9 +114,9 @@ pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
         s.stage.jobs.truncate(jobs);
         s.stage.preparations.retain(|w| w.thread != id);
         s.stage.threads[i] = before;
-        s.notice = "The cue could not be saved. Nothing was sent.".into()
+        s.notice = t!("The cue could not be saved. Nothing was sent.").into()
     } else {
-        s.notice = "The cued agent is unavailable.".into()
+        s.notice = t!("The cued agent is unavailable.").into()
     }
     if c.repeat != Repetition::Once {
         c.id = s.stage.threads[i].cue_id(s.now_ms)
@@ -168,7 +180,7 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
                 s.guard.checks.remove(&id);
                 s.stage.saves.push(id);
                 if s.notice.is_empty() {
-                    s.notice = "Continuation cancelled. The thread has moved on.".into()
+                    s.notice = t!("Continuation cancelled. The thread has moved on.").into()
                 }
                 changed = true;
                 next_index = k;

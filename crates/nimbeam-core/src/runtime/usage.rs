@@ -1,7 +1,8 @@
 use crate::*;
+use nimbeam_locale::mark;
 
 pub(crate) const USAGE_NS: u64 = 20000000000;
-const UNCONFIRMED: &str = "Not confirmed, try again";
+const UNCONFIRMED: &str = mark!("Not confirmed, try again");
 const READ_LIMITS: &str = "{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n";
 
 /// A control exchange with no user input. Only a context read resumes a session.
@@ -169,8 +170,8 @@ impl Probe {
             if let Some(attempt) = &mut self.attempt {
                 attempt.note = Some(match text_at(&v["result"], "outcome") {
                     "reset" | "alreadyRedeemed" => "",
-                    "nothingToReset" => "Nothing to reset",
-                    "noCredit" => "No reset left",
+                    "nothingToReset" => mark!("Nothing to reset"),
+                    "noCredit" => mark!("No reset left"),
                     _ => UNCONFIRMED,
                 })
             }
@@ -254,7 +255,16 @@ impl Probe {
         let data = if self.member.agent == Agent::DeepSeek {
             deepseek_balance(text)
         } else {
-            agy_usage(text)
+            let file = home_dir().map(|home| home + "/.gemini/antigravity-cli/settings.json");
+            let settings =
+                file.and_then(|file| bounded(std::path::Path::new(&file), 1 << 20, false));
+            agy_usage(text).map(|r| Reading {
+                context: Some(Context {
+                    model: agy_default(&settings.unwrap_or_default()),
+                    ..Default::default()
+                }),
+                ..r
+            })
         };
         data.map_or(Poll::Failed, |r| Poll::Done(Box::new(r)))
     }
@@ -415,23 +425,27 @@ pub fn read_usage(
     running.iter().map(|p| p.until_ns).min()
 }
 
-/// The curl of the system.
+/// The curl of the system, without the variables of this process.
 pub(super) fn curl() -> io::Result<Command> {
     #[cfg(windows)]
-    let curl = {
+    let mut curl = {
         let root = std::env::var("SystemRoot")
             .ok()
             .filter(|s| !s.is_empty())
             .ok_or(io::ErrorKind::NotFound)?;
-        let root = std::path::Path::new(&root);
-        if !root.is_absolute() {
+        let path = std::path::Path::new(&root);
+        if !path.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        root.join(r"System32\curl.exe")
+        Command::new(path.join(r"System32\curl.exe"))
     };
     #[cfg(not(windows))]
-    let curl = "/usr/bin/curl";
-    Ok(Command::new(curl))
+    let mut curl = Command::new("/usr/bin/curl");
+    curl.env_clear();
+    // Windows finds its network libraries through this variable.
+    #[cfg(windows)]
+    curl.envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)));
+    Ok(curl)
 }
 
 fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Result<Probe> {
@@ -448,8 +462,7 @@ fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Resul
         "--config",
         "-",
         "https://api.deepseek.com/user/balance",
-    ])
-    .env_clear();
+    ]);
     super::use_proxy(&mut cmd);
     let mut child = Process::spawn(
         cmd,

@@ -1,9 +1,12 @@
 use crate::*;
-use std::collections::HashMap;
+use nimbeam_locale::mark;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct QueueState {
     pub editing: HashMap<u64, u64>,
+    /// The threads whose queue goes on when the edit of its first prompt ends.
+    pub held: HashSet<u64>,
     pub(crate) turns: Vec<RunningTurn>,
 }
 
@@ -121,7 +124,7 @@ pub(super) fn steering(g: &mut Stage, i: usize, seat: Seat, event: Steering) {
                 g.threads[i].push(
                     EntryKind::Step,
                     seat.agent,
-                    "The prompt stayed in the queue.",
+                    mark!("The prompt stayed in the queue."),
                 );
                 g.saves.push(seat.thread);
                 return;
@@ -131,7 +134,10 @@ pub(super) fn steering(g: &mut Stage, i: usize, seat: Seat, event: Steering) {
             };
             let t = &mut g.threads[i];
             t.plan.clear();
-            t.close_reply();
+            // Codex and Pi finish the message they write before they read the prompt.
+            if !matches!(seat.agent, Agent::Codex | Agent::Pi) {
+                t.close_reply()
+            }
             t.entries.push(Entry {
                 kind: EntryKind::Prompt,
                 agent: seat.agent,

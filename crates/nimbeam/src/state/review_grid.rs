@@ -10,6 +10,8 @@ pub struct DiffText {
     pub new: u64,
     pub mate: Option<usize>,
     pub spans: Vec<Span>,
+    /// Where the rows after the first one start.
+    pub cuts: Vec<usize>,
 }
 #[derive(Clone, Copy)]
 pub struct DiffRow {
@@ -74,6 +76,7 @@ impl DiffGrid {
                     },
                     mate: None,
                     spans: Vec::new(),
+                    cuts: Vec::new(),
                 };
                 if run.kind == LineKind::Place {
                     numbers = hunk_numbers(raw);
@@ -106,6 +109,28 @@ impl DiffGrid {
     }
 }
 impl DiffText {
+    /// Divides the line into rows of `columns` cells, counting a character as wide as its bytes.
+    fn cut(&mut self, columns: usize) {
+        let end = |cell: usize, c: char| match c {
+            '\t' => (cell / 4 + 1) * 4,
+            _ => cell + c.len_utf8(),
+        };
+        self.cuts.clear();
+        let mut cell = 0;
+        for (i, c) in self.raw.char_indices() {
+            if cell > 0 && end(cell, c) > columns {
+                self.cuts.push(i);
+                cell = 0
+            }
+            cell = end(cell, c)
+        }
+    }
+    /// The first byte and the text of a row.
+    pub fn piece(&self, part: usize) -> (usize, &str) {
+        let cut = |k: usize| self.cuts.get(k).copied().unwrap_or(self.raw.len());
+        let from = part.checked_sub(1).map_or(0, cut);
+        (from, &self.raw[from..cut(part)])
+    }
     pub fn number(&self) -> u64 {
         if self.kind == LineKind::Removed {
             self.old
@@ -147,6 +172,10 @@ impl State {
             relocate(&mut self.history.comments, thread, path, &self.review.grid)
         }
         self.review.grid.step = self.code_step();
+        let columns = self.review.grid.columns;
+        for line in &mut self.review.grid.lines {
+            line.cut(columns)
+        }
         let grid = &self.review.grid;
         let mut rows = Vec::new();
         let mut top = 0.;
@@ -159,14 +188,13 @@ impl State {
                 .mate
                 .filter(|_| grid.split)
                 .and_then(|j| grid.lines.get(j));
-            let length = line.raw.len().max(mate.map_or(0, |m| m.raw.len()));
             let extra = line
                 .note_height(self, path)
                 .max(mate.map_or(0., |m| m.note_height(self, path)));
             let parts = if header {
                 1
             } else {
-                length.div_ceil(grid.columns.max(1)).max(1)
+                line.cuts.len().max(mate.map_or(0, |m| m.cuts.len())) + 1
             };
             for part in 0..parts {
                 let last = part + 1 == parts;
@@ -216,10 +244,9 @@ impl Review {
             .mate
             .filter(|_| self.grid.split && line.kind == LineKind::Added)
             .unwrap_or(hit.line as usize);
-        if let Some(row) = self.grid.rows.iter().find(|r| {
-            r.line == index
-                && (r.last || (r.part + 1).saturating_mul(self.grid.columns) > hit.at as usize)
-        }) {
+        let part = line.cuts.partition_point(|&at| at <= hit.at as usize);
+        let mut rows = self.grid.rows.iter();
+        if let Some(row) = rows.find(|r| r.line == index && (r.last || r.part == part)) {
             self.reveal =
                 Some((file as f32 * FILE_STEP + 50. + row.top - (self.height / 3.).floor()).max(0.))
         }

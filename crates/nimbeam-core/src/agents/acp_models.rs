@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +90,7 @@ pub(crate) fn acp_options(result: &Value, job: &mut Job) -> Models {
         automatic: offers_auto(&job.acp.mode, agent),
         names: job.acp.model.items.clone(),
         efforts: job.acp.effort.items.clone(),
+        ..Models::default()
     }
 }
 
@@ -139,10 +141,10 @@ pub(crate) fn acp_configure(id: &str, job: &mut Job, out: &mut Vec<Event>) {
                 job.acp.model.current = value.clone();
                 return;
             }
-            out.push(Event::Fault(format!(
-                "{} did not accept model {}.",
-                job.seat.agent.label(),
-                job.model
+            out.push(Event::Fault(t!(
+                "{agent} did not accept model {model}.",
+                agent = job.seat.agent.label(),
+                model = job.model
             )));
             out.push(Event::Finished);
             return;

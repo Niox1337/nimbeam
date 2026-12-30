@@ -2,12 +2,14 @@ use super::{
     Change, GitError, Repository,
     checkpoint::end_ref,
     checkpoint_ref,
+    diff::boundary,
     git::{TempFile, git_command},
-    process::BytesOutput,
+    process::{BytesOutput, read_text},
     read_diff,
     search::PATCH_LIMIT,
 };
 use crate::remote::{Call, there};
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, io::Read, path::Path};
 
@@ -95,6 +97,15 @@ pub fn load_change(folder: &str, c: &Comparison, file: &Change) -> Result<Change
         folder,
         || Call::Change(c.clone(), file.clone()),
         || reader(folder)?.load_change(c, file),
+    )?
+}
+
+/// Loads all files at once and without their lines. A file that is no longer changed is left out.
+pub fn load_marks(folder: &str, c: &Comparison, files: &[Change]) -> Result<Vec<Change>, GitError> {
+    there(
+        folder,
+        || Call::Marks(c.clone(), files.to_vec()),
+        || reader(folder)?.load_marks(c, files),
     )?
 }
 
@@ -250,7 +261,7 @@ impl Repository {
 
     fn names(&self, args: &[&str]) -> Result<String, GitError> {
         String::from_utf8(self.output(args, "", false, None)?.stdout)
-            .map_err(|_| GitError::new("A file name is not valid UTF-8."))
+            .map_err(|_| GitError::new(t!("A file name is not valid UTF-8.")))
     }
 
     // A staged deletion can leave a working file at the same path.
@@ -285,8 +296,7 @@ impl Repository {
                 ..Default::default()
             };
             if old.is_none()
-                && !c.ignore
-                && let Some(added) = new_file(&format!("{}/{path}", c.root))
+                && let Some(added) = new_file(&format!("{}/{path}", c.root), c.ignore)
             {
                 file.added = added;
                 report.changes.push(file);
@@ -390,15 +400,126 @@ impl Repository {
         }
         let mut changes = read_diff(&result.stdout, false).into_iter();
         let Some(mut change) = changes.next() else {
-            return Err(GitError::new("The file changed. Refresh Changes."));
+            return Err(GitError::new(t!("The file changed. Refresh Changes.")));
         };
         if changes.next().is_some() {
-            return Err(GitError::new("The path now contains several changes."));
+            return Err(GitError::new(t!("The path now contains several changes.")));
         }
         change.path.clone_from(&file.path);
         change.extra = file.extra;
         change.replaced = file.replaced;
         Ok(change)
+    }
+
+    /// Collects the files of a diff by their first line. Those that are large or there twice have
+    /// no mark.
+    fn read_marks(
+        &self,
+        args: &[&str],
+        index: &str,
+        found: &mut HashMap<String, Change>,
+    ) -> Result<(), GitError> {
+        const LIMIT: usize = PATCH_LIMIT as usize;
+        const NEXT: &[u8] = b"\ndiff --git ";
+        let unread = || Change {
+            large: true,
+            ..Default::default()
+        };
+        let mut add = |file: &[u8]| {
+            // Git names a conflict before the file that has it.
+            let own = &file[..boundary(file, b"\n* Unmerged path ")];
+            let change = read_diff(own, false).pop();
+            let mut change = change.filter(|_| own.len() <= LIMIT).unwrap_or_else(unread);
+            change.fold();
+            change.hunks.clear();
+            let first = own.split(|&b| b == b'\n').next().unwrap_or_default();
+            found
+                .entry(String::from_utf8_lossy(first).into_owned())
+                .and_modify(|twice| *twice = unread())
+                .or_insert(change);
+        };
+        let (mut buf, mut from) = (Vec::new(), 0);
+        let status = self.stream(args, index, |bytes| {
+            buf.extend_from_slice(bytes);
+            loop {
+                let end = from + boundary(&buf[from..], NEXT);
+                if end == buf.len() {
+                    break;
+                }
+                add(&buf[..end]);
+                buf.drain(..end);
+                from = 0;
+            }
+            from = buf.len().saturating_sub(NEXT.len() - 1);
+            if from > LIMIT {
+                buf.drain(LIMIT + 1..from);
+                from = LIMIT + 1
+            }
+            true
+        })?;
+        add(&buf);
+        if status.is_some_and(|s| s.success()) {
+            Ok(())
+        } else {
+            Err(GitError::new(t!("Could not read changes.")))
+        }
+    }
+
+    pub fn load_marks(&self, c: &Comparison, files: &[Change]) -> Result<Vec<Change>, GitError> {
+        let root = self.at(c.root.clone());
+        // Git writes such a name in quotes.
+        let quoted = |b: u8| b.is_ascii_control() || matches!(b, b'"' | b'\\');
+        let alone = |f: &Change| f.replaced || f.path.bytes().any(quoted);
+        let mut found = HashMap::new();
+        if files.iter().any(|f| !f.extra) {
+            let folder = format!("./{}", c.prefix);
+            let mut args = diff_args(c, false, false, &c.base);
+            args.push(&folder);
+            root.read_marks(&args, "", &mut found)?;
+        }
+        let extra = files.iter().filter(|f| f.extra && !alone(f));
+        if extra.clone().next().is_some() {
+            let temp = TempFile::create()?;
+            let index = &temp.path;
+            let tree = root
+                .git
+                .empty_tree(Path::new(&root.cwd))
+                .map_err(GitError::new)?;
+            root.run(&["read-tree", "--empty"], index)?;
+            // Git compares the files themselves, because the entries have no file times.
+            let entries = extra.map(|f| format!("100644 {tree}\t{}\0", f.path));
+            let entries = entries.collect::<String>().into_bytes();
+            let args = ["update-index", "-z", "--index-info"];
+            read_text(&args, root.execute(&args, index, entries, None)?)?;
+            // The other diff of a new file always shows whether it is executable.
+            let mut args = vec!["-c", "core.fileMode=true"];
+            args.extend(diff_args(c, false, false, &tree));
+            root.read_marks(&args, index, &mut found)?;
+        }
+        let mut all = Vec::new();
+        for file in files {
+            if alone(file) {
+                match root.load_change(c, file) {
+                    Ok(mut change) => {
+                        change.fold();
+                        change.hunks.clear();
+                        all.push(change)
+                    }
+                    Err(e) if e.is_io() => return Err(e),
+                    Err(_) => {}
+                }
+            } else if let Some(read) = found.get(&format!("diff --git a/{0} b/{0}", file.path)) {
+                let known = if read.large { file } else { read };
+                all.push(Change {
+                    path: file.path.clone(),
+                    extra: file.extra,
+                    replaced: file.replaced,
+                    large: read.large,
+                    ..known.clone()
+                })
+            }
+        }
+        Ok(all)
     }
 }
 
@@ -461,10 +582,10 @@ impl Change {
 
 fn counts(raw: &str, change: &mut Change) -> Result<(), GitError> {
     let Some((added, rest)) = raw.split_once('\t') else {
-        return Err(GitError::new("Could not read file counts."));
+        return Err(GitError::new(t!("Could not read file counts.")));
     };
     let Some((removed, path)) = rest.split_once('\t') else {
-        return Err(GitError::new("Could not read file counts."));
+        return Err(GitError::new(t!("Could not read file counts.")));
     };
     change.added = added.parse().unwrap_or_default();
     change.removed = removed.parse().unwrap_or_default();
@@ -479,7 +600,7 @@ pub(super) fn scan_report(raw: &str, report: &mut Report) -> Result<(), GitError
         let mut file = Change::default();
         counts(record, &mut file)?;
         if file.path.is_empty() {
-            return Err(GitError::new("Missing file name in changes."));
+            return Err(GitError::new(t!("Missing file name in changes.")));
         }
         report.changes.push(file);
     }
@@ -490,7 +611,8 @@ fn is_link(c: &Comparison, path: &str) -> bool {
     fs::symlink_metadata(Path::new(&c.root).join(path)).is_ok_and(|m| m.is_symlink())
 }
 
-fn new_file(path: &str) -> Option<u64> {
+/// The number of lines in a new file. With `ignore`, a file of blank lines has none.
+fn new_file(path: &str, ignore: bool) -> Option<u64> {
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -513,7 +635,8 @@ fn new_file(path: &str) -> Option<u64> {
     if bytes.len() as u64 > PATCH_LIMIT {
         return None;
     }
-    if bytes.is_empty() || bytes.contains(&0) {
+    let blank = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    if bytes.is_empty() || bytes.contains(&0) || ignore && bytes.iter().all(blank) {
         return Some(0);
     }
     Some(

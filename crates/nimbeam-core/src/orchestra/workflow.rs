@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t, tr};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -184,17 +185,17 @@ impl Workflow {
     pub fn problem(&self) -> Option<&'static str> {
         let mut ids = HashSet::new();
         if self.steps.is_empty() {
-            return Some("Add a step first");
+            return Some(mark!("Add a step first"));
         }
         if !self.steps.iter().all(|s| ids.insert(s.id)) {
-            return Some("Two steps have the same id");
+            return Some(mark!("Two steps have the same id"));
         }
         let mut back = self.loops().into_iter();
         let open = |l: &Link| back.next().unwrap_or_default() && l.rounds == 0;
         self.links
             .iter()
             .any(open)
-            .then_some("Set the most rounds of each loop")
+            .then_some(mark!("Set the most rounds of each loop"))
     }
 
     /// The parts of a run, each after the parts it waits for.
@@ -215,7 +216,7 @@ impl Workflow {
                         **back || l.to != id || order.iter().any(|&o| flow.steps[o].id == l.from)
                     })
             });
-            order.push(ready.ok_or("The steps wait for each other")?)
+            order.push(ready.ok_or(mark!("The steps wait for each other"))?)
         }
         let at = |id: u64| order.iter().position(|&o| flow.steps[o].id == id);
         let parts = order.iter().map(|&k| {
@@ -512,7 +513,7 @@ impl Stage {
         let flow = self.workflows.iter().find(|w| w.name == name);
         let parts = match flow {
             Some(flow) => flow.parts(&t.folder),
-            None => Err("It is no longer in the settings"),
+            None => Err(mark!("It is no longer in the settings")),
         };
         let (id, lead) = (t.id, t.conductor);
         self.saves.push(id);
@@ -520,7 +521,11 @@ impl Stage {
         let parts = match parts {
             Ok(parts) => parts,
             Err(why) => {
-                let text = format!("The workflow \"{name}\" did not start. {why}.");
+                let text = t!(
+                    "The workflow \"{name}\" did not start. {why}.",
+                    name,
+                    why = tr(why)
+                );
                 self.threads[i].push(EntryKind::Fault, lead, text);
                 self.news.push((id, News::Failed));
                 return;
@@ -530,7 +535,7 @@ impl Stage {
             &mut self.threads[i],
             lead,
             parts,
-            &format!("Workflow {name}"),
+            &t!("Workflow {name}", name),
         );
         let t = &mut self.threads[i];
         t.workflow = name.into();

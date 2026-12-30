@@ -5,6 +5,7 @@ use super::{
     process::{CAPTURE_BYTES, Message, Output, Process},
 };
 use crate::remote;
+use nimbeam_locale::t;
 use std::{io, process::Command};
 
 const TAIL_BYTES: usize = 8192;
@@ -80,7 +81,7 @@ pub fn run_setup(command: &str, copy: &str, origin: &str, wake: &Wake) -> io::Re
             copy: remote::own_path(copy).into(),
             origin: remote::own_path(origin).into(),
         };
-        Process::remote(copy, "setup", &order, false, wake)?
+        Process::remote(copy, "setup", &order, wake)?
     } else {
         let cmd = setup_command(command, copy, origin);
         Process::spawn(cmd, false, Output::Lines(CAPTURE_BYTES), true, &[], wake)?
@@ -115,8 +116,8 @@ impl SetupRun {
         }
         (child.eof && child.error_eof).then(|| {
             Err(SetupError {
-                reason: child.code.map_or("Ended by a signal".into(), |code| {
-                    format!("Exit code {code}")
+                reason: child.code.map_or(t!("Ended by a signal").into(), |code| {
+                    t!("Exit code {code}", code)
                 }),
                 output: last_lines(&self.tail),
             })

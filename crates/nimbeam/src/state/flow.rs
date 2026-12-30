@@ -1,5 +1,6 @@
 use super::*;
 use nimbeam_core::{Aspect, Link, MOST_ROUNDS, MOST_SUBAGENTS, Step, Workflow, skill_names};
+use nimbeam_locale::t;
 
 pub const STEP_W: f32 = 196.;
 pub const STEP_H: f32 = 60.;
@@ -214,7 +215,7 @@ fn snap(x: f32) -> i64 {
 /// A name no other workflow has.
 fn free_name(list: &[Workflow], at: Option<usize>, wanted: &str) -> String {
     let wanted = match wanted.trim() {
-        "" => "Workflow",
+        "" => t!("Workflow"),
         name => name,
     };
     let taken = |name: &str| {
@@ -249,6 +250,41 @@ pub fn remove_workflow(s: &mut State, w: &Workflow) {
     s.brief()
 }
 
+/// Gives the prompts that wait for a workflow its new name.
+fn rename_choices(s: &mut State, old: &str, name: &str) {
+    let rename = |chosen: &mut String| {
+        let found = chosen == old;
+        if found {
+            name.clone_into(chosen)
+        }
+        found
+    };
+    for t in &mut s.stage.threads {
+        let cues = t.cues.iter_mut().map(|c| &mut c.setup);
+        let mut found = false;
+        for setup in cues.chain(t.queue.iter_mut().map(|q| &mut q.setup)) {
+            found |= rename(&mut setup.workflow)
+        }
+        if found {
+            s.stage.saves.push(t.id)
+        }
+    }
+    let drafts = &mut s.composer.drafts;
+    drafts.dirty |= rename(&mut s.setup.workflow);
+    for setup in drafts.saved.iter_mut().filter_map(|d| d.setup.as_mut()) {
+        drafts.dirty |= rename(&mut setup.workflow)
+    }
+    for chosen in s.phones.workflows.values_mut() {
+        rename(chosen);
+    }
+    if let Some(first) = &mut s.git.first {
+        rename(&mut first.setup.workflow);
+        if let Some(c) = &mut first.cue {
+            rename(&mut c.setup.workflow);
+        }
+    }
+}
+
 /// Changes the open workflow and stores it.
 fn change(s: &mut State, f: impl FnOnce(&mut Workflow)) {
     if let Some(w) = s.settings.workflows.get_mut(s.flow.at) {
@@ -281,7 +317,7 @@ fn add_step(s: &mut State, x: f32, y: f32) -> Option<u64> {
     let step = Step {
         id,
         agent,
-        name: format!("Step {id}"),
+        name: t!("Step {id}", id),
         x,
         y,
         ..Default::default()
@@ -430,9 +466,11 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
         FlowMsg::SaveName => {
             let at = s.flow.at;
             let name = free_name(&s.settings.workflows, Some(at), &s.flow.typed);
-            let old = s.workflow().map(|w| w.name.clone());
-            if old.as_ref() == Some(&s.setup.workflow) {
-                s.setup.workflow.clone_from(&name)
+            if let Some(old) = s.workflow().map(|w| w.name.clone())
+                && !old.is_empty()
+                && old != name
+            {
+                rename_choices(s, &old, &name)
             }
             change(s, |w| w.name = name);
             s.flow.dismiss()

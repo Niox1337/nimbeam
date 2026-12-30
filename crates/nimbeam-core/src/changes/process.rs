@@ -3,6 +3,7 @@ use nimbeam_git::{
     git::{OPERATION_TIMEOUT, find_root},
     process::{self, MAX_OUTPUT, Output, RunError},
 };
+use nimbeam_locale::t;
 use std::{
     ffi::OsStr,
     io,
@@ -29,7 +30,7 @@ impl Repository {
             if self.asked {
                 self.git.command_with_hooks(&root, cwd)
             } else {
-                self.git.command_in(&root, cwd, false)
+                self.git.command_in(&root, cwd)
             }
         } else {
             let mut cmd = self.git.at(cwd);
@@ -64,9 +65,10 @@ impl Repository {
     pub(super) fn stream(
         &self,
         args: &[impl AsRef<OsStr>],
+        index: &str,
         mut consume: impl FnMut(&[u8]) -> bool,
     ) -> Result<Option<ExitStatus>, GitError> {
-        let mut cmd = self.build_command(args, "");
+        let mut cmd = self.build_command(args, index);
         let stopped = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stopped);
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(4);
@@ -93,8 +95,10 @@ impl Repository {
         match result {
             Ok((status, _)) => Ok(Some(status)),
             Err(_) if stopped.load(Ordering::Relaxed) => Ok(None),
-            Err(RunError::Timeout) => Err(GitError::new("Reading the changes took too long.")),
-            Err(RunError::TooLarge) => Err(GitError::new("There are too many changes to read.")),
+            Err(RunError::Timeout) => Err(GitError::new(t!("Reading the changes took too long."))),
+            Err(RunError::TooLarge) => {
+                Err(GitError::new(t!("There are too many changes to read.")))
+            }
             Err(RunError::Spawn(_)) => Err(self.access_error()),
         }
     }
@@ -116,7 +120,7 @@ impl Repository {
                     let reason = String::from_utf8_lossy(&out.stderr);
                     let reason = reason.trim();
                     return Err(GitError::new(if reason.is_empty() {
-                        "Could not read changes."
+                        t!("Could not read changes.")
                     } else {
                         reason
                     }));
@@ -130,8 +134,10 @@ impl Repository {
                 stdout: Vec::new(),
                 truncated: true,
             }),
-            Err(RunError::TooLarge) => Err(GitError::new("There are too many changes to read.")),
-            Err(RunError::Timeout) => Err(GitError::new("Reading the changes took too long.")),
+            Err(RunError::TooLarge) => {
+                Err(GitError::new(t!("There are too many changes to read.")))
+            }
+            Err(RunError::Timeout) => Err(GitError::new(t!("Reading the changes took too long."))),
             Err(RunError::Spawn(_)) => Err(self.access_error()),
         }
     }
@@ -162,11 +168,11 @@ impl Repository {
         process::run(&mut cmd, input, limit).map_err(|e| match e {
             RunError::Spawn(_) | RunError::TooLarge => self.access_error(),
             RunError::Timeout => GitError::new(if timeout.is_some() {
-                "Checkpoint timed out.".to_owned()
+                t!("Checkpoint timed out.").to_owned()
             } else {
-                format!(
-                    "Git could not finish {}.",
-                    args.first().copied().unwrap_or_default()
+                t!(
+                    "Git could not finish {command}.",
+                    command = args.first().copied().unwrap_or_default()
                 )
             }),
         })
@@ -189,12 +195,12 @@ pub(super) fn read_bytes(args: &[&str], out: Output) -> Result<Vec<u8>, GitError
         let message = format!("{}\n{}", text(&out.stderr), text(&out.stdout));
         let message = message.trim();
         return Err(if message.is_empty() {
-            GitError::new(format!(
-                "Git could not finish {}.",
-                args.first().copied().unwrap_or_default()
+            GitError::new(t!(
+                "Git could not finish {command}.",
+                command = args.first().copied().unwrap_or_default()
             ))
         } else if message.starts_with("fatal: not a git repository") {
-            GitError::new("This folder is not a Git repository.")
+            GitError::new(t!("This folder is not a Git repository."))
         } else {
             GitError::new(message)
         });

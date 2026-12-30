@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 use std::{
     fs,
@@ -25,6 +26,11 @@ pub struct Models {
     pub names: Vec<ModelItem>,
     #[serde(default)]
     pub efforts: Vec<ModelItem>,
+    /// The model and the effort of a new session for which none is chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub level: String,
 }
 
 pub(crate) const CLAUDE_MODELS: [&str; 3] = ["fable", "opus", "sonnet"];
@@ -95,7 +101,10 @@ pub(crate) fn run_choice(g: &Stage, i: usize, agent: Agent) -> Choice {
 
 pub(crate) fn run_error(job: &Job, detail: &str) -> String {
     let message = if detail.is_empty() {
-        format!("{} refused the request.", job.seat.agent.label())
+        t!(
+            "{agent} refused the request.",
+            agent = job.seat.agent.label()
+        )
     } else {
         detail.into()
     };
@@ -156,6 +165,40 @@ pub(crate) fn bundled_models(text: &str) -> Models {
     list
 }
 
+/// Tells what a new session uses when no model is chosen.
+pub(crate) fn note_default(job: &Job, model: &str, level: &str, out: &mut Vec<Event>) {
+    if job.session.is_empty() && job.model.is_empty() && !model.is_empty() {
+        let level = if job.effort.is_empty() { level } else { "" };
+        out.push(Event::Models(Models {
+            agent: job.seat.agent,
+            default: model.into(),
+            level: level.into(),
+            ..Models::default()
+        }))
+    }
+}
+
+/// The model and the effort in an id of Antigravity.
+pub fn agy_parts(id: &str) -> (&str, &str) {
+    id.rsplit_once('-')
+        .filter(|(_, level)| AGY_EFFORTS.contains(level))
+        .unwrap_or((id, ""))
+}
+
+/// The model in the settings of Antigravity, which name it as "Gemini 4 Neon (High)".
+pub(crate) fn agy_default(settings: &[u8]) -> String {
+    let settings: Value = serde_json::from_slice(settings).unwrap_or_default();
+    agy_id(text_at(&settings, "model"))
+}
+
+/// The id that a name of Antigravity stands for.
+pub fn agy_id(name: &str) -> String {
+    let name = name.to_lowercase();
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    words.join("-")
+}
+
 fn agy_models(text: &str) -> Models {
     let mut list = Models {
         agent: Agent::Antigravity,
@@ -168,10 +211,8 @@ fn agy_models(text: &str) -> Models {
         if id.is_empty() || name.contains('\t') {
             continue;
         }
-        for level in AGY_EFFORTS {
-            let Some(base) = id.strip_suffix(level).and_then(|s| s.strip_suffix('-')) else {
-                continue;
-            };
+        let (base, level) = agy_parts(id);
+        if !level.is_empty() {
             id = base;
             if let Some((prefix, _)) = name.split_once(" (") {
                 name = prefix
@@ -179,7 +220,6 @@ fn agy_models(text: &str) -> Models {
             if !list.efforts.iter().any(|e| e.id == level) {
                 list.efforts.push(named(level, ""))
             }
-            break;
         }
         if !list.names.iter().any(|m| m.id == id) {
             list.names.push(named(id, name))

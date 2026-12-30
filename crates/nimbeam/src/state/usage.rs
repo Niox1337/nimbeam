@@ -1,4 +1,5 @@
 use super::*;
+use nimbeam_locale::{mark, t, tr};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Meter {
     Context,
@@ -61,6 +62,7 @@ impl State {
             && (!self.stage.live.is_empty()
                 || self.cue_waits()
                 || !self.stage.jobs.is_empty()
+                || !self.stage.preparations.is_empty()
                 || self.running_programs(None) > 0)
     }
     pub fn can_compact(&self) -> bool {
@@ -150,6 +152,7 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
                 s.stage.saves.push(id);
                 s.switch_draft(Some(id));
                 s.current = Some(id);
+                keep_comment(s);
                 s.review.close();
                 s.open_part = None;
                 s.to_end = true
@@ -183,16 +186,33 @@ pub fn reset_label(seconds: i64, day: &str, now_ms: u64) -> String {
         format!("{:02}:{:02}", t.tm_hour, t.tm_min)
     } else if ms > now_ms.saturating_add(6 * 86_400_000) {
         const MONTHS: [&str; 12] = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            mark!("Jan"),
+            mark!("Feb"),
+            mark!("Mar"),
+            mark!("Apr"),
+            mark!("May"),
+            mark!("Jun"),
+            mark!("Jul"),
+            mark!("Aug"),
+            mark!("Sep"),
+            mark!("Oct"),
+            mark!("Nov"),
+            mark!("Dec"),
         ];
         let month = MONTHS.get(t.tm_mon as usize).copied().unwrap_or_default();
-        format!("{month} {}", t.tm_mday)
+        t!("{month} {day}", month = tr(month), day = t.tm_mday)
     } else {
-        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-            .get(t.tm_wday as usize)
-            .copied()
-            .unwrap_or_default()
-            .into()
+        const DAYS: [&str; 7] = [
+            mark!("Sun"),
+            mark!("Mon"),
+            mark!("Tue"),
+            mark!("Wed"),
+            mark!("Thu"),
+            mark!("Fri"),
+            mark!("Sat"),
+        ];
+        let day = DAYS.get(t.tm_wday as usize).copied();
+        tr(day.unwrap_or_default()).into()
     }
 }
 pub fn usage_share(s: &State, data: &nimbeam_core::Reading, c: &Context) -> Option<u64> {
@@ -203,7 +223,12 @@ pub fn usage_share(s: &State, data: &nimbeam_core::Reading, c: &Context) -> Opti
     {
         model = &s.stage.threads[i].model
     }
-    data.tightest(if model.is_empty() { &c.model } else { model })
+    let chosen = if model.is_empty() { &c.model } else { model };
+    if chosen.is_empty() {
+        data.tightest(&unchosen_model(s, s.setup.lead()).0)
+    } else {
+        data.tightest(chosen)
+    }
 }
 pub const CREDITS_URL: &str = "https://www.codebuddy.ai/profile/plans-usage";
 pub const RESETS_URL: &str = "https://claude.ai/settings/usage";
@@ -220,7 +245,7 @@ pub fn poll_meters(
     if let Some(url) = s.meters.page.take()
         && !open_url(url)
     {
-        s.notice = "The page could not be opened.".into()
+        s.notice = t!("The page could not be opened.").into()
     }
     if s.finding {
         return None;
@@ -270,10 +295,10 @@ pub fn poll_meters(
     s.meters.check_age = false;
     if u.unreadable {
         if s.notice.is_empty() {
-            s.notice = "Usage costs could not be read.".into()
+            s.notice = t!("Usage costs could not be read.").into()
         }
     } else if !u.save_costs(dir) {
-        s.notice = "Usage costs could not be saved.".into()
+        s.notice = t!("Usage costs could not be saved.").into()
     }
     next
 }

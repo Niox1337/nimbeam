@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::Value;
 
 pub(crate) fn form_reply(id: &str, action: &str, content: &str) -> String {
@@ -18,7 +19,7 @@ pub(crate) fn acp_elicit(v: &Value, id: &str, job: &Job, out: &mut Vec<Event>) {
     let declined = matches!(event, Event::Send(_));
     out.push(event);
     if declined {
-        out.push(Event::Step("Unsupported form declined.".into()));
+        out.push(Event::Step(mark!("Unsupported form declined.").into()));
     }
 }
 
@@ -105,7 +106,7 @@ fn form_ask(params: &Value, id: &str, job: &Job) -> Option<Ask> {
     }
     let mut ask = Ask {
         id: id.into(),
-        tool: "Question".into(),
+        tool: mark!("Question").into(),
         detail: message.into(),
         form: true,
         ..Default::default()
@@ -159,7 +160,7 @@ fn form_field(name: &str, v: &Value, required: bool) -> Option<Enquiry> {
     let title = text_at(v, "title");
     let mut text = if title.trim().is_empty() { name } else { title }.to_owned();
     if !required {
-        text.push_str(" (optional)")
+        text.push_str(&format!(" ({})", t!("optional")))
     }
     let description = text_at(v, "description");
     if !description.is_empty() {
@@ -187,7 +188,7 @@ fn form_field(name: &str, v: &Value, required: bool) -> Option<Enquiry> {
             ("minLength", "maxLength")
         }
         "boolean" => {
-            q.options = [("Yes", "true"), ("No", "false")]
+            q.options = [(t!("Yes"), "true"), (t!("No"), "false")]
                 .map(|(label, value)| OptionRow {
                     label: label.into(),
                     value: value.into(),
@@ -216,14 +217,19 @@ fn form_field(name: &str, v: &Value, required: bool) -> Option<Enquiry> {
     q.custom = q.options.is_empty();
     if !low.is_empty() {
         allowed.extend([low, high]);
-        for (field, label) in [(low, "min"), (high, "max")] {
+        for field in [low, high] {
             let n = &v[field];
             if !n.is_null() {
                 n.as_f64()?;
                 if kind == "string" || q.multiple {
                     n.as_u64()?;
                 }
-                q.text.push_str(&format!(" · {label} {n}"));
+                q.text.push_str(" · ");
+                q.text.push_str(&if field == low {
+                    t!("min {n}", n)
+                } else {
+                    t!("max {n}", n)
+                });
             }
         }
         if let (Some(lo), Some(hi)) = (v[low].as_f64(), v[high].as_f64())

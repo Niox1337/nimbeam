@@ -82,6 +82,8 @@ pub enum Msg {
     PickCopy,
     /// Saves a part of the output as a file.
     Export(Export),
+    /// Saves the media that a link leads to from a folder.
+    SaveMedia(String, String),
     Front(bool),
     Look,
     ConfigChanged,
@@ -107,6 +109,11 @@ impl State {
         }
         if !focusing && git_intercepts(self, &msg) {
             if self.host.again {
+                let msg = if self.sending.background && matches!(msg, Send) {
+                    Prompt(PromptMsg::Background)
+                } else {
+                    msg
+                };
                 self.host.next.get_or_insert((self.current, msg));
             }
             return;
@@ -157,11 +164,18 @@ impl State {
         }
         if reset {
             self.dismiss_settings();
-            self.page.archive.clear();
+            self.page.archive = None;
             self.choosing = false;
             self.popup = None;
             self.naming = None;
             self.models.open = false
+        }
+        if matches!(msg, Dismiss) {
+            if let Some(id) = self.timeline.renaming {
+                self.focus(Focus::Thread(id, false))
+            } else if self.timeline.search.open {
+                self.focus(Focus::Composer)
+            }
         }
         if switching || matches!(msg, Dismiss | Ensemble | Accounts(_) | Archive(_)) {
             self.timeline.close()
@@ -239,7 +253,7 @@ impl State {
             Meter(a) => meter_update(self, a),
             New => {
                 if self.composer.drafts.unreadable {
-                    self.notice = "Drafts could not be read. Changes will not be saved.".into()
+                    self.notice = t!("Drafts could not be read. Changes will not be saved.").into()
                 }
                 self.review.close();
                 self.in_settings = false;
@@ -291,7 +305,7 @@ impl State {
                     }
                     self.to_end = true
                 } else {
-                    self.notice = format!("Could not continue with {label}.")
+                    self.notice = t!("Could not continue with {label}.", label)
                 }
             }
             Stop => {
@@ -329,6 +343,9 @@ impl State {
                 self.dismiss_settings();
                 self.naming = None;
                 if let Some(i) = self.remote() {
+                    if self.remotes.list[i].session.panel.is_some() {
+                        self.focus(Focus::Composer)
+                    }
                     self.remotes.list[i].session.close()
                 }
             }
@@ -393,7 +410,11 @@ impl State {
             }
             OpenPart(ix) => self.open_part = (self.open_part != Some(ix)).then_some(ix),
             ConfirmAlways(seat, id, on) => confirm_always(self, seat, &id, on),
-            Answer { seat, id, answer } => self.stage.answer(seat, &id, answer),
+            Answer { seat, id, answer } => {
+                if !too_soon(self) {
+                    self.stage.answer(seat, &id, answer)
+                }
+            }
             Inspect(a) => inspect(self, a),
             Review(a) => update_review(self, a),
             Git(a) => git_update(self, a),
@@ -448,6 +469,7 @@ impl State {
             }
             PickCopy => self.pick.copy = true,
             Export(file) => self.export = Some(file),
+            SaveMedia(folder, link) => self.save_media = Some((folder, link)),
             Front(on) => {
                 self.front = on;
                 if !on {
@@ -489,13 +511,14 @@ impl State {
 
 pub fn archive_thread(s: &mut State, id: u64) {
     if !s.stage.archive(id) {
-        s.notice = "Wait for the agent to finish before archiving.".into()
+        s.notice = t!("Wait for the agent to finish before archiving.").into()
     } else if s.current == Some(id) {
         s.defaults();
         s.project_defaults();
+        default_model(s);
         s.switch_draft(None);
         s.current = None;
-        default_model(s);
+        keep_comment(s);
         s.review.close()
     }
 }

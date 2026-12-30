@@ -38,7 +38,7 @@ fn read_trusted(data: &str) -> BTreeMap<String, u64> {
         .unwrap_or_default()
 }
 
-fn note(root: &str, fingerprint: u64) {
+pub(super) fn note(root: &str, fingerprint: u64) {
     SHARED_TRUST
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

@@ -13,6 +13,8 @@ pub struct Ranks {
     pub led: bool,
     /// The data is old and has to be read again.
     pub wanted: bool,
+    /// When new data was last asked for.
+    pub asked_ms: u64,
     /// How much of the new data is here, from 0 to 1, while it is read.
     pub loading: Option<f32>,
 }
@@ -33,11 +35,16 @@ pub fn rank_models(s: &mut State) {
 pub fn open_ranks(s: &mut State) {
     let listed = |agent| s.models.listed.iter().any(|l| l.agent == agent);
     let asking = s.stage.agents().into_iter();
-    let asking = asking.filter(|&a| matches!(a, Agent::Codex | Agent::Antigravity) && !listed(a));
+    let here = |agent| s.finding || s.installed.contains(&agent);
+    let asking =
+        asking.filter(|&a| matches!(a, Agent::Codex | Agent::Antigravity) && here(a) && !listed(a));
     s.ranks.asking = asking.collect();
     if s.models.wanted.is_none() {
         s.models.wanted = s.ranks.asking.pop()
     }
     s.ranks.wanted = !s.ranks.data.fresh(s.now_ms);
+    if s.ranks.wanted {
+        s.ranks.asked_ms = s.now_ms
+    }
     rank_models(s)
 }

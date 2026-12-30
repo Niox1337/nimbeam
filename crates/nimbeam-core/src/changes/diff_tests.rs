@@ -53,6 +53,20 @@ pub(super) fn git(dir: &str, args: &[&str]) -> std::result::Result<String, GitEr
     String::from_utf8(result.stdout).map_err(|_| GitError::access(dir))
 }
 
+/// Compares the files of `load_marks` with those of `load_change`.
+fn check_marks(repo: &Repository, report: &Report) -> Result {
+    let mut single = Vec::new();
+    for file in &report.changes {
+        let mut change = repo.load_change(&report.comparison, file)?;
+        change.fold();
+        change.hunks.clear();
+        single.push(change)
+    }
+    let marks = repo.load_marks(&report.comparison, &report.changes)?;
+    assert_eq!(marks, single);
+    Ok(())
+}
+
 #[test]
 fn a_diff_is_read_per_file_with_content_that_looks_like_a_header() {
     let text = b"diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1,2 +1,2 @@\n--- old note\n+++ new note\n same\n\\ No newline at end of file\ndiff --git a/x b/y\nrename from x\nrename to y\ndiff --git a/p.png b/p.png\nBinary files a/p.png and b/p.png differ\n";
@@ -102,6 +116,7 @@ fn reject_and_undo_one_hunk_leave_the_index_other_hunks_and_other_files_alone() 
     })?;
     assert_eq!(report.changes.len(), 1);
     assert!(report.staged && report.changes[0].runs.is_empty());
+    check_marks(&repo, &report)?;
     let file_change = repo.load_change(&report.comparison, &report.changes[0])?;
     let args = report.changes[0].arguments(&report.comparison, false);
     let diff = git(dir, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
@@ -170,6 +185,10 @@ fn large_untracked_changes_do_not_hide_later_files_or_enter_staged_changes() -> 
     repo.search_change(&report.comparison, &big, 1, "needle", &mut hits)?;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].file, 1);
+    check_marks(&repo, &report)?;
+    fs::remove_file(format!("{dir}/last"))?;
+    let left = repo.load_marks(&report.comparison, &report.changes)?;
+    assert_eq!(left.len(), 2);
     Ok(())
 }
 
@@ -222,6 +241,8 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
             .any(|r| r.text.contains("\\ No newline at end of file"))
     );
 
+    check_marks(&repo, &empty_report)?;
+
     // Commit initial state, then test rename, binary edit, CRLF + no-newline edit.
     git(dir, &["add", "."])?;
     git(dir, &["commit", "-q", "-m", "init"])?;
@@ -238,6 +259,19 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
         let loaded = repo.load_change(&report.comparison, item)?;
         assert_eq!(loaded.path, item.path);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        symlink("missing", format!("{dir}/link"))?;
+        fs::write(format!("{dir}/run"), "")?;
+        fs::set_permissions(format!("{dir}/run"), fs::Permissions::from_mode(0o755))?;
+    }
+    fs::write(format!("{dir}/empty b"), "")?;
+    for mode in ["false", "true"] {
+        git(dir, &["config", "core.fileMode", mode])?;
+        check_marks(&repo, &repo.list_changes(&Sources::default())?)?
+    }
+    git(dir, &["clean", "-fdq"])?;
 
     // Submodule: pointer change is reported while dirty worktree inside submodule is ignored.
     let sub_origin = TempDir::new()?;
@@ -282,6 +316,7 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
     assert_eq!(moved_sub_report.changes[0].path, "sub");
     let loaded_sub =
         repo.load_change(&moved_sub_report.comparison, &moved_sub_report.changes[0])?;
+    check_marks(&repo, &moved_sub_report)?;
     assert!(loaded_sub.runs.iter().any(|r| r.text.contains(&s1)));
     git(&format!("{dir}/sub"), &["checkout", "-q", "main"])?;
 
@@ -316,7 +351,11 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
         use std::os::unix::fs::PermissionsExt;
         let marker = temp.0.join("hook-ran");
         let hook = temp.0.join(".git/hooks/pre-commit");
-        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))?;
+        // The hook formats the selected file and adds another one.
+        let format =
+            "echo formatted > hooked.txt; echo made > made.txt; git add hooked.txt made.txt";
+        let text = format!("#!/bin/sh\ntouch '{}'\n{format}\n", marker.display());
+        fs::write(&hook, text)?;
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
         fs::write(format!("{dir}/hooked.txt"), "hello\n")?;
         let hooked_report = repo.list_changes(&Sources::default())?;
@@ -353,6 +392,8 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
             "trusted commit",
         )?;
         assert!(marker.exists());
+        assert_eq!(git(dir, &["show", "HEAD:hooked.txt"])?, "formatted\n");
+        assert_eq!(git(dir, &["diff", "--cached", "--name-only"])?, "");
         fs::remove_file(&hook)?;
     }
 
@@ -366,6 +407,7 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
     git(dir, &["add", "conflict.txt"])?;
     git(dir, &["commit", "-q", "-m", "main"])?;
     let _ = git(dir, &["merge", "side"]);
+    fs::write(format!("{dir}/bin.dat"), "before the conflict\n")?;
     assert!(repo.check_operation().is_err());
     let conflict_report = repo.list_changes(&Sources::default())?;
     assert!(
@@ -374,6 +416,7 @@ fn comparison_handles_special_files_empty_repo_submodules_worktree_conflict_and_
             .iter()
             .any(|c| c.path == "conflict.txt")
     );
+    check_marks(&repo, &conflict_report)?;
     let staged_conflict = repo.list_changes(&Sources {
         scope: Scope::Staged,
         ..Default::default()

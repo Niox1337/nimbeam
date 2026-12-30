@@ -1,7 +1,13 @@
-use super::{GitError, GitReply, Repository, git::TempFile, process::read_text};
+use super::{
+    GitError, GitReply, Repository,
+    git::TempFile,
+    process::{read_bytes, read_text},
+};
 use crate::data_dir;
+use nimbeam_locale::{mark, t};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -57,8 +63,8 @@ pub enum MergeResult {
         mark: String,
     },
     /// Copies cannot stand in for this folder.
-    Unfit(String),
-    Failed(String),
+    Unfit(#[serde(deserialize_with = "super::git::retold")] String),
+    Failed(#[serde(deserialize_with = "super::git::retold")] String),
 }
 
 /// The commits the project and the copies hold now, and how the merge ended.
@@ -94,7 +100,7 @@ fn copies_folder() -> Result<String, GitError> {
     fs::create_dir_all(&parent).map_err(|_| GitError::access(&parent))?;
     let place = fs::canonicalize(&parent).map_err(|_| GitError::access(&parent))?;
     let place = place.to_str().ok_or_else(|| GitError::access(&parent))?;
-    Ok(crate::plain(place).to_owned())
+    Ok(crate::plain(place).into_owned())
 }
 
 /// Whether git can merge without a working tree, from the text of `git version`.
@@ -114,7 +120,7 @@ impl Repository {
             kept: vec![],
             result: MergeResult::Done(None),
         };
-        if let Some(reason) = self.unfit()? {
+        if let Some(reason) = self.unfit(work.trunk.is_empty())? {
             done.result = MergeResult::Unfit(reason.into());
             return Ok(done);
         }
@@ -126,17 +132,40 @@ impl Repository {
         Ok(done)
     }
 
-    fn unfit(&self) -> Result<Option<&'static str>, GitError> {
+    /// A copy of this repository. The settings the user trusts here count as trusted there too.
+    fn copy(&self, root: &str) -> Self {
+        let own = self.trust_root();
+        if let Ok(risks) = self.git().inspect(&own)
+            && self.git().untrusted(&own).is_none()
+        {
+            super::trusted::note(root, risks.fingerprint);
+            let _ = self.git().inspect(Path::new(root));
+        }
+        self.at(root.into())
+    }
+
+    /// Why the steps cannot work in copies. `first` is whether there are none yet.
+    fn unfit(&self, first: bool) -> Result<Option<&'static str>, GitError> {
         if !self.tracked(0)? {
-            return Ok(Some("this folder is not in a Git repository"));
+            return Ok(Some(mark!("this folder is not in a Git repository")));
         }
         if !merges_trees(&self.run(&["version"], "")?) {
-            return Ok(Some("copies need Git 2.38 or newer"));
+            return Ok(Some(mark!("copies need Git 2.38 or newer")));
         }
         let top = self.at(self.run(&["rev-parse", "--show-toplevel"], "")?);
         let modules = top.run(&["ls-files", "--stage"], "")?;
         let module = modules.lines().any(|line| line.starts_with("160000 "));
-        Ok(module.then_some("the repository has submodules"))
+        if module {
+            return Ok(Some(mark!("the repository has submodules")));
+        }
+        if !first {
+            return Ok(None);
+        }
+        // Git lists a repository inside this one with a slash at the end and without its files.
+        let others = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let others = top.run(&others, "")?;
+        let inner = others.split('\0').any(|path| path.ends_with('/'));
+        Ok(inner.then_some(mark!("the repository contains another one")))
     }
 
     fn merge_all(
@@ -147,7 +176,7 @@ impl Repository {
     ) -> Result<MergeResult, GitError> {
         let mut sources = work.sources.clone();
         for source in &mut sources {
-            source.head = self.at(source.root.clone()).record(&source.head)?;
+            source.head = self.copy(&source.root).record(&source.head)?;
             done.heads.push((source.lane, source.head.clone()));
             let files = self.marked(&source.head, &source.mark)?;
             if !files.is_empty() {
@@ -185,7 +214,7 @@ impl Repository {
                     all = head;
                     continue;
                 }
-                self.at(source.root.clone()).show(&head)?;
+                self.copy(&source.root).show(&source.head, &head)?;
                 done.heads.push((source.lane, head));
                 return Ok(MergeResult::Conflict {
                     lane: source.lane,
@@ -199,11 +228,14 @@ impl Repository {
                     if let Some(copy) = old.take_if(|c| !self.holds(&c.root, &head(c))) {
                         done.kept.push(copy.root.clone())
                     }
+                    if let Some(copy) = old {
+                        self.copy(&copy.root).show(&head(copy), &all)?
+                    }
                     let root = old.map_or("", |c| &c.root);
                     let copied = self.place(work.thread, root, prefix, all)?;
                     return Ok(MergeResult::Done(Some(copied)));
                 }
-                Goal::Project(copies) => match self.write(&done.trunk, &all) {
+                Goal::Project(copies) => match self.write(&done.trunk, &all, true) {
                     Ok(()) => {
                         done.trunk = all;
                         return clear(copies, done);
@@ -216,7 +248,8 @@ impl Repository {
         Ok(MergeResult::Done(None))
     }
 
-    /// The commit with the files of this folder now. It is `head` when nothing has changed.
+    /// The commit with the files of this folder now, without the repositories inside it.
+    /// It is `head` when nothing has changed.
     fn record(&self, head: &str) -> Result<String, GitError> {
         let temp = TempFile::create()?;
         let _lock = TempFile {
@@ -224,7 +257,19 @@ impl Repository {
         };
         let [real, objects] = self.git_paths(0)?;
         let (staged, staging) = self.staged(&objects)?;
-        let tree = staged.snapshot(&real, &temp.path, 0)?.tree;
+        let mut tree = staged.snapshot(&real, &temp.path, 0)?.tree;
+        let list = ["ls-files", "--stage", "-z"];
+        let list = read_bytes(&list, self.execute(&list, &temp.path, Vec::new(), None)?)?;
+        let links = list.split_inclusive(|b| *b == 0);
+        let links = links.filter(|entry| entry.starts_with(b"160000 "));
+        let links = links.flat_map(|entry| entry.splitn(2, |b| *b == b'\t').nth(1));
+        let links = links.collect::<Vec<_>>().concat();
+        // In a copy, a link is an empty folder in which Git records no files.
+        if !links.is_empty() {
+            let remove = ["update-index", "--force-remove", "-z", "--stdin"];
+            read_text(&remove, self.execute(&remove, &temp.path, links, None)?)?;
+            tree = staged.run(&["write-tree"], &temp.path)?
+        }
         staging.keep()?;
         if head.is_empty() {
             return self.commit_tree(&tree, &[], "", 0);
@@ -269,7 +314,7 @@ impl Repository {
         let clean = out.status.success();
         if !clean && out.status.code() != Some(1) {
             read_text(&args, out)?;
-            return Err(GitError::new("Git could not merge the copies."));
+            return Err(GitError::new(t!("Git could not merge the copies.")));
         }
         let text = String::from_utf8_lossy(&out.stdout);
         let mut parts = text.split('\0');
@@ -277,14 +322,15 @@ impl Repository {
         let files = parts.take_while(|name| !name.is_empty());
         let files: Vec<_> = files.map(str::to_owned).collect();
         if !clean && files.is_empty() {
-            return Err(GitError::new("Git could not merge the copies."));
+            return Err(GitError::new(t!("Git could not merge the copies.")));
         }
         let files = if clean { vec![] } else { files };
         Ok((self.commit_tree(tree, &[ours, theirs], "", 0)?, files))
     }
 
     /// Writes what differs between two states to the folder. The index of the user stays as it is.
-    fn write(&self, from: &str, to: &str) -> Result<(), GitError> {
+    /// `careful` refuses to replace ignored files.
+    fn write(&self, from: &str, to: &str, careful: bool) -> Result<(), GitError> {
         let temp = TempFile::create()?;
         let _lock = TempFile {
             path: format!("{}.lock", temp.path),
@@ -292,12 +338,65 @@ impl Repository {
         self.run(&["read-tree", from], &temp.path)?;
         let refresh = ["update-index", "-q", "--refresh"];
         self.execute(&refresh, &temp.path, Vec::new(), None)?;
+        if careful {
+            self.check_ignored(from, to, &temp.path)?
+        }
         self.run(&["read-tree", "-m", "-u", from, to], &temp.path)?;
         Ok(())
     }
 
-    /// Gives a copy the files of a commit.
-    fn show(&self, head: &str) -> Result<(), GitError> {
+    /// Refuses when a path that is new in `to` would replace a file that is not in the index.
+    fn check_ignored(&self, from: &str, to: &str, index: &str) -> Result<(), GitError> {
+        let args = [
+            "diff",
+            "--no-renames",
+            "--no-relative",
+            "--diff-filter=A",
+            "--name-only",
+            "-z",
+            from,
+            to,
+        ];
+        let added = self.run(&args, index)?;
+        let top = Path::new(&self.cwd);
+        // What is in the way of a new path: the path itself, or a parent that is not a folder.
+        let taken = added.split('\0').filter_map(|path| {
+            let path = Path::new(path);
+            let found = path.ancestors().filter(|p| {
+                fs::symlink_metadata(top.join(p)).is_ok_and(|m| !m.is_dir() || *p == path)
+            });
+            found.last()?.to_str().filter(|p| !p.is_empty())
+        });
+        for path in taken.collect::<BTreeSet<_>>() {
+            // The file may have a name in another case on the disk.
+            let spec = format!(":(top,literal,icase){path}");
+            let list = |kind| {
+                let args = [
+                    "--no-literal-pathspecs",
+                    "ls-files",
+                    kind,
+                    "-z",
+                    "--",
+                    &spec,
+                ];
+                self.run(&args, index)
+            };
+            // Git lists a file inside another repository neither as tracked nor as untracked.
+            let file = fs::symlink_metadata(top.join(path)).is_ok_and(|m| !m.is_dir());
+            if !list("--others")?.is_empty() || file && list("--cached")?.is_empty() {
+                return Err(GitError::new(t!(
+                    "Merging {path} would replace an ignored file.",
+                    path
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives a copy with the files of `from` those of `head`.
+    fn show(&self, from: &str, head: &str) -> Result<(), GitError> {
+        // A reset would replace the files of a repository inside the copy.
+        self.write(from, head, false)?;
         self.run(&["update-ref", "--no-deref", "HEAD", head], "")?;
         self.run(&["reset", "-q", "--hard", head], "")?;
         self.run(&["clean", "-fdq"], "")?;
@@ -325,7 +424,6 @@ impl Repository {
             )?;
             root
         } else {
-            self.at(root.into()).show(&head)?;
             root.into()
         };
         let mut folder = PathBuf::from(&root);
@@ -340,7 +438,7 @@ impl Repository {
 
     /// Whether the files of a copy are the ones of this commit.
     fn holds(&self, root: &str, head: &str) -> bool {
-        let now = self.at(root.into()).record(head);
+        let now = self.copy(root).record(head);
         now.is_ok_and(|now| now == head)
     }
 
@@ -352,7 +450,7 @@ impl Repository {
                 return false;
             }
             // Git compares the files with the commit once more right before it removes them.
-            let copy = self.at(root.into());
+            let copy = self.copy(root);
             let moved = copy.run(&["update-ref", "--no-deref", "HEAD", head], "");
             if moved
                 .and_then(|_| copy.run(&["reset", "-q", head], ""))
@@ -368,7 +466,7 @@ impl Repository {
 
     /// Removes a copy whose changes are all in this folder.
     fn remove_merged(&self, root: &str) -> Result<(), GitError> {
-        let copy = self.at(root.into());
+        let copy = self.copy(root);
         let line = copy.run(&["log", "-1", "--format=%H %ce"], "")?;
         // The changes before a commit of someone else are not known.
         let Some(base) = line.strip_suffix(" nimbeam@localhost") else {

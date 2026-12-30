@@ -329,19 +329,21 @@ fn antigravity_plays_a_turn_and_refuses_changes_in_a_read_only_one() {
     let mut lost = job(Agent::Kimi);
     lost.session = "gone".into();
     lost.fresh_prompt = "Everything so far".into();
+    lost.servers = vec![Server {
+        name: "files".into(),
+        command: "files".into(),
+        ..Default::default()
+    }];
     decode(
         &mut lost,
         r#"{"id":1,"result":{"agentCapabilities":{"loadSession":true}}}"#,
     );
-    assert!(
-        send(
-            &decode(
-                &mut lost,
-                r#"{"id":2,"error":{"code":-32602,"message":"Session not found"}}"#
-            )[0]
-        )
-        .contains("session/new")
-    );
+    let gone = r#"{"id":2,"error":{"code":-32602,"message":"Session not found"}}"#;
+    let again = decode(&mut lost, gone);
+    assert!(again.len() == 1 && send(&again[0]).contains("session/load"));
+    let fresh = decode(&mut lost, gone);
+    let line = send(&fresh[0]);
+    assert!(line.contains("session/new") && line.contains(r#""name":"files""#));
     assert!(lost.prompt == "Everything so far" && !lost.loading);
     let mut grok = job(Agent::Grok);
     let hello = decode(
@@ -466,6 +468,7 @@ fn only_a_lost_session_starts_again_with_the_whole_conversation() {
         );
         assert!(claude.lost == lost && events.contains(&Event::Finished));
         assert_eq!(events.len() == 1, lost);
+        assert_eq!(events.contains(&Event::Fault(text.into())), !lost);
 
         let mut codex = resumed(Agent::Codex);
         let text = if lost {

@@ -3,6 +3,7 @@ use super::{CopyMerge, Merged, Preview, Selection, Untrusted, Worktree};
 use crate::runtime::locate::{locate_in, search_dirs};
 use nimbeam_git::git::{Git, Trust, find_root};
 use nimbeam_git::shell::Shell;
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -76,34 +77,41 @@ pub enum GitReply {
         thread: u64,
         until: u64,
         number: u64,
+        #[serde(deserialize_with = "retold")]
         error: String,
     },
     Applied,
-    Ended(u64, String),
+    Ended(u64, #[serde(deserialize_with = "retold")] String),
     Compared(Preview),
     Restored {
         undo: u64,
+        #[serde(deserialize_with = "retold")]
         error: String,
     },
     /// The refs of a thread are gone unless there is an error.
-    Pruned(String),
+    Pruned(#[serde(deserialize_with = "retold")] String),
     Folder(bool),
     Created(Worktree),
     Committed(String),
     Pushed,
     Merged,
     Joined(Merged),
-    Removed(String),
-    Failed(String),
+    Removed(#[serde(deserialize_with = "retold")] String),
+    Failed(#[serde(deserialize_with = "retold")] String),
     /// The repository starts programs of its own and the user has not trusted it.
     Untrusted(Untrusted),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GitError {
+    #[serde(deserialize_with = "retold")]
     message: String,
     io: bool,
     pub(crate) untrusted: Option<Box<Untrusted>>,
+}
+/// Reads a text that Nimbeam on a host has written in English.
+pub(super) fn retold<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    String::deserialize(from).map(|text| nimbeam_locale::retell(&text))
 }
 impl GitError {
     pub(super) fn new(message: impl Into<String>) -> Self {
@@ -115,7 +123,7 @@ impl GitError {
     }
     pub(super) fn access(path: &str) -> Self {
         Self {
-            message: format!("Git could not access {path}."),
+            message: t!("Git could not access {path}.", path),
             io: true,
             untrusted: None,
         }
@@ -259,7 +267,21 @@ fn refusal(work: GitWork, e: GitError) -> GitReply {
 
 /// Does the work in a folder of this computer.
 pub(crate) fn do_git_work(folder: &str, work: GitWork, path: Option<&str>) -> Vec<GitReply> {
-    let result = git_command(folder, path).and_then(|r| perform(r, folder, &work));
+    let result = match (git_command(folder, path), &work) {
+        (Err(_), GitWork::Probe) => Ok(GitReply::Folder(false)),
+        // Only a repository needs Git for its checkpoints.
+        (Err(_), &GitWork::Capture { thread, until, .. })
+            if find_root(Path::new(folder)).is_none() =>
+        {
+            Ok(GitReply::Captured {
+                thread,
+                until,
+                number: 0,
+                error: String::new(),
+            })
+        }
+        (repo, _) => repo.and_then(|r| perform(r, folder, &work)),
+    };
     let e = match result {
         Ok(reply) => return vec![reply],
         Err(e) => e,
@@ -360,9 +382,9 @@ impl Repository {
                 .unwrap_or_default()
                 != head
         {
-            return Err(GitError::new(
-                "The branch changed. Review the changes again.",
-            ));
+            return Err(GitError::new(t!(
+                "The branch changed. Review the changes again."
+            )));
         }
         Ok(())
     }

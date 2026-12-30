@@ -111,16 +111,16 @@ pub fn cue_work(s: &mut State, dir: &str) -> bool {
             }
             let Some(c) = chosen_cue(s, choice) else {
                 s.notice = if choice == CueChoice::Custom {
-                    "Enter a time like 14:30."
+                    t!("Enter a time like 14:30.")
                 } else {
-                    "This cue is no longer available."
+                    t!("This cue is no longer available.")
                 }
                 .into();
                 return true;
             };
             if s.current.is_none() && s.git.own {
                 if s.git.busy() {
-                    s.notice = "Wait for the folder to be ready.".into()
+                    s.notice = t!("Wait for the folder to be ready.").into()
                 } else {
                     s.git.pending = Some(GitWork::Create(copy_name(&c.prompt.request())));
                     s.git.first = Some(FirstPrompt {
@@ -183,7 +183,7 @@ pub fn add_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) -> bool {
         return true;
     }
     t.cues.pop();
-    s.notice = "The cue could not be saved.".into();
+    s.notice = t!("The cue could not be saved.").into();
     false
 }
 fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
@@ -218,7 +218,7 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
         t.worktree = copy;
         t.cues.push(c);
         if save(dir, &t).is_err() {
-            s.notice = format!("The cue could not be saved in {}.", t.folder);
+            s.notice = t!("The cue could not be saved in {folder}.", folder = t.folder);
             return;
         }
         s.project.copies.extend(held);
@@ -238,6 +238,7 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
         s.stage.restore(t)
     }
     if unchanged {
+        s.setup.workflow.clear();
         s.composer.clear();
         s.composer.drafts.dirty = true;
         keep_drafts(s, dir, 0, true)
@@ -246,7 +247,7 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
 fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
     let id = s.stage.threads[i].id;
     if action == CueAction::Send && (s.git.thread == s.current || s.project.preparing(id)) {
-        s.notice = "Wait for the folder to be ready.".into();
+        s.notice = t!("Wait for the folder to be ready.").into();
         return;
     }
     let mut c = s.stage.threads[i].cues[k].clone();
@@ -290,6 +291,6 @@ fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
         c.trigger = Trigger::Waiting;
         c.repeat = Repetition::Once;
         s.stage.threads[i].cues.push(c);
-        s.notice = "The cue could not be removed.".into()
+        s.notice = t!("The cue could not be removed.").into()
     }
 }

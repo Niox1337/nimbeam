@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t};
 use serde_json::Value;
 
 pub(crate) const CODEX_HELLO: &str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"nimbeam\",\"title\":\"Nimbeam\",\"version\":\"0.1.0\"},\"capabilities\":null}}\n";
@@ -45,7 +46,7 @@ pub(crate) fn codex_session(job: &Job) -> String {
     params["cwd"] = json!(job.folder);
     if job.titling {
         params["ephemeral"] = json!(true);
-        params["baseInstructions"] = json!("You write titles.");
+        params["baseInstructions"] = json!(PLAIN);
     }
     params["approvalPolicy"] = json!(approval);
     params["approvalsReviewer"] = json!(reviewer);
@@ -217,7 +218,7 @@ fn codex_events(method: &str, params: &mut Value, job: &mut Job, out: &mut Vec<E
             {
                 out.push(Event::Fault(run_error(
                     job,
-                    codex_error(turn, "The turn did not finish."),
+                    codex_error(turn, t!("The turn did not finish.")),
                 )))
             }
             out.push(Event::Finished)
@@ -243,14 +244,14 @@ fn codex_answered(v: &Value, id: &str, job: &mut Job) -> Vec<Event> {
         return vec![];
     }
     let lost = format!("no rollout found for thread id {}", job.session);
-    if id == "2" && !job.fork && !job.fresh_prompt.is_empty() && codex_error(v, "").contains(&lost)
-    {
+    let lost = codex_error(v, "").contains(&lost);
+    if id == "2" && !job.fork && !job.fresh_prompt.is_empty() && lost {
         job.session.clear();
         job.told = false;
         job.prompt = std::mem::take(&mut job.fresh_prompt);
         return vec![Event::Send(codex_session(job))];
     }
-    if v.get("error").is_some() && id == "2" && !job.servers.is_empty() {
+    if v.get("error").is_some() && id == "2" && !lost && !job.servers.is_empty() {
         return vec![drop_servers(job), Event::Send(codex_session(job))];
     }
     if v.get("error").is_some() {
@@ -282,8 +283,11 @@ fn codex_answered(v: &Value, id: &str, job: &mut Job) -> Vec<Event> {
         }
         "2" if result.get("thread").is_some() => {
             let resumed = !job.session.is_empty();
+            let mut out = vec![];
+            let level = text_at(result, "reasoningEffort");
+            note_default(job, text_at(result, "model"), level, &mut out);
             job.session = text_at(&result["thread"], "id").into();
-            let mut out = vec![Event::Session(job.session.clone())];
+            out.push(Event::Session(job.session.clone()));
             if !job.compact && !job.instructions.is_empty() {
                 if resumed && !job.told {
                     out.push(codex_told(job))
@@ -316,7 +320,7 @@ pub(crate) fn codex_files(params: &Value, item: &Value, job: &mut Job, done: boo
         if !path.is_empty() {
             out.push(Event::Tool(Tool {
                 id: format!("{id}:{i}"),
-                label: format!("Edit  {path}"),
+                label: format!("{}  {path}", mark!("Edit")),
                 done,
                 failed: matches!(text_at(item, "status"), "failed" | "declined"),
                 ..Default::default()
@@ -356,7 +360,7 @@ fn codex_asked(
             }
         }
         "item/commandExecution/requestApproval" => {
-            ask.tool = "Shell".into();
+            ask.tool = mark!("Shell").into();
             let detail = shell_body(text_at(params, "command"));
             ask.detail = if detail.is_empty() || !matches!(text_at(params, "kind"), "" | "command")
             {
@@ -367,11 +371,13 @@ fn codex_asked(
             ask.command_end = ask.detail.len();
             let cwd = text_at(params, "cwd");
             if !cwd.is_empty() && cwd != job.folder {
-                ask.detail.push_str(&format!("\n\nIn {cwd}"))
+                ask.detail
+                    .push_str(&format!("\n\n{}", t!("In {folder}", folder = cwd)))
             }
             let host = text_at(&params["networkApprovalContext"], "host");
             if !host.is_empty() {
-                ask.detail.push_str(&format!("\n\nConnects to {host}"))
+                ask.detail
+                    .push_str(&format!("\n\n{}", t!("Connects to {host}", host)))
             }
             let words = rows(&params["proposedExecpolicyAmendment"]);
             if !words.is_empty()
@@ -381,7 +387,10 @@ fn codex_asked(
                     .collect::<Option<Vec<_>>>()
             {
                 ask.rules = encode(words);
-                ask.scope = format!("commands starting with {}", encode(&start.join(" ")));
+                ask.scope = t!(
+                    "commands starting with {text}",
+                    text = encode(&start.join(" "))
+                );
             }
         }
         "mcpServer/elicitation/request" => {
@@ -399,7 +408,7 @@ fn codex_asked(
             }
         }
         "item/fileChange/requestApproval" => {
-            ask.tool = "File edit".into();
+            ask.tool = mark!("File edit").into();
             let mut edit = codex_edit(params, text_at(params, "itemId"));
             ask.detail = job
                 .edits_seen
@@ -412,7 +421,7 @@ fn codex_asked(
             ask.lasting = !root.is_empty();
             if ask.lasting {
                 edit.detail
-                    .push_str(&format!("\n\nAllows every edit in {root}"))
+                    .push_str(&format!("\n\n{}", t!("Allows every edit in {root}", root)))
             }
             if !reason.is_empty() {
                 edit.detail.push_str(&format!("\n\n{reason}"))
@@ -422,7 +431,7 @@ fn codex_asked(
             ask.changes = true;
         }
         "item/permissions/requestApproval" => {
-            ask.tool = "More permissions".into();
+            ask.tool = mark!("More permissions").into();
             if let Some(payload) = raw {
                 ask.input = payload.compact;
                 ask.detail = payload.pretty;

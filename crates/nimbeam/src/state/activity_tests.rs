@@ -61,6 +61,7 @@ fn a_score_question_keeps_its_draft_and_returns_one_answer_to_its_part() {
     s.update(Msg::New);
     s.update(Msg::Open(7));
     assert_eq!(s.stage.questions[0].ask.questions[0].own, "C");
+    s.now_ms = 500;
     s.update(Msg::Activity(ActivityMsg::Send(
         seat,
         "q".into(),

@@ -6,14 +6,22 @@ use crate::*;
 
 const TITLE_NS: u64 = 60_000_000_000;
 
-/// A short run of the agent of a thread that writes the title of the thread.
+/// The system prompt of a run beside a thread.
+pub(crate) const PLAIN: &str = "You write only what is asked for.";
+
+/// A short run of the agent of a thread beside its conversation.
+pub(super) struct Aside {
+    stage: Stage,
+    player: Player,
+    pub until: u64,
+}
+
+/// A run that writes the title of a thread.
 pub struct Titling {
     thread: u64,
     /// The title the thread had when the run began.
     title: String,
-    stage: Stage,
-    player: Player,
-    until: u64,
+    run: Aside,
 }
 
 impl Thread {
@@ -61,35 +69,61 @@ fn lowest(offers: &[Models], t: &Thread) -> String {
     found.map(ToString::to_string).unwrap_or_default()
 }
 
-fn begin(g: &mut Stage, i: usize, offers: &[Models], now_ns: u64, wake: &Wake) -> Option<Titling> {
-    let t = &g.threads[i];
-    let prompt = request(t)?;
-    let job = Job {
-        seat: Seat {
-            thread: t.id,
-            part: None,
-            agent: t.conductor,
-            account: t.account,
-        },
-        prompt,
-        folder: t.folder.clone(),
-        mode: Mode::ReadOnly,
-        model: t.model.clone(),
-        effort: lowest(offers, t),
-        titling: true,
-        ..Default::default()
-    };
-    let (thread, title) = (t.id, t.title.clone());
-    let mut stage = Stage::default();
-    stage.threads.push(Thread::new(thread, "", t.setup()));
-    let player = start(job, &g.usage.deepseek, &mut g.resting, wake).ok()?;
-    Some(Titling {
-        thread,
-        title,
-        stage,
-        player,
-        until: now_ns.saturating_add(TITLE_NS),
-    })
+impl Aside {
+    /// Asks the model of the thread with its lowest effort.
+    pub fn begin(
+        g: &mut Stage,
+        i: usize,
+        prompt: String,
+        offers: &[Models],
+        until: u64,
+        wake: &Wake,
+    ) -> Option<Self> {
+        let t = &g.threads[i];
+        let job = Job {
+            seat: Seat {
+                thread: t.id,
+                part: None,
+                agent: t.conductor,
+                account: t.account,
+            },
+            prompt,
+            folder: t.folder.clone(),
+            mode: Mode::ReadOnly,
+            model: t.model.clone(),
+            effort: lowest(offers, t),
+            titling: true,
+            ..Default::default()
+        };
+        let mut stage = Stage::default();
+        stage.threads.push(Thread::new(t.id, "", t.setup()));
+        let player = start(job, &g.usage.deepseek, &mut g.resting, wake).ok()?;
+        Some(Self {
+            stage,
+            player,
+            until,
+        })
+    }
+
+    pub fn over(&mut self, now_ns: u64, wake: &Wake) -> bool {
+        let p = &mut self.player;
+        let ended = listen(p, &mut self.stage, now_ns, wake) || p.finished || p.context_until > 0;
+        ended || p.failed || !self.stage.questions.is_empty() || now_ns >= self.until
+    }
+
+    /// The last reply, if the run did not fail. Of a run that was cut off, only the whole lines.
+    pub fn end(mut self, g: &mut Stage, now_ns: u64, wake: &Wake) -> Option<String> {
+        let own = &mut self.stage.threads[0];
+        own.close_reply();
+        let reply = own.entries.iter().rfind(|e| e.kind == EntryKind::Reply);
+        let mut reply = reply.map(|e| e.text.clone()).unwrap_or_default();
+        let failed = self.player.failed;
+        if !self.player.finished && self.player.context_until == 0 {
+            reply.truncate(reply.rfind('\n').unwrap_or(0))
+        }
+        rest(self.player, &mut g.resting, now_ns, wake);
+        (!failed && !reply.is_empty()).then_some(reply)
+    }
 }
 
 /// Lets agents title the threads whose first turn has ended. Returns the next deadline.
@@ -100,40 +134,42 @@ pub fn write_titles(
     now_ns: u64,
     wake: &Wake,
 ) -> Option<u64> {
+    let wanted = g.usage.deepseek.wanted;
     for id in std::mem::take(&mut g.untitled) {
         let Some(i) = g.find(id).filter(|&i| g.threads[i].untitled()) else {
             continue;
         };
         if g.threads[i].conductor == Agent::DeepSeek && !g.usage.deepseek.available() {
-            g.untitled.push(id);
-            wake.request();
+            g.untitled.push(id)
         } else {
-            running.extend(begin(g, i, offers, now_ns, wake))
+            let title = g.threads[i].title.clone();
+            let until = now_ns.saturating_add(TITLE_NS);
+            let run = request(&g.threads[i])
+                .and_then(|prompt| Aside::begin(g, i, prompt, offers, until, wake));
+            running.extend(run.map(|run| Titling {
+                thread: id,
+                title,
+                run,
+            }))
         }
     }
-    let over = running.extract_if(.., |r| {
-        let p = &mut r.player;
-        let ended = listen(p, &mut r.stage, now_ns, wake) || p.finished || p.context_until > 0;
-        ended || p.failed || !r.stage.questions.is_empty() || now_ns >= r.until
-    });
-    for mut r in over.collect::<Vec<_>>() {
-        let own = &mut r.stage.threads[0];
-        own.close_reply();
-        let reply = own.entries.iter().rfind(|e| e.kind == EntryKind::Reply);
-        let title = reply.map(|e| clean(&e.text)).unwrap_or_default();
-        if !r.player.failed
-            && !title.is_empty()
+    if !wanted && g.usage.deepseek.wanted {
+        wake.request()
+    }
+    let over = running.extract_if(.., |r| r.run.over(now_ns, wake));
+    for r in over.collect::<Vec<_>>() {
+        let title = r.run.end(g, now_ns, wake).map(|reply| clean(&reply));
+        if let Some(title) = title.filter(|title| !title.is_empty())
             && let Some(i) = g.find(r.thread)
             && g.threads[i].title == r.title
         {
             g.threads[i].title = title;
             g.saves.push(r.thread)
         }
-        rest(r.player, &mut g.resting, now_ns, wake)
     }
     g.resting.retain_mut(|r| r.stay(now_ns, wake));
     let rests = g.resting.iter().map(|r| r.until);
-    running.iter().map(|r| r.until).chain(rests).min()
+    running.iter().map(|r| r.run.until).chain(rests).min()
 }
 
 #[cfg(test)]

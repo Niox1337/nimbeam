@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::{mark, t, tr};
 use std::collections::{HashMap, HashSet};
 
 /// Every thread and running agent, without anything the interface adds.
@@ -30,6 +31,8 @@ pub struct Stage {
     /// The runs whose agent has received the prompt.
     pub(crate) handed: HashSet<Seat>,
     pub heard_ns: HashMap<u64, u64>,
+    /// The busy threads with an agent on a host that is out of reach.
+    pub parted: HashSet<u64>,
     /// When the run of each busy thread began.
     pub began_ns: HashMap<u64, u64>,
     pub waits: HashMap<u64, TurnWait>,
@@ -249,7 +252,7 @@ impl Stage {
             i,
             "Check the state of the folder first. Some work may already be done. Then finish the user's last request.",
         );
-        self.threads[i].push(EntryKind::Step, m.agent, format!("Continued with {name}"));
+        self.threads[i].push(EntryKind::Step, m.agent, t!("Continued with {name}", name));
         true
     }
 
@@ -262,7 +265,11 @@ impl Stage {
             && let Some(host) = crate::host_of(&self.threads[i].folder)
         {
             let agent = seat.agent.label();
-            *text = format!("Sign in to {agent} on {} first.", host.display_name());
+            *text = t!(
+                "Sign in to {agent} on {host} first.",
+                agent,
+                host = host.display_name()
+            );
         }
         let compact = self.usage.compacting.contains(&seat);
         match event {
@@ -339,7 +346,7 @@ impl Stage {
                     part.activity = crate::remote::inside(&folder, &call.label)
                 }
                 Event::Step(text) => part.activity = crate::remote::inside(&folder, &text),
-                Event::Fault(text) if solving => part.activity = text,
+                Event::Fault(text) if solving => part.activity = tr(&text).into(),
                 Event::Message(text) if solving => part.activity = headline(&text, 120),
                 Event::Message(text) => {
                     part.activity = headline(&text, 120);
@@ -476,10 +483,12 @@ impl Stage {
             self.usage.request(seat.member());
         }
         self.live.retain(|&s| s != seat);
+        self.prompts.held.remove(&id);
         let handed = self.handed.remove(&seat) || done;
         if !self.busy(id) {
             self.began_ns.remove(&id);
             self.heard_ns.remove(&id);
+            self.parted.remove(&id);
         }
         let wait = self.waits.remove(&id);
         if seat.part.is_none() {
@@ -548,7 +557,7 @@ impl Stage {
             self.usage.compacting.retain(|&s| s != seat);
             if done && (seat.agent != Agent::OpenCode || wait.is_some_and(|w| w.compacted)) {
                 let t = &mut self.threads[i];
-                t.push(EntryKind::Step, seat.agent, "Context compacted");
+                t.push(EntryKind::Step, seat.agent, mark!("Context compacted"));
                 // The summary of an ACP agent may have lost the instructions of the first request.
                 if !matches!(seat.agent, Agent::Claude | Agent::Codex) {
                     let session = t.session(seat.agent, seat.account).to_owned();

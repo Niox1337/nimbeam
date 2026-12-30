@@ -13,7 +13,7 @@ static HOME: LazyLock<String> = LazyLock::new(|| {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).unwrap();
     let dir = fs::canonicalize(dir).unwrap();
-    let dir = plain(dir.to_str().unwrap()).to_owned();
+    let dir = plain(dir.to_str().unwrap()).into_owned();
     // SAFETY: Every test reads this value first, and only the standard library uses the environment.
     unsafe { std::env::set_var("NIMBEAM_HOME", format!("{dir}/data")) }
     dir
@@ -190,6 +190,122 @@ fn copies_are_merged_without_touching_what_the_user_has_done() {
     assert!(!Path::new(&project).join("new.txt").exists());
     assert_eq!(fs::read(format!("{project}/.git/index")).unwrap(), index);
     assert_eq!(git(&project, &["worktree", "list"]).lines().count(), 1);
+}
+
+#[test]
+fn a_merge_does_not_replace_the_ignored_files_of_the_user() {
+    let project = repository("ignored");
+    write(&project, ".gitignore", ".env\ncache/\ninner/\n");
+    write(&project, ".env", "secret");
+    fs::create_dir(format!("{project}/cache")).unwrap();
+    write(&project, "cache/data", "mine");
+    git(&project, &["init", "-q", "inner"]);
+    write(&project, "inner/data", "mine");
+    let mut g = stage(&project, 16, &["One", "Two"], &[]);
+    run(&mut g, |title, folder, _| {
+        if title == "One" {
+            fs::create_dir(format!("{folder}/inner")).unwrap();
+            for name in [".gitignore", ".env", "cache", "inner/data"] {
+                write(folder, name, "agent")
+            }
+        }
+    });
+    assert_eq!(g.news, [(16, News::Failed)]);
+    assert_eq!(read(&project, ".env"), "secret");
+    fs::remove_file(format!("{project}/.env")).unwrap();
+    g.play(16);
+    run(&mut g, |_, _, _| {});
+    assert_eq!(read(&project, "cache/data"), "mine");
+    fs::remove_dir_all(format!("{project}/cache")).unwrap();
+    g.play(16);
+    run(&mut g, |_, _, _| {});
+    assert_eq!(read(&project, "inner/data"), "mine");
+    fs::remove_dir_all(format!("{project}/inner")).unwrap();
+    g.play(16);
+    run(&mut g, |_, _, _| {});
+    assert_eq!(g.news.last(), Some(&(16, News::Finished)));
+    assert_eq!(
+        read(&project, ".env") + &read(&project, "cache"),
+        "agentagent"
+    );
+}
+
+fn inner_repository(folder: &str) -> String {
+    let inner = format!("{folder}/inner");
+    fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    write(&inner, "a", "a");
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-qm", "one"]);
+    inner
+}
+
+#[test]
+fn steps_work_in_the_project_when_it_contains_another_repository() {
+    let project = repository("nested");
+    let inner = inner_repository(&project);
+    let mut g = stage(&project, 17, &["One", "Two"], &[]);
+    run(&mut g, |title, folder, _| {
+        write(folder, &format!("inner/{title}"), title)
+    });
+    assert_eq!(g.news, [(17, News::Finished)]);
+    assert_eq!(read(&inner, "One") + &read(&inner, "Two"), "OneTwo");
+}
+
+#[test]
+fn a_repository_that_appears_during_the_run_keeps_its_files_and_those_of_the_steps() {
+    let project = repository("appears");
+    let links = [(1, 3, 0), (2, 3, 0), (3, 4, 0), (3, 5, 0)];
+    let mut g = stage(
+        &project,
+        18,
+        &["One", "Two", "Join", "Left", "Right"],
+        &links,
+    );
+    let mut left = String::new();
+    run(&mut g, |title, folder, _| {
+        write(folder, title, title);
+        match title {
+            "One" => drop(inner_repository(&project)),
+            "Left" => {
+                fs::create_dir_all(format!("{folder}/inner")).unwrap();
+                write(folder, "inner/new", "new");
+                fs::create_dir(format!("{folder}/own")).unwrap();
+                inner_repository(&format!("{folder}/own"));
+                left = folder.into()
+            }
+            _ => {}
+        }
+    });
+    assert_eq!(g.news, [(18, News::Finished)]);
+    let all = ["One", "Two", "Left", "Right", "inner/a", "inner/new"];
+    assert_eq!(
+        all.map(|name| read(&project, name)).concat(),
+        "OneTwoLeftRightanew"
+    );
+    assert_eq!(
+        git(&format!("{project}/inner"), &["status", "--short"]),
+        "?? new\n"
+    );
+    assert_eq!(read(&left, "own/inner/a"), "a");
+    assert!(g.threads[0].entries.iter().any(|e| e.text.contains(&left)));
+
+    // The conflict of the second copy would bring a file of the first one into its repository.
+    let project = repository("collides");
+    let mut g = stage(&project, 19, &["One", "Two"], &[]);
+    let mut two = String::new();
+    run(&mut g, |title, folder, _| {
+        write(folder, "a.txt", title);
+        if title == "One" {
+            fs::create_dir(format!("{folder}/inner")).unwrap();
+            write(folder, "inner/a", "one")
+        } else {
+            inner_repository(folder);
+            two = folder.into()
+        }
+    });
+    assert_eq!(g.news, [(19, News::Failed)]);
+    assert_eq!(read(&two, "inner/a") + &read(&two, "a.txt"), "aTwo");
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A running agent process and its pending input.
@@ -84,6 +85,12 @@ fn command_key(cmd: &std::process::Command) -> String {
     format!("{program:?} {args:?} {folder:?} {variables:?}")
 }
 
+fn in_copy(folder: &str) -> bool {
+    let copies = std::fs::canonicalize(format!("{}/worktrees", data_dir()));
+    let folder = std::fs::canonicalize(folder);
+    copies.is_ok_and(|copies| folder.is_ok_and(|folder| folder.starts_with(copies)))
+}
+
 /// A private file that an agent reads. It goes when the run ends.
 pub(crate) struct RunFile(String);
 
@@ -148,7 +155,9 @@ pub(super) fn start(
     let mut args = (profile.arguments)(job.clone());
     if far {
         if seat.account != 0 {
-            return Err(io::Error::other("only the first account works on a host"));
+            return Err(io::Error::other(t!(
+                "only the first account works on a host"
+            )));
         }
         let run = remote::AgentRun {
             agent: seat.agent,
@@ -161,7 +170,7 @@ pub(super) fn start(
                 .collect(),
             variables,
         };
-        let child = Process::remote(&folder, "run", &run, true, wake)?;
+        let child = Process::held(&folder, run, wake)?;
         return play(job, folder, child, Vec::new(), String::new(), None);
     }
     if seat.agent == Agent::Pi {
@@ -179,6 +188,8 @@ pub(super) fn start(
         let cmd = command(profile.program, args, &job.folder, true)?;
         start_deepseek(cmd, deepseek.value(), wake)?
     } else {
+        #[cfg(windows)]
+        check_folder(seat.agent, &job.folder)?;
         let mut cmd = member_command(seat.member(), args, &job.folder)?;
         cmd.envs(variables);
         if let Some(link) = &job.services
@@ -186,7 +197,10 @@ pub(super) fn start(
         {
             cmd.env(crate::services::SERVICE_VAR, &link.address);
         }
-        key = command_key(&cmd);
+        // A process that rests in a copy would keep its folder from being removed.
+        if !in_copy(&job.folder) {
+            key = command_key(&cmd)
+        }
         let found = resting.iter_mut().position(|r| r.key == key && r.awake());
         if let Some(at) = found {
             again = acp_again(&resting[at].hello, &mut job);
@@ -239,6 +253,11 @@ impl Player {
         } else {
             self.closing
         }
+    }
+
+    /// Whether the agent goes on without a connection to its host.
+    pub fn is_parted(&self) -> bool {
+        self.child.is_parted()
     }
 
     /// Whether the process can take another turn.
@@ -425,7 +444,10 @@ fn unreachable_agent(p: &mut Player, g: &mut Stage) {
     }
     g.hear(
         p.seat,
-        Event::Fault(format!("{} could not be reached.", p.seat.agent.label())),
+        Event::Fault(t!(
+            "{agent} could not be reached.",
+            agent = p.seat.agent.label()
+        )),
     );
 }
 
@@ -443,9 +465,11 @@ pub(super) fn start_fault(g: &mut Stage, seat: Seat, err: &io::Error) {
         .map_or(detail.as_str(), |(s, _)| s);
     g.hear(
         seat,
-        Event::Fault(format!(
-            "{} could not start: {path}: {detail}",
-            agent.label()
+        Event::Fault(t!(
+            "{agent} could not start: {path}: {detail}",
+            agent = agent.label(),
+            path,
+            detail
         )),
     );
 }
@@ -462,7 +486,10 @@ pub(super) fn finish(p: Player, g: &mut Stage, wake: &Wake) {
         g.hear(
             seat,
             Event::Fault(if detail.is_empty() {
-                format!("{} ended without an answer.", seat.agent.label())
+                t!(
+                    "{agent} ended without an answer.",
+                    agent = seat.agent.label()
+                )
             } else {
                 detail.into()
             }),

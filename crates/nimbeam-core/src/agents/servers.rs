@@ -107,6 +107,9 @@ pub(crate) fn run_files(job: &Job) -> Vec<(&'static str, String)> {
     if job.seat.agent == Agent::Claude && (job.services.is_some() || !job.servers.is_empty()) {
         files.push(("--mcp-config", claude_servers(job).to_string()))
     }
+    if job.seat.agent == Agent::Claude && job.titling {
+        files.push(("--settings", r#"{"disableAllHooks":true}"#.into()))
+    }
     files
 }
 

@@ -70,9 +70,7 @@ impl Stage {
         }
         let id = self.request(thread, &text, &setup, now_ms, cue)?;
         self.sign(id, prompt.from);
-        if setup.workflow.is_empty() {
-            self.attach(id, prompt)
-        }
+        self.attach(id, prompt);
         Some(id)
     }
 
@@ -116,10 +114,11 @@ impl Stage {
         let Some(next) = t.queue.first() else {
             return false;
         };
-        if self.busy(id)
-            || self.prompts.paused(id)
-            || self.prompts.editing.get(&id) == Some(&next.id)
-        {
+        if self.busy(id) || self.prompts.paused(id) {
+            return false;
+        }
+        if self.prompts.editing.get(&id) == Some(&next.id) {
+            self.prompts.held.insert(id);
             return false;
         }
         let mode = t.mode.allowed(self.allow_bypass);

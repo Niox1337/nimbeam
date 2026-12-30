@@ -1,6 +1,39 @@
 use crate::*;
+use nimbeam_locale::mark;
 use serde_json::Value;
 use std::collections::HashMap;
+
+/// The words before the two spaces of a step that are translated where it is shown.
+pub const STEP_VERBS: &[&str] = &[
+    mark!("Read"),
+    mark!("Edit"),
+    mark!("Write"),
+    mark!("Run"),
+    mark!("Search"),
+    mark!("Fetch"),
+    mark!("Tool"),
+    mark!("Agent"),
+    mark!("Skill"),
+    mark!("Ask"),
+    mark!("Settings"),
+    mark!("Computer"),
+    mark!("Service"),
+    mark!("Confirmed"),
+    mark!("Cancelled"),
+    mark!("Allowed once"),
+];
+/// The fixed steps of the app, which are translated where they are shown.
+pub const STEP_TEXTS: &[&str] = &[
+    mark!("Unsupported form declined."),
+    mark!("Bypass mode was refused. Approving individual requests."),
+    mark!("Context compacted"),
+    mark!("Files restored"),
+    mark!("Setting up the copy"),
+    mark!("Copying the project"),
+    mark!("Merging the changes"),
+    mark!("Continued after interruption"),
+    mark!("The prompt stayed in the queue."),
+];
 
 /// A call and the updates that follow it share the agent's id.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -317,10 +350,17 @@ pub(crate) fn claude_call(block: &Value, parent: &str, job: &mut Job) -> Event {
         for field in ["name", "subagent_type", "description"] {
             let name = text_at(input, field);
             if !name.is_empty() {
-                call.label = format!("Agent  {}", headline(name, 120));
+                call.label = format!("{}  {}", mark!("Agent"), headline(name, 120));
                 break;
             }
         }
+    }
+    let mut skill = String::new();
+    if text_at(block, "name") == "Skill" {
+        skill = headline(text_at(input, "skill"), 120)
+    }
+    if !skill.is_empty() {
+        call.label = format!("{}  {skill}", mark!("Skill"))
     }
     if !call.id.is_empty() {
         if call.child {
@@ -329,6 +369,8 @@ pub(crate) fn claude_call(block: &Value, parent: &str, job: &mut Job) -> Event {
         } else if !parent.is_empty() {
             job.children
                 .insert(call.id.clone(), child_name(job, parent));
+        } else if !skill.is_empty() {
+            job.children.insert(call.id.clone(), skill);
         }
     }
     tool_start(call)
@@ -399,7 +441,7 @@ fn codex_command(item: &Value, done: bool, turn: &str) -> Event {
     let label = if command.is_empty() {
         String::new()
     } else {
-        format!("Run  {}", headline(shell_body(command), 120))
+        format!("{}  {}", mark!("Run"), headline(shell_body(command), 120))
     };
     tool_start(Tool {
         id: text_at(item, "id").into(),
@@ -428,7 +470,11 @@ fn codex_tool(item: &Value, done: bool) -> Event {
         ..Default::default()
     };
     if text_at(item, "type") == "webSearch" {
-        call.label = format!("Search  {}", headline(text_at(item, "query"), 120));
+        call.label = format!(
+            "{}  {}",
+            mark!("Search"),
+            headline(text_at(item, "query"), 120)
+        );
         if value_len(&item["results"]) > 0 {
             call.output = output_tail(&encode(&item["results"]))
         }
@@ -542,7 +588,7 @@ pub(crate) fn codex_activity(method: &str, params: &mut Value, job: &mut Job) ->
         }
         "imageView" => vec![Event::Tool(Tool {
             id: take_text(&mut item, "id"),
-            label: format!("Read  {}", text_at(&item, "path")),
+            label: format!("{}  {}", mark!("Read"), text_at(&item, "path")),
             done,
             ..Default::default()
         })],

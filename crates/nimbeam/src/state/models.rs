@@ -1,4 +1,5 @@
 use super::*;
+use nimbeam_locale::t;
 pub struct ModelMenu {
     pub open: bool,
     pub custom: String,
@@ -50,6 +51,33 @@ pub fn models_of(s: &State, agent: Agent) -> Models {
         }
     }
     list
+}
+/// The model and the effort that an agent uses when none is chosen, as far as they are known.
+pub fn unchosen_model(s: &State, m: Member) -> (String, String) {
+    let list = models_of(s, m.agent);
+    if m.agent == Agent::Antigravity {
+        let read = s.stage.usage.allowance(m).data.context;
+        let read = read.map(|c| c.model).unwrap_or_default();
+        let (base, level) = agy_parts(&read);
+        let known = list.names.iter().find(|n| n.id == base);
+        let known = known.or_else(|| list.names.iter().find(|n| agy_id(&n.name) == read));
+        if let Some(known) = known {
+            return (known.id.clone(), level.into());
+        }
+        if list.default.is_empty() {
+            return (base.into(), level.into());
+        }
+        let (base, level) = agy_parts(&list.default);
+        if !level.is_empty() {
+            return (base.into(), level.into());
+        }
+    }
+    if m.agent == Agent::Claude
+        && let Some(known) = list.names.iter().find(|n| list.default.contains(&n.id))
+    {
+        return (known.id.clone(), list.level);
+    }
+    (list.default, list.level)
 }
 /// A model of an agent, when the lists have it.
 pub fn known_model<'a>(s: &'a State, agent: Agent, model: &str) -> Option<&'a ModelItem> {
@@ -140,13 +168,22 @@ pub fn update_model(s: &mut State, msg: ModelMsg) {
 pub fn keep_models(s: &mut State, dir: &str) {
     let mut changed = false;
     let cached = &mut s.models.cached;
-    for list in take(&mut s.stage.offers) {
+    for mut list in take(&mut s.stage.offers) {
+        let old = cached.iter().find(|old| old.agent == list.agent);
+        if let Some(old) = old.filter(|_| list.default.is_empty()) {
+            list.default.clone_from(&old.default);
+            list.level.clone_from(&old.level)
+        }
         if cached.contains(&list) {
             continue;
         }
         let n = cached.len();
         cached.retain(|old| old.agent != list.agent);
-        if list.automatic || !list.names.is_empty() || !list.efforts.is_empty() {
+        if list.automatic
+            || !list.names.is_empty()
+            || !list.efforts.is_empty()
+            || !list.default.is_empty()
+        {
             cached.push(list);
             changed = true
         } else if n != cached.len() {
@@ -157,7 +194,7 @@ pub fn keep_models(s: &mut State, dir: &str) {
         return;
     }
     if save_models(dir, cached).is_err() {
-        s.notice = "The model list could not be saved.".into()
+        s.notice = t!("The model list could not be saved.").into()
     }
     rank_models(s)
 }
@@ -166,7 +203,7 @@ pub fn find_models(s: &mut State, result: Option<Models>) -> Option<Agent> {
         let agent = list.agent;
         s.models.searching = false;
         if list.names.is_empty() {
-            s.notice = format!("Could not list models for {}.", agent.label())
+            s.notice = t!("Could not list models for {agent}.", agent = agent.label())
         } else {
             s.models.listed.push(list);
             rank_models(s)
@@ -174,6 +211,7 @@ pub fn find_models(s: &mut State, result: Option<Models>) -> Option<Agent> {
         if s.models.wanted == Some(agent) {
             s.models.wanted = None
         }
+        s.ranks.asking.retain(|&a| a != agent)
     }
     if s.models.searching {
         return None;

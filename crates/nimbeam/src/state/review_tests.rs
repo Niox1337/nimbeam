@@ -15,6 +15,7 @@ fn a_line_comment_survives_a_fresh_diff_and_joins_the_draft_without_sending() {
         new: 8,
         mate: None,
         spans: vec![],
+        cuts: vec![],
     });
     let write = || {
         Msg::Review(ReviewMsg::Write {
@@ -40,6 +41,11 @@ fn a_line_comment_survives_a_fresh_diff_and_joins_the_draft_without_sending() {
     s.update(Msg::Review(ReviewMsg::Collect));
     assert_eq!(s.composer.text(), "Draft\n\nfile:9\n> new\nWhy?");
     assert!(s.history.comments.is_empty() && s.stage.jobs.is_empty());
+    s.update(write());
+    s.update(Msg::Review(ReviewMsg::Edit("Unsent".into())));
+    s.update(Msg::Send);
+    assert_eq!(s.stage.jobs.len(), 1);
+    assert_eq!(s.history.comments[0].text, "Unsent");
 }
 #[test]
 fn late_checkpoints_are_discarded_and_a_busy_folder_blocks_restore_across_threads() {
@@ -96,4 +102,24 @@ fn checkpoints_of_a_removed_thread_are_kept_in_mind_until_they_are_gone() {
     pruned(&mut s, "", later);
     prune_next(&mut s, &requests, None, u64::MAX);
     assert_eq!(sent.try_iter().count(), 0);
+}
+#[test]
+fn every_character_of_a_line_with_tabs_is_in_a_row_that_fits() {
+    let mut s = sample();
+    let raw = "+\t\treturn fmt.Errorf(\"open\t%s\", name) // 打开";
+    let mut change = Change::default();
+    change.runs.push(Run {
+        kind: LineKind::Added,
+        text: raw.into(),
+    });
+    s.review.grid.read(&change);
+    s.review.report.changes = vec![change];
+    s.review.selected = Some(0);
+    s.review.grid.columns = 12;
+    s.layout_review();
+    let grid = &s.review.grid;
+    let rows = grid.rows.iter().map(|r| grid.lines[0].piece(r.part).1);
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows.concat(), raw);
+    assert_eq!(rows[..2], ["+\t\tretu", "rn fmt.Error"]);
 }

@@ -30,6 +30,7 @@ fn a_persistent_approval_needs_a_second_click_on_the_same_live_request() {
     s.update(confirm(true));
     s.stage.questions.clear();
     s.stage.questions.push(q);
+    s.now_ms += 500;
     s.update(answer());
     assert!(s.stage.deliveries.is_empty() && !s.stage.questions[0].confirming);
     s.update(confirm(true));
@@ -37,7 +38,44 @@ fn a_persistent_approval_needs_a_second_click_on_the_same_live_request() {
     assert!(s.stage.deliveries.is_empty() && !s.stage.questions[0].confirming);
     s.update(confirm(true));
     s.update(answer());
+    assert!(s.stage.deliveries.is_empty());
+    s.now_ms += 500;
+    s.update(answer());
     assert!(s.stage.questions.is_empty() && s.stage.deliveries.len() == 1);
+}
+#[test]
+fn a_double_click_on_an_answer_leaves_the_next_request_open() {
+    let mut s = sample();
+    for (id, form) in [("1", false), ("2", false), ("3", true)] {
+        s.stage.questions.push(Question {
+            seat: seat(7),
+            ask: Ask {
+                id: id.into(),
+                form,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
+    let allow = |id: &str| Msg::Answer {
+        seat: seat(7),
+        id: id.into(),
+        answer: Answer::Allow,
+    };
+    let send = || Msg::Activity(ActivityMsg::Send(seat(7), "3".into(), FormAction::Accept));
+    s.now_ms = 1000;
+    s.update(allow("1"));
+    s.now_ms += 200;
+    s.update(allow("2"));
+    assert_eq!(s.stage.questions.len(), 2);
+    s.now_ms += 500;
+    s.update(allow("2"));
+    s.now_ms += 200;
+    s.update(send());
+    assert_eq!(s.stage.questions.len(), 1);
+    s.now_ms += 500;
+    s.update(send());
+    assert!(s.stage.questions.is_empty() && s.stage.deliveries.len() == 3);
 }
 #[test]
 fn plan_failures_keep_the_draft_and_never_enter_the_agent_conversation() {

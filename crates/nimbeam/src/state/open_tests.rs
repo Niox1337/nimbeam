@@ -126,7 +126,14 @@ fn default_app_opens_only_saved_documents_and_refuses_runnable_files() -> Result
         let path = format!("{dir}/image.png");
         fs::write(&path, "")?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o601))?;
-        assert!(reveal_only(&path))
+        assert!(reveal_only(&path));
+        fs::write(format!("{dir}/photo.png"), "")?;
+        std::os::unix::fs::symlink("test.command", format!("{dir}/link.png"))?;
+        let safe = |link| media_target(dir, link).map(|(_, safe)| safe);
+        assert_eq!(
+            (safe("photo.png"), safe("link.png")),
+            (Some(true), Some(false))
+        )
     }
     Ok(())
 }

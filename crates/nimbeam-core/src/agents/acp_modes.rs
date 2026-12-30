@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -137,9 +138,9 @@ pub(crate) fn acp_mode(job: &mut Job) -> Option<Event> {
             job.acp.mode.current.clear();
             return Some(request);
         }
-        return Some(Event::Fault(format!(
-            "{} did not offer Plan.",
-            profile.label
+        return Some(Event::Fault(t!(
+            "{agent} did not offer Plan.",
+            agent = profile.label
         )));
     }
     if wanted.contains(&select.current.as_str()) {
@@ -163,9 +164,9 @@ pub(crate) fn acp_mode(job: &mut Job) -> Option<Event> {
         && !select.current.is_empty()
         && (select.current == acp_bypass(agent, select) || select.current == acp_auto(agent))
     {
-        return Some(Event::Fault(format!(
-            "{} did not offer a safe permission mode.",
-            agent.label()
+        return Some(Event::Fault(t!(
+            "{agent} did not offer a safe permission mode.",
+            agent = agent.label()
         )));
     }
     None
@@ -186,9 +187,9 @@ pub(crate) fn needs_plan(job: &Job) -> bool {
 
 pub(crate) fn refuse_plan(job: &mut Job, out: &mut Vec<Event>) {
     job.acp.waiting.clear();
-    out.push(Event::Fault(format!(
-        "{} did not accept Plan.",
-        job.seat.agent.label()
+    out.push(Event::Fault(t!(
+        "{agent} did not accept Plan.",
+        agent = job.seat.agent.label()
     )));
     out.push(Event::Finished);
 }

@@ -1,4 +1,5 @@
 use crate::*;
+use nimbeam_locale::t;
 use serde_json::Value;
 
 /// The change a call of Claude's file tools makes.
@@ -24,9 +25,9 @@ pub(crate) fn claude_preview(tool: &str, input: &Value, members: usize) -> Optio
         return None;
     }
     let note = match (tool, every.map(Value::as_bool)) {
-        ("Write", None) => "  (whole file)",
-        ("Edit", None | Some(Some(false))) => "",
-        ("Edit", Some(Some(true))) => "  (every match)",
+        ("Write", None) => format!("  ({})", t!("whole file")),
+        ("Edit", None | Some(Some(false))) => String::new(),
+        ("Edit", Some(Some(true))) => format!("  ({})", t!("every match")),
         _ => return None,
     };
     let out = format!("{}{note}\n{}", diff.path, signed(&diff.before, &diff.after));
@@ -103,8 +104,8 @@ pub(crate) fn patch_preview(changes: &Value) -> String {
         detail.push_str(path);
         if let Some(kind) = change.get("kind") {
             match text_at(kind, "type") {
-                "add" => detail.push_str("  (add)"),
-                "delete" => detail.push_str("  (delete)"),
+                "add" => detail.push_str(&format!("  ({})", t!("add"))),
+                "delete" => detail.push_str(&format!("  ({})", t!("delete"))),
                 "update" => {
                     let dest = text_at(kind, "move_path");
                     if !dest.is_empty() {

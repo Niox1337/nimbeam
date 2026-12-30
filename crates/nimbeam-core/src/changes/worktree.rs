@@ -1,5 +1,6 @@
 use super::{GitError, GitReply, Repository};
 use crate::{archive::archived, data_dir, timeline_dir};
+use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
@@ -39,14 +40,14 @@ pub fn copy_name(prompt: &str) -> String {
 pub(super) fn unused(copy: &str) -> Result<(), GitError> {
     let (threads, skipped) = archived(&timeline_dir());
     if skipped {
-        return Err(GitError::new("Could not check all archived threads."));
+        return Err(GitError::new(t!("Could not check all archived threads.")));
     }
     let inside = |folder: &str| {
         let rest = folder.strip_prefix(copy);
         rest.is_some_and(|s| s.is_empty() || s.starts_with('/'))
     };
     if threads.iter().any(|t| inside(&t.folder)) {
-        return Err(GitError::new("An archived thread uses this copy."));
+        return Err(GitError::new(t!("An archived thread uses this copy.")));
     }
     Ok(())
 }
@@ -64,7 +65,7 @@ impl Repository {
             .unwrap_or("repository");
         let resolved = fs::canonicalize(&parent).map_err(|_| GitError::access(&parent))?;
         let resolved = resolved.to_str().ok_or_else(|| GitError::access(&parent))?;
-        let place = Path::new(crate::plain(resolved)).join(format!("{repo}-{name}"));
+        let place = Path::new(&*crate::plain(resolved)).join(format!("{repo}-{name}"));
         let place = place.to_str().ok_or_else(|| GitError::access(&parent))?;
         let mut path = place.to_owned();
         let mut branch = format!("nimbeam/{name}");
@@ -90,25 +91,27 @@ impl Repository {
 
     pub fn clean(&self, branch: &str, removing: bool) -> Result<(), GitError> {
         if self.run(&["symbolic-ref", "HEAD"], "")? != branch {
-            return Err(GitError::new(format!(
-                "Switch {} back to {branch} first.",
-                self.cwd
+            return Err(GitError::new(t!(
+                "Switch {folder} back to {branch} first.",
+                folder = self.cwd,
+                branch
             )));
         }
+        // Git stays out of the repositories inside this one, whose settings can name programs to start.
         let mut args = vec![
             "status",
             "--porcelain",
             "--untracked-files=all",
-            "--ignore-submodules=none",
+            "--ignore-submodules=dirty",
         ];
         if removing {
             args.push("--ignored=matching");
         }
         if !self.run(&args, "")?.is_empty() {
             return Err(GitError::new(if removing {
-                "The copy still has changes or ignored files.".to_owned()
+                t!("The copy still has changes or ignored files.").to_owned()
             } else {
-                format!("There are changes in {}.", self.cwd)
+                t!("There are changes in {folder}.", folder = self.cwd)
             }));
         }
         self.check_operation()
@@ -134,9 +137,9 @@ impl Repository {
             || !copy.branch.starts_with("nimbeam/")
             || copy_common != origin_common
         {
-            return Err(GitError::new(
-                "This copy no longer belongs to the original repository.",
-            ));
+            return Err(GitError::new(t!(
+                "This copy no longer belongs to the original repository."
+            )));
         }
         let branch = format!("refs/heads/{}", copy.branch);
         self.clean(&branch, remove)?;
@@ -147,14 +150,14 @@ impl Repository {
                 .git
                 .is_ancestor(Path::new(&origin.cwd), &tip, &copy.base)
             {
-                return Err(GitError::new(
-                    "Merge the copy into its original branch first.",
-                ));
+                return Err(GitError::new(t!(
+                    "Merge the copy into its original branch first."
+                )));
             }
             origin.run(&["worktree", "remove", "--", &copy.path], "")?;
             let warning = match origin.run(&["update-ref", "-d", &branch, &tip], "") {
                 Ok(text) => text,
-                Err(e) if e.is_io() => format!("Git could not remove {}.", copy.branch),
+                Err(e) if e.is_io() => t!("Git could not remove {branch}.", branch = copy.branch),
                 Err(e) => e.to_string(),
             };
             return Ok(GitReply::Removed(warning));
