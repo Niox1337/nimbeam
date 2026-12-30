@@ -148,8 +148,41 @@ jobs:
           name: package-linux-${{ matrix.arch }}
           path: out
 
+  android:
+    needs: ci
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;28.2.13676358" > /dev/null || true
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-linux-android
+          rustup default "$RUST_VERSION"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build
+        working-directory: crates/nimbeam-phone/android
+        run: ./gradlew --no-daemon --no-configuration-cache assembleRelease
+      # The key is only there after the code of the dependencies ran.
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          : "${KEYSTORE:?The secret ANDROID_KEYSTORE is missing}" "${PASSWORD:?The secret ANDROID_KEYSTORE_PASSWORD is missing}"
+          mkdir out
+          base64 -d <<<"$KEYSTORE" > "$RUNNER_TEMP/keystore"
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          "$apksigner" sign --ks "$RUNNER_TEMP/keystore" --ks-pass env:PASSWORD --out out/Nimbeam-android-arm64.apk \
+            crates/nimbeam-phone/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          rm "$RUNNER_TEMP/keystore"
+          "$apksigner" verify out/Nimbeam-android-arm64.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-android
+          path: out/*.apk
+
   release:
-    needs: [version, macos, windows, linux]
+    needs: [version, macos, windows, linux, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

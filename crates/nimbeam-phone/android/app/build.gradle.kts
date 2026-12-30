@@ -10,6 +10,9 @@ val workspace = rootDir.resolve("../../..")
 val rustPackage = "nimbeam-phone"
 val abis = providers.gradleProperty("nimbeam.abis").get().split(',').map(String::trim)
 val minimumSdk = 26
+val appVersion = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
+    .find(providers.fileContents(layout.projectDirectory.file("../../../../Cargo.toml")).asText.get())!!
+    .groupValues.drop(1).map(String::toInt)
 
 // CPUI's activity and input view come as Java source in the cpui crate, wherever Cargo keeps it.
 val cpuiJava = providers.exec {
@@ -39,8 +42,8 @@ android {
         applicationId = "dev.nimbeam.phone"
         minSdk = minimumSdk
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = appVersion[0] * 1_000_000 + appVersion[1] * 1_000 + appVersion[2]
+        versionName = appVersion.joinToString(".")
         ndk {
             abiFilters += abis
         }
