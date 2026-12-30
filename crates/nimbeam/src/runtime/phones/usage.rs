@@ -31,9 +31,9 @@ pub(super) fn meters(s: &State) -> Vec<Meter> {
                 .iter()
                 .map(|l| Limit {
                     name: if l.group.is_empty() {
-                        l.name.clone()
+                        l.label().into()
                     } else {
-                        format!("{} · {}", l.group, l.name)
+                        format!("{} · {}", tr(&l.group), l.label())
                     },
                     used: l.used.min(100) as u8,
                     reset: crate::reset_label(l.reset, &u.day, s.now_ms),
@@ -41,22 +41,29 @@ pub(super) fn meters(s: &State) -> Vec<Meter> {
                 .collect();
             let note = if a.failed {
                 if s.stage.signed.get(&m.key()) == Some(&false) {
-                    "Not signed in"
+                    t!("Not signed in")
                 } else {
-                    "Refresh failed"
+                    t!("Refresh failed")
                 }
                 .into()
             } else if !a.data.balance.amounts.is_empty() {
-                format!("Balance {}", a.data.balance.amounts.join(", "))
+                t!(
+                    "Balance {amounts}",
+                    amounts = a.data.balance.amounts.join(", ")
+                )
             } else if a.data.balance.missing {
-                "Add an API key on the computer.".into()
+                t!("Add an API key on the computer.").into()
             } else if let Some((_, today, month)) = u.totals(m, None) {
                 use crate::view::usage::usd;
-                format!("Today {} · This month {}", usd(today), usd(month))
+                t!(
+                    "Today {today} · This month {month}",
+                    today = usd(today),
+                    month = usd(month)
+                )
             } else if let Some(cost) = a.data.money() {
                 crate::view::usage::usd(cost)
             } else if limits.is_empty() && !reading {
-                "No usage data yet".into()
+                t!("No usage data yet").into()
             } else {
                 String::new()
             };

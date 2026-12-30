@@ -2,6 +2,7 @@
 
 use crate::session::Session;
 use cpui::{Bitmap, Color, Element, IconName, Response, Sizing, Text, Theme, Ui, accesskit::Role};
+use nimbeam_locale::t;
 use nimbeam_style::{
     logos::{Logos, PROFILE_LOGOS},
     palettes::*,
@@ -292,9 +293,9 @@ pub fn header(ui: &mut Ui<'_>, l: &Look, title: &str, project: Option<&str>) -> 
         .items_center()
         .children(|ui| {
             let (icon, label) = if project.is_some() {
-                (IconName::ChevronLeft, "Back")
+                (IconName::ChevronLeft, t!("Back"))
             } else {
-                (IconName::Close, "Close")
+                (IconName::Close, t!("Close"))
             };
             let back = icon_button(ui, l, icon, label, INK).clicked();
             ui.column().w_fill().items_center().children(|ui| {
@@ -313,7 +314,7 @@ pub fn header(ui: &mut Ui<'_>, l: &Look, title: &str, project: Option<&str>) -> 
                 }
             });
             let menu = if project.is_some() {
-                icon_button(ui, l, IconName::More, "Menu", INK).clicked()
+                icon_button(ui, l, IconName::More, t!("Menu"), INK).clicked()
             } else {
                 ui.row().w(TOUCH).children(|_| {});
                 false
@@ -370,7 +371,7 @@ pub fn ring(ui: &mut Ui<'_>, l: &Look, value: Option<u8>) {
     } else {
         0.
     };
-    let label = value.map_or("Working".into(), |v| format!("Usage {v}%"));
+    let label = value.map_or(t!("Working").into(), |v| t!("Usage {v}%", v));
     ui.canvas(size, size)
         .aria_role(Role::ProgressIndicator)
         .aria_label(label)
@@ -439,7 +440,7 @@ pub fn previews(ui: &mut Ui<'_>, l: &Look, d: &mut crate::session::Draft) {
                     .border(1, l.color(LINE))
                     .children(|ui| {
                         if let Some(preview) = &photo.preview {
-                            ui.image(preview).size(ROW, ROW).alt("Photo");
+                            ui.image(preview).size(ROW, ROW).alt(t!("Photo"));
                         }
                         ui.row()
                             .absolute()
@@ -452,7 +453,7 @@ pub fn previews(ui: &mut Ui<'_>, l: &Look, d: &mut crate::session::Draft) {
                             .children(|ui| {
                                 ui.icon(IconName::Close).size(PAD).text_color(l.color(INK));
                             });
-                        if press(ui, &format!("Remove photo {}", i + 1)).clicked() {
+                        if press(ui, &t!("Remove photo {n}", n = i + 1)).clicked() {
                             remove = Some(i)
                         }
                     })

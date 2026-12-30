@@ -5,6 +5,7 @@ use crate::{
 };
 use cpui::{Align, IconName, Response, Sizing, Ui, accesskit::Role};
 use nimbeam_link::{Action, Change, Found, Query};
+use nimbeam_locale::t;
 use nimbeam_style::palettes::*;
 
 pub fn show(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
@@ -21,31 +22,37 @@ pub fn show(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
     }
     let step_title;
     let title = match panel {
-        Panel::Computers => "Computers",
-        Panel::Forget(_) => "Forget this computer?",
-        Panel::Search => "Search",
-        Panel::Usage => "Usage",
-        Panel::Menu => "Thread",
-        Panel::Rename => "Rename",
-        Panel::Stop(_) => "Stop this run?",
-        Panel::Queue(_) => "Waiting prompt",
-        Panel::Edit(_) => "Edit prompt",
+        Panel::Computers => t!("Computers"),
+        Panel::Forget(_) => t!("Forget this computer?"),
+        Panel::Search => t!("Search"),
+        Panel::Usage => t!("Usage"),
+        Panel::Menu => t!("Thread"),
+        Panel::Rename => t!("Rename"),
+        Panel::Stop(_) => t!("Stop this run?"),
+        Panel::Queue(_) => t!("Waiting prompt"),
+        Panel::Edit(_) => t!("Edit prompt"),
         Panel::Step(id) => {
             step_title = s
                 .open
                 .as_ref()
                 .and_then(|o| blocks::step_title(&o.blocks, id))
-                .unwrap_or("Step")
+                .map(|text| match text.split_once("  ") {
+                    Some((kind, _)) => blocks::step_kind(kind),
+                    None => text,
+                })
+                .unwrap_or(t!("Step"))
                 .to_owned();
             &step_title
         }
-        Panel::Discard(..) => "Discard this change?",
-        Panel::Remark(_) => "Remark",
-        Panel::Commit(_) => "Commit",
-        Panel::Project => "Project",
-        Panel::Agent | Panel::Model => "Agent",
-        Panel::Access => "Access",
-        Panel::Workflow => "Workflow",
+        Panel::Discard(..) => t!("Discard this change?"),
+        Panel::Remark(_) => t!("Remark"),
+        Panel::Commit(_) => t!("Commit"),
+        Panel::Project => t!("Project"),
+        Panel::Folders => t!("Choose folder"),
+        Panel::Spare => t!("Add agent"),
+        Panel::Agent | Panel::Model => t!("Agent"),
+        Panel::Access => t!("Access"),
+        Panel::Workflow => t!("Workflow"),
     };
     let mut theme = ui.theme();
     theme.border = l.color(MIST);
@@ -81,6 +88,8 @@ pub fn show(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                                         Panel::Usage => usage(ui, l, s),
                                         Panel::Search => search(ui, l, s, height),
                                         Panel::Project
+                                        | Panel::Folders
+                                        | Panel::Spare
                                         | Panel::Agent
                                         | Panel::Access
                                         | Panel::Workflow => task::choices(ui, l, s, &panel),
@@ -123,7 +132,7 @@ pub fn option(ui: &mut Ui<'_>, l: &Look, label: &str, selected: bool) -> bool {
             if selected {
                 tick(ui, l);
             }
-            described(ui, label, if selected { "Selected" } else { "" }).clicked()
+            described(ui, label, if selected { t!("Selected") } else { "" }).clicked()
         })
 }
 
@@ -141,7 +150,7 @@ pub fn tick(ui: &mut Ui<'_>, l: &Look) {
         });
 }
 
-fn menu_item(ui: &mut Ui<'_>, l: &Look, icon: IconName, label: &str) -> bool {
+pub fn menu_item(ui: &mut Ui<'_>, l: &Look, icon: IconName, label: &str) -> bool {
     ui.row()
         .w_fill()
         .min_h(ROW)
@@ -172,7 +181,7 @@ fn computers(
 ) -> Option<Ask> {
     if let Panel::Forget(id) = panel {
         let k = kept.iter().find(|k| k.computer == *id)?;
-        if confirm(ui, l, &k.name, "Forget", false) {
+        if confirm(ui, l, &k.name, t!("Forget"), false) {
             s.close();
             return Some(Ask::Forget(id.clone()));
         }
@@ -188,7 +197,15 @@ fn computers(
                 s.close();
                 ask = Some(Ask::Switch(k.computer.clone()))
             }
-            if icon_button(ui, l, IconName::Unlink, &format!("Forget {}", k.name), SOFT).clicked() {
+            if icon_button(
+                ui,
+                l,
+                IconName::Unlink,
+                &t!("Forget {name}", name = k.name),
+                SOFT,
+            )
+            .clicked()
+            {
                 s.present(Panel::Forget(k.computer.clone()))
             }
         });
@@ -196,7 +213,7 @@ fn computers(
             return ask;
         }
     }
-    if menu_item(ui, l, IconName::Plus, "Add computer") {
+    if menu_item(ui, l, IconName::Plus, t!("Add computer")) {
         s.close();
         return Some(Ask::Add);
     }
@@ -204,7 +221,7 @@ fn computers(
 }
 fn usage(ui: &mut Ui<'_>, l: &Look, s: &Session) {
     if s.meters.is_empty() {
-        words(ui, l, "No usage data", TEXT, SOFT)
+        words(ui, l, t!("No usage data"), TEXT, SOFT)
             .w_fill()
             .text_align(Align::Center);
     }
@@ -243,8 +260,10 @@ fn begin(ui: &mut Ui<'_>, field: &Response) {
     }
 }
 fn search(ui: &mut Ui<'_>, l: &Look, s: &mut Session, room: f32) {
-    let field = ui.text_input(&mut s.input).placeholder("Search threads");
-    let field = field.aria_label("Search threads").w_fill().response();
+    let field = ui
+        .text_input(&mut s.input)
+        .placeholder(t!("Search threads"));
+    let field = field.aria_label(t!("Search threads")).w_fill().response();
     begin(ui, &field);
     if field.changed() {
         s.query(Query::Threads(s.input.clone()))
@@ -270,7 +289,7 @@ fn results(ui: &mut Ui<'_>, l: &Look, s: &mut Session, height: f32) {
         })
     };
     match &s.found {
-        Some(Found::Threads(hits)) if hits.is_empty() => status(ui, "No results"),
+        Some(Found::Threads(hits)) if hits.is_empty() => status(ui, t!("No results")),
         Some(Found::Threads(hits)) => {
             for hit in hits {
                 if ui
@@ -303,7 +322,7 @@ fn results(ui: &mut Ui<'_>, l: &Look, s: &mut Session, height: f32) {
             }
         }
         Some(Found::Nothing(reason)) => status(ui, reason),
-        _ if !s.input.is_empty() => status(ui, "Searching…"),
+        _ if !s.input.is_empty() => status(ui, t!("Searching…")),
         _ => {}
     }
     if open.is_some() {
@@ -316,25 +335,19 @@ fn field(ui: &mut Ui<'_>, s: &mut Session, hint: &str) {
     let field = field.w_fill().response();
     begin(ui, &field)
 }
-fn editor(ui: &mut Ui<'_>, s: &mut Session, hint: &str, submit: &str) -> bool {
-    ui.column().w_fill().gap(PAD).children(|ui| {
-        field(ui, s, hint);
-        action(ui, submit, !s.input.trim().is_empty())
-    })
-}
 fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<Ask> {
     let thread = s.thread()?;
     let mut send = None;
     match panel {
         Panel::Menu => {
             let pinned = s.row(thread).is_some_and(|r| r.pinned);
-            if menu_item(ui, l, IconName::Edit, "Rename") {
+            if menu_item(ui, l, IconName::Edit, t!("Rename")) {
                 s.present(Panel::Rename)
             }
             let (icon, label) = if pinned {
-                (IconName::PinOff, "Unpin")
+                (IconName::PinOff, t!("Unpin"))
             } else {
-                (IconName::Pin, "Pin")
+                (IconName::Pin, t!("Pin"))
             };
             if menu_item(ui, l, icon, label) {
                 send = Some(Action::Pin {
@@ -342,15 +355,22 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
                     on: !pinned,
                 })
             }
-            if menu_item(ui, l, IconName::GitFork, "Fork") {
+            if menu_item(ui, l, IconName::GitFork, t!("Fork")) {
                 send = Some(Action::Fork { thread })
             }
-            if menu_item(ui, l, IconName::Archive, "Archive") {
+            if menu_item(ui, l, IconName::Archive, t!("Archive")) {
                 send = Some(Action::Archive { thread })
             }
         }
         Panel::Rename => {
-            if editor(ui, s, "Title", "Rename") {
+            let ready = !s.input.trim().is_empty();
+            let sent = ui.column().w_fill().gap(PAD).children(|ui| {
+                let field = ui.text_input(&mut s.input).placeholder(t!("Title"));
+                let field = field.aria_label(t!("Title")).w_fill().response();
+                begin(ui, &field);
+                action(ui, t!("Rename"), ready) || ready && field.submitted()
+            });
+            if sent {
                 send = Some(Action::Rename {
                     thread,
                     title: s.input.clone(),
@@ -358,7 +378,7 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
             }
         }
         Panel::Stop(run) => {
-            if confirm(ui, l, "The agent stops where it is", "Stop", false) {
+            if confirm(ui, l, t!("The agent stops where it is"), t!("Stop"), false) {
                 send = Some(Action::Stop {
                     thread,
                     run: run.clone(),
@@ -369,11 +389,12 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
             Some(Found::Step(detail)) => {
                 let parts = pieces(detail);
                 let title = blocks::step_title(&s.open.as_ref()?.blocks, *id);
+                let title = title.and_then(|text| text.split("  ").next());
                 return blocks::detail(ui, l, detail, &parts, title.unwrap_or_default())
                     .map(Ask::Link);
             }
             Some(Found::Nothing(reason)) => group(ui, l, reason),
-            _ => group(ui, l, "Loading…"),
+            _ => group(ui, l, t!("Loading…")),
         },
         Panel::Queue(ticket) | Panel::Edit(ticket) => {
             let Some(w) = s.open.as_ref()?.queue.iter().find(|w| w.ticket == *ticket) else {
@@ -383,17 +404,21 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
             let now = w.now;
             let mut change = None;
             if matches!(panel, Panel::Edit(_)) {
-                if editor(ui, s, "Prompt", "Save") {
+                let saved = ui.column().w_fill().gap(PAD).children(|ui| {
+                    field(ui, s, t!("Prompt"));
+                    action(ui, t!("Save"), !s.input.trim().is_empty())
+                });
+                if saved {
                     change = Some(Change::Text(s.input.clone()))
                 }
             } else {
-                if menu_item(ui, l, IconName::Edit, "Edit") {
+                if menu_item(ui, l, IconName::Edit, t!("Edit")) {
                     s.present(Panel::Edit(*ticket))
                 }
-                if now && menu_item(ui, l, IconName::Send, "Send now") {
+                if now && menu_item(ui, l, IconName::Send, t!("Send now")) {
                     change = Some(Change::Now)
                 }
-                if menu_item(ui, l, IconName::Trash, "Remove") {
+                if menu_item(ui, l, IconName::Trash, t!("Remove")) {
                     change = Some(Change::Remove)
                 }
             }
@@ -407,12 +432,12 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
             ui.column().w_fill().pb(PAD).children(|ui| {
                 words(ui, l, quote, CODE, SOFT).mono().w_fill();
             });
-            field(ui, s, "Remark");
+            field(ui, s, t!("Remark"));
             let text = format!("{quote}\n\n{}", s.input.trim());
             let ready = !s.input.trim().is_empty();
             let actions = ui.row().w_fill().pt(PAD).gap(GAP);
             actions.items_stretch().children(|ui| {
-                if button(ui, "Add to message", false, ready).clicked() && ready {
+                if button(ui, t!("Add to message"), false, ready).clicked() && ready {
                     let draft = &mut s.drafts.entry(Some(thread)).or_default().text;
                     if !draft.trim().is_empty() {
                         draft.push_str("\n\n")
@@ -420,10 +445,10 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
                     draft.push_str(&text);
                     s.input.clear();
                     s.close();
-                    s.tell("Added", true, ui.elapsed());
+                    s.tell(t!("Added"), true, ui.elapsed());
                     return;
                 }
-                if button(ui, "Send", true, ready).clicked() && ready {
+                if button(ui, t!("Send"), true, ready).clicked() && ready {
                     send = Some(Action::Send {
                         thread,
                         text,
@@ -437,9 +462,9 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
             if !c.blocked.is_empty() {
                 group(ui, l, &c.blocked)
             } else if c.seen != *seen {
-                group(ui, l, "Changes updated. Review them again")
+                group(ui, l, t!("Changes updated. Review them again"))
             } else if let Panel::Discard(_, path, place) = panel {
-                if confirm(ui, l, path, "Discard", true) {
+                if confirm(ui, l, path, t!("Discard"), true) {
                     send = Some(Action::Discard {
                         thread,
                         seen: seen.clone(),
@@ -451,10 +476,10 @@ fn thread(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) -> Option<A
                 ui.textarea(&mut s.input)
                     .multiline(2)
                     .max_rows(6)
-                    .placeholder("Commit message")
-                    .aria_label("Commit message")
+                    .placeholder(t!("Commit message"))
+                    .aria_label(t!("Commit message"))
                     .w_fill();
-                group(ui, l, "Files to include");
+                group(ui, l, t!("Files to include"));
                 for file in &c.files {
                     let included = !s.excluded.contains(&file.path);
                     if changes::file_row(ui, l, file, changes::FileRow::Included(included))

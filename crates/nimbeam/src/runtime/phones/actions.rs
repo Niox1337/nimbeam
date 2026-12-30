@@ -3,20 +3,23 @@ use nimbeam_core::{GitReply, GitWork, Setup, Worktree};
 use nimbeam_link::Change;
 
 const PROMPT: usize = 200 * 1024;
-const WAIT: &str = "Wait for Git to finish.";
-const UNAVAILABLE: &str = "The agent is unavailable.";
-const READ: &str = "Could not read the conversation.";
+pub(super) const OFF: &str = mark!("This is turned off in Settings → Devices on the computer.");
+/// The most folders that phones have chosen and that are kept.
+const CHOSEN: usize = 8;
+const WAIT: &str = mark!("Wait for Git to finish.");
+const UNAVAILABLE: &str = mark!("The agent is unavailable.");
+const READ: &str = mark!("Could not read the conversation.");
 
 /// Gives the answer of a phone to a request that is still as the phone has shown it.
 fn answer(s: &mut State, q: Question, reply: Reply) -> Outcome {
     let (seat, id) = (q.seat, q.ask.id.as_str());
     match reply {
-        Reply::Allow if q.ask.lasting => return Outcome::Refused(COMPUTER.into()),
+        Reply::Allow if q.ask.lasting => return refused(COMPUTER),
         Reply::Allow => s.stage.answer(seat, id, Answer::Allow),
         Reply::Deny => s.stage.answer(seat, id, Answer::Deny),
         Reply::Permit { at } => match q.ask.permits.get(at) {
             Some(permit) if ONCE.contains(&permit.kind.as_str()) => s.stage.permit(seat, id, at),
-            _ => return Outcome::Refused(COMPUTER.into()),
+            _ => return refused(COMPUTER),
         },
         Reply::Decline => {
             s.stage.respond(seat, id, FormAction::Decline);
@@ -36,7 +39,7 @@ fn answer(s: &mut State, q: Question, reply: Reply) -> Outcome {
                         || i.selected.iter().collect::<HashSet<_>>().len() != i.selected.len()
                 })
             {
-                return refused("Check your answers.");
+                return refused(mark!("Check your answers."));
             }
             for (field, filled) in fields.iter_mut().zip(items) {
                 field.selected.clear();
@@ -47,7 +50,7 @@ fn answer(s: &mut State, q: Question, reply: Reply) -> Outcome {
             }
             if !s.stage.respond(seat, id, FormAction::Accept) {
                 s.stage.questions[at] = q;
-                return Outcome::Refused("Check your answers.".into());
+                return refused(mark!("Check your answers."));
             }
         }
     }
@@ -56,7 +59,7 @@ fn answer(s: &mut State, q: Question, reply: Reply) -> Outcome {
         .iter()
         .any(|other| other.serial == q.serial)
     {
-        return Outcome::Refused("This was not accepted. Look at the request again.".into());
+        return refused(mark!("This was not accepted. Look at the request again."));
     }
     Outcome::Done
 }
@@ -95,7 +98,7 @@ fn busy(s: &State, folder: &str) -> bool {
 
 fn next(s: &mut State) -> Result<u64, Outcome> {
     s.next_thread_id()
-        .ok_or_else(|| refused("Check the conversation folder on the computer."))
+        .ok_or_else(|| refused(mark!("Check the conversation folder on the computer.")))
 }
 
 fn check(s: &State, setup: &Setup) -> Result<(), Outcome> {
@@ -116,7 +119,7 @@ fn check(s: &State, setup: &Setup) -> Result<(), Outcome> {
         return Err(refused(TRUST));
     }
     if !setup.workflow.is_empty() && !offer::workflows(s).any(|name| name == setup.workflow) {
-        return Err(refused("Choose a workflow again."));
+        return Err(refused(mark!("Choose a workflow again.")));
     }
     Ok(())
 }
@@ -134,7 +137,7 @@ impl Submission {
         if self.thread.is_none() && target.is_none() {
             let path = std::path::Path::new(folder);
             if !path.is_dir() {
-                return Err(refused("Open the folder on the computer."));
+                return Err(refused(mark!("Open the folder on the computer.")));
             }
             let path = path.canonicalize().map_err(|_| refused(TRUST))?;
             if let Some(root) = path
@@ -149,8 +152,8 @@ impl Submission {
             if live.strong_count() == 0 {
                 return Err(Outcome::Gone);
             }
-            let mut path =
-                files::save(&dir, &data).map_err(|_| refused("Could not save the picture."))?;
+            let mut path = files::save(&dir, &data)
+                .map_err(|_| refused(mark!("Could not save the picture.")))?;
             if let Some(host) = &target {
                 let there = nimbeam_core::upload(folder, &path).map_err(|_| refused(HOST))?;
                 path = nimbeam_core::remote_folder(host, &there)
@@ -163,7 +166,7 @@ impl Submission {
             }
             let name = nimbeam_core::copy_name(&self.prompt.request());
             let GitReply::Created(tree) = changes::git(folder, GitWork::Create(name))? else {
-                return Err(refused("Create the copy on the computer."));
+                return Err(refused(mark!("Create the copy on the computer.")));
             };
             self.copy = Some(tree)
         }
@@ -187,7 +190,7 @@ impl Submission {
                 return Err(refused(READ));
             }
             if s.stage.plans.get(&id) == Some(&prompt) {
-                return Err(refused("Wait for the plan."));
+                return Err(refused(mark!("Wait for the plan.")));
             }
             let sent = if s.project.preparing(id) || s.project.failed(id) {
                 s.hold_next(i, prompt, setup)
@@ -231,7 +234,7 @@ fn queue(s: &mut State, thread: u64, ticket: u64, change: Change) -> Result<(), 
             .as_ref()
             .is_some_and(|d| d.thread == thread && d.ticket == ticket)
     {
-        return Err(refused("The prompt is being edited or sent."));
+        return Err(refused(mark!("The prompt is being edited or sent.")));
     }
     if busy(s, &t.folder) {
         return Err(refused(WAIT));
@@ -245,12 +248,12 @@ fn queue(s: &mut State, thread: u64, ticket: u64, change: Change) -> Result<(), 
         Change::Remove => s.stage.take_prompt(i, ticket).is_some(),
         Change::Text(text) => {
             if text.len() > PROMPT || s.stage.prompts.editing.contains_key(&thread) {
-                return Err(refused("Check the prompt."));
+                return Err(refused(mark!("Check the prompt.")));
             }
             let mut prompt = t.queue[k].prompt.clone();
             prompt.text = text.trim().into();
             if prompt.request().is_empty() {
-                return Err(refused("Write a prompt."));
+                return Err(refused(mark!("Write a prompt.")));
             }
             s.stage.prompts.editing.insert(thread, ticket);
             let revised = s.stage.revise(thread, ticket, prompt);
@@ -275,7 +278,7 @@ fn choose(
         && t.orchestra == setup.orchestra
         && s.phone_setup(i).workflow == setup.workflow;
     if !same && (s.stage.busy(thread) || s.project.preparing(thread)) {
-        return Err(refused("Wait for the run to finish."));
+        return Err(refused(mark!("Wait for the run to finish.")));
     }
     let t = &mut s.stage.threads[i];
     t.conductor = setup.conductor;
@@ -291,6 +294,12 @@ fn choose(
         s.phones.workflows.insert(thread, setup.workflow);
     }
     s.stage.saves.push(thread);
+    if s.current == Some(thread) {
+        s.setup = Setup {
+            workflow: take(&mut s.setup.workflow),
+            ..s.stage.threads[i].setup()
+        }
+    }
     Ok(())
 }
 
@@ -322,7 +331,7 @@ impl PhoneWork {
             return None;
         }
         if id.is_empty() || id.len() > MESSAGE {
-            return Some(refused("Invalid action id."));
+            return Some(refused(mark!("Invalid action id.")));
         }
         if let Some(r) = self.results.iter().find(|r| r.0 == phone && r.1 == id) {
             return Some(r.2.clone());
@@ -351,6 +360,10 @@ impl PhoneWork {
             offer,
             notify,
         } = call;
+        let uploads = matches!(action, Action::Start { .. } | Action::Send { .. })
+            .then(|| self.uploads.remove(phone))
+            .flatten()
+            .unwrap_or_default();
         match action {
             Action::Answer { ask, seen, reply } => {
                 let q = s
@@ -377,6 +390,29 @@ impl PhoneWork {
                 }
                 s.stage.stops.push(thread);
             }
+            Action::Open { .. } | Action::Use { .. } if !s.settings.prefs.phones_choose => {
+                return Err(refused(OFF));
+            }
+            Action::Open { folder } => {
+                if !folders::is_here(&folder) {
+                    return Err(refused(mark!("Choose a folder of the computer.")));
+                }
+                let chosen = &mut s.phones.folders;
+                let new = (phone.into(), folder);
+                chosen.retain(|c| *c != new);
+                chosen.insert(0, new);
+                chosen.truncate(CHOSEN);
+                self.catalogue.hurry()
+            }
+            Action::Use { agent } => {
+                let agent = offer::spare(s)
+                    .find(|&a| offer::spare_id(a) == agent)
+                    .ok_or(Outcome::Gone)?;
+                s.settings.turn(agent, true);
+                s.save_settings = true;
+                s.offer();
+                self.catalogue.hurry()
+            }
             Action::Choose { thread, setup } => choose(s, offer, thread, setup)?,
             Action::Queue {
                 thread,
@@ -385,14 +421,15 @@ impl PhoneWork {
             } => queue(s, thread, ticket, change)?,
             Action::Rename { thread, title } => {
                 let i = s.stage.find(thread).ok_or(Outcome::Gone)?;
-                if title.trim().is_empty()
+                let title = title.trim();
+                if title.is_empty()
                     || title.chars().count() > 200
                     || title.chars().any(char::is_control)
                     || s.timeline.renaming == Some(thread)
                 {
-                    return Err(refused("Check the title."));
+                    return Err(refused(mark!("Check the title.")));
                 }
-                s.stage.threads[i].title = title.trim().into();
+                s.stage.threads[i].title = title.into();
                 s.stage.saves.push(thread)
             }
             Action::Pin { thread, on } => {
@@ -423,10 +460,10 @@ impl PhoneWork {
                     || s.running_programs(Some(thread)) > 0
                     || s.stage.prompts.editing.contains_key(&thread)
                 {
-                    return Err(refused("Archive this thread on the computer."));
+                    return Err(refused(mark!("Archive this thread on the computer.")));
                 }
                 if busy(s, &s.stage.threads[i].folder) || s.stage.busy(thread) {
-                    return Err(refused("Wait for the folder to be free."));
+                    return Err(refused(mark!("Wait for the folder to be free.")));
                 }
                 crate::archive_thread(s, thread);
                 s.phones.workflows.remove(&thread);
@@ -444,7 +481,7 @@ impl PhoneWork {
                     .stage
                     .fork(i, None, id)
                     .filter(|t| !t.entries.is_empty())
-                    .ok_or_else(|| refused("Wait for a finished reply."))?;
+                    .ok_or_else(|| refused(mark!("Wait for a finished reply.")))?;
                 s.stage.restore(fork);
                 s.stage.saves.push(id);
                 return Ok(Some(Outcome::Opened(id)));
@@ -478,7 +515,7 @@ impl PhoneWork {
                 copy,
             } => {
                 let setup = offer::validate(s, offer, &setup, None, copy)?;
-                return self.prompt(s, call, None, setup, (text, files), copy);
+                return self.prompt(s, call, None, setup, (text, files, uploads), copy);
             }
             Action::Send {
                 thread,
@@ -491,7 +528,7 @@ impl PhoneWork {
                     call,
                     Some(thread),
                     s.phone_setup(i),
-                    (text, files),
+                    (text, files, uploads),
                     false,
                 );
             }
@@ -505,7 +542,7 @@ impl PhoneWork {
         call: Call<'_>,
         thread: Option<u64>,
         setup: Setup,
-        (text, files): (String, Vec<String>),
+        (text, files, mut uploads): (String, Vec<String>, files::Uploads),
         copy: bool,
     ) -> Result<Option<Outcome>, Outcome> {
         let Call {
@@ -516,7 +553,7 @@ impl PhoneWork {
             ..
         } = call;
         if text.len() > PROMPT || text.trim().is_empty() && files.is_empty() {
-            return Err(refused("Check the prompt."));
+            return Err(refused(mark!("Check the prompt.")));
         }
         check(s, &setup)?;
         if thread.is_none() && s.skipped.folder {
@@ -537,18 +574,18 @@ impl PhoneWork {
             copy: None,
         };
         if self.pending.iter().any(|p| p.phone == phone) {
-            return Err(refused("Wait for the previous action."));
+            return Err(refused(mark!("Wait for the previous action.")));
         }
         if thread.is_some() && files.is_empty() {
             task.submit(s, dir)?;
             return Ok(Some(Outcome::Done));
         }
-        let pictures = self.uploads.entry(phone.into()).or_default().take(&files)?;
+        let pictures = uploads.take(&files)?;
         let dir = dir.to_owned();
         let live = Arc::new(());
         let weak = Arc::downgrade(&live);
         let worker = Worker::start(notify, move || task.prepare(dir, pictures, copy, weak))
-            .map_err(|_| refused("Could not prepare the prompt."))?;
+            .map_err(|_| refused(mark!("Could not prepare the prompt.")))?;
         if copy {
             s.git.running = true
         }
@@ -603,7 +640,7 @@ impl PhoneWork {
                 },
                 Ok(Ok(None)) => Outcome::Done,
                 Ok(Err(e)) => e,
-                Err(_) => refused("The work stopped."),
+                Err(_) => refused(mark!("The work stopped.")),
             };
             self.remember(&phone, &id, outcome.clone());
             for guest in self.guests.iter().filter(|g| g.key == phone) {

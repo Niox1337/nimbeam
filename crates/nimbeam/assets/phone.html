@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws:; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws: wss:; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8fa">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f2228">
@@ -354,6 +354,7 @@ dialog[open]:has(#results), #body:has(> #results) { display: flex; flex-directio
 #results .row { padding-block: 12px; align-items: flex-start }
 #results .logo { margin-top: 8px }
 #results .row small + span { display: block; margin-top: 4px; color: var(--text_soft); font-size: .875rem; line-height: 1.25rem }
+.foot { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); padding: 12px 0 calc(20px + env(safe-area-inset-bottom)); margin-bottom: calc(-20px - env(safe-area-inset-bottom)); background: var(--sidebar) }
 #meters h2 { font-size: 1rem; line-height: 1.375rem; font-weight: 600; color: var(--text) }
 #meters h2:first-child { margin-top: 4px }
 #meters .soft, .limit { font-size: .875rem; line-height: 1.25rem }
@@ -363,6 +364,8 @@ dialog[open]:has(#results), #body:has(> #results) { display: flex; flex-directio
 .limit .bar { margin: 8px 0 }
 .limit .bar div { background: var(--accent) }
 .notice { padding: 8px 20px; color: var(--text); background: var(--hover); text-align: center; max-height: 25%; overflow: auto }
+dialog .notice { position: sticky; top: calc(44px + 1.375rem); z-index: 1 }
+#body[inert] { opacity: .5 }
 #notice { position: absolute; inset: auto 20px calc(80px + env(safe-area-inset-bottom)); border-radius: 16px; pointer-events: none }
 @media (max-height: 480px), (max-height: 34rem) {
   header { min-height: 44px }
@@ -381,45 +384,45 @@ dialog[open]:has(#results), #body:has(> #results) { display: flex; flex-directio
     <h1>Nimbeam</h1>
     <p id="hint" aria-live="polite"></p>
     <div class="stack">
-      <button id="use" class="button primary">Use this page</button>
-      <a id="native" class="button">Open in the app</a>
-      <button id="skip" class="button">Not now</button>
+      <button id="use" class="button primary" data-t="Use this page">Use this page</button>
+      <a id="native" class="button" data-t="Open in the app">Open in the app</a>
+      <button id="skip" class="button" data-t="Not now">Not now</button>
     </div>
     <div id="paste" class="stack">
-      <input id="address" class="field" inputmode="url" placeholder="Or paste the link" aria-label="Link" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button id="join" class="button primary">Connect</button>
+      <input id="address" class="field" inputmode="url" placeholder="Or paste the link" aria-label="Link" data-label="Link" autocomplete="off" autocapitalize="off" spellcheck="false" data-t="Or paste the link">
+      <button id="join" class="button primary" data-t="Connect">Connect</button>
     </div>
   </section>
   <section id="list" hidden>
     <header>
       <button id="computer"></button>
-      <button id="search" class="icon" aria-label="Search"></button>
-      <button id="usage" class="icon" aria-label="Usage"></button>
+      <button id="search" class="icon" aria-label="Search" data-t="Search"></button>
+      <button id="usage" class="icon" aria-label="Usage" data-t="Usage"></button>
     </header>
     <div class="state small" aria-live="polite"></div>
     <div id="filters"></div>
     <div id="groups" class="scroll grow"></div>
-    <button id="add">New task</button>
+    <button id="add"><span data-t="New task">New task</span></button>
   </section>
   <section id="thread" hidden>
     <header>
-      <button id="back" class="icon" aria-label="Back"></button>
+      <button id="back" class="icon" aria-label="Back" data-t="Back"></button>
       <div><h1 id="title" tabindex="-1"></h1><small id="project"></small></div>
-      <button id="menu" class="icon" aria-label="Thread menu"></button>
+      <button id="menu" class="icon" aria-label="Thread menu" data-t="Thread menu"></button>
     </header>
     <div class="state small" aria-live="polite"></div>
     <div class="segments">
-      <button id="toChat"><span>Chat</span></button>
-      <button id="toChanges"><span>Changes</span></button>
+      <button id="toChat"><span data-t="Chat">Chat</span></button>
+      <button id="toChanges"><span data-t="Changes">Changes</span></button>
     </div>
     <div id="chat" class="column grow">
       <div class="scroll grow" id="log"></div>
       <div id="ask"></div>
       <div id="compose">
         <div class="photos"></div>
-        <textarea id="message" rows="1" placeholder="Message" aria-label="Message"></textarea>
+        <textarea id="message" rows="1" placeholder="Message" aria-label="Message" data-t="Message"></textarea>
         <div id="tools">
-          <button id="plus" class="icon" aria-label="Add photos"></button>
+          <button id="plus" class="icon" aria-label="Add photos" data-t="Add photos"></button>
           <button id="model" class="chip"></button>
           <button id="access" class="chip"></button>
           <div id="end">
@@ -435,29 +438,30 @@ dialog[open]:has(#results), #body:has(> #results) { display: flex; flex-directio
     </div>
   </section>
   <section id="new" hidden>
-    <header><button id="close" class="icon" aria-label="Close"></button><h1>New task</h1></header>
+    <header><button id="close" class="icon" aria-label="Close" data-t="Close"></button><h1 data-t="New task">New task</h1></header>
     <div class="state small" aria-live="polite"></div>
     <div class="scroll grow">
-      <textarea id="task" aria-label="What should be done?" placeholder="What should be done?"></textarea>
+      <textarea id="task" aria-label="What should be done?" placeholder="What should be done?" data-t="What should be done?"></textarea>
       <div class="photos"></div>
       <div id="settings"></div>
     </div>
     <footer class="actions">
-      <button id="camera" class="camera button" aria-label="Add photos"></button>
-      <button id="launch" class="button primary">Start</button>
+      <button id="camera" class="camera button" aria-label="Add photos" data-t="Add photos"></button>
+      <button id="launch" class="button primary" data-t="Start">Start</button>
     </footer>
   </section>
   <input type="file" id="photos" accept="image/*" multiple hidden>
   <div id="notice" class="notice" role="status"></div>
 </div>
 <dialog id="sheet" aria-labelledby="caption">
-  <div id="grip"><h1 id="caption"></h1><button id="dismiss" class="icon" aria-label="Close"></button></div>
+  <div id="grip"><h1 id="caption"></h1><button id="dismiss" class="icon" aria-label="Close" data-t="Close"></button></div>
   <div class="notice" role="status"></div>
   <div id="body"></div>
 </dialog>
 <script>
 'use strict'
 const STYLE = /*STYLE*/{};
+const CHINESE = /*CHINESE*/{};
 
 // Bytes
 const utf8 = text => new TextEncoder().encode(text)
@@ -719,6 +723,8 @@ const write = value => JSON.stringify(value).replace(/"(thread|step|ticket|chang
 
 // Page
 const $ = id => document.getElementById(id)
+// Whether the page comes from a relay and not from the computer.
+const RELAY = false
 const VERSION = 2, SILENCE = 12000, ROWS = 60, MOST = 5000
 const store = (() => {
   try {
@@ -728,6 +734,54 @@ const store = (() => {
     return {}
   }
 })()
+
+// The language of the computer, whose texts are kept for the next visit
+let language = store.language || '', texts = {}
+try {
+  texts = JSON.parse(store.texts || '{}')
+} catch {}
+if (store.language === undefined && (navigator.languages || []).find(l => /^(zh|en)/i.test(l))?.startsWith('zh')) {
+  language = 'zh-Hans'
+  texts = CHINESE
+}
+function T(text, values = {}) {
+  const shown = texts[text] || text.replace(/ @\w+$/, '')
+  return shown.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all)
+}
+function dress() {
+  document.documentElement.lang = language.split(' ')[0] || 'en'
+  for (const node of document.querySelectorAll('[data-t]')) {
+    const text = T(node.dataset.t)
+    if (node.placeholder) node.placeholder = text
+    if (node.ariaLabel) node.ariaLabel = node.dataset.label ? T(node.dataset.label) : text
+    else if (!node.placeholder) node.textContent = text
+  }
+}
+function speak(next, found = {}) {
+  store.language = language = next
+  store.texts = JSON.stringify(texts = found)
+  dress()
+  if (screen === 'list') {
+    $('groups').replaceChildren()
+    drawList()
+  }
+  if (screen === 'new') drawNew()
+  drawUsage()
+  drawState()
+  if (!page) return
+  for (const block of page.blocks) {
+    rendered.delete(block)
+    quoted.delete(block)
+  }
+  const ask = $('ask')
+  if (!ask.querySelector('fieldset')) ask.replaceChildren()
+  drawBar()
+  drawPage()
+  if (tab === 'changes') drawChanges()
+  drawChips()
+  updateSend()
+}
+dress()
 
 const scheme = matchMedia('(prefers-color-scheme: dark)')
 const COLORS = STYLE.light || {}
@@ -755,7 +809,7 @@ function send(request) {
 
 function connect() {
   clearTimeout(retry)
-  const ws = new WebSocket(`ws://${location.host}/link`)
+  const ws = new WebSocket(RELAY ? `${location.origin.replace('http', 'ws')}/link?to=${target.computer}` : `ws://${location.host}/link`)
   const me = link = { ws, live: false }
   ws.binaryType = 'arraybuffer'
   last = Date.now()
@@ -786,7 +840,8 @@ function connect() {
     heard = last
     if (text !== null) hear(read(text))
   }
-  ws.onclose = () => link === me && drop(true)
+  // The relay tells whether the computer has hung up.
+  ws.onclose = ({ code }) => link === me && drop(!RELAY || code === 4000)
   drawState()
 }
 
@@ -842,9 +897,9 @@ addEventListener('online', wake)
 
 function phoneName() {
   const ua = navigator.userAgent
-  const device = /iPhone|iPad|Android/.exec(ua)?.[0] || (/Mac/.test(ua) && navigator.maxTouchPoints > 1 ? 'iPad' : /Mac|Windows|Linux/.exec(ua)?.[0] || 'Phone')
+  const device = /iPhone|iPad|Android/.exec(ua)?.[0] || (/Mac/.test(ua) && navigator.maxTouchPoints > 1 ? 'iPad' : /Mac|Windows|Linux/.exec(ua)?.[0] || T('Phone'))
   const browsers = [[/Edg/, 'Edge'], [/SamsungBrowser/, 'Samsung'], [/FxiOS|Firefox/, 'Firefox'], [/CriOS|Chrome/, 'Chrome'], [/Safari/, 'Safari']]
-  return `${device} ${browsers.find(([mark]) => mark.test(ua))?.[1] || 'browser'}`
+  return `${device} ${browsers.find(([mark]) => mark.test(ua))?.[1] || T('browser')}`
 }
 
 // Elements and symbols
@@ -925,7 +980,7 @@ function logo(name, agent) {
 }
 function ring(used = null) {
   const node = svg('svg', {viewBox: '0 0 24 24', class: used == null ? 'ring spin' : 'ring', role: 'img'})
-  label(node, used == null ? 'Running' : used + '% used')
+  label(node, used == null ? T('Running') : T('{used}% used', {used}))
   const circle = {cx: 12, cy: 12, r: 9}
   node.append(svg('circle', circle))
   if (used !== 0) node.append(svg('circle', {...circle, 'stroke-dasharray': (used ?? 25) * .56549 + ' 60'}))
@@ -935,7 +990,7 @@ function bar(node, name, used) {
   const fill = div()
   fill.style.width = (used ?? 0) + '%'
   node.setAttribute('role', 'img')
-  label(node, name + (used == null ? ' unavailable' : ' ' + used + '% used'))
+  label(node, used == null ? T('{name} unavailable', {name}) : T('{name} {used}% used', {name, used}))
   node.replaceChildren(fill)
   return node
 }
@@ -946,8 +1001,8 @@ $('add').append(el('span', 'round primary', icon('plus')))
 
 // Messages and subscriptions
 let rows = null, page = null, offer = null, meters = null, changes = null, offset = 0
-let screen = '', thread = null, wanted = ROWS, tab = 'chat', filter = null, chosen = null, hit = null
-const drafts = new Map(), preferences = new Map(), queries = new Map(), expanded = new Map()
+let screen = '', thread = null, wanted = ROWS, tab = 'chat', filter = null, chosen = null, wished = null, hit = null
+const drafts = new Map(), preferences = new Map(), queries = new Map(), expanded = new Map(), messages = new Map()
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b)
 const current = () => rows?.find(row => row.id === thread)
 const pending = (what, id = thread) => [...acts.values()].find(a => a.do === what && a.thread === id)
@@ -971,6 +1026,10 @@ function hear(m) {
       return
     case 'offer':
       offer = m
+      if ((m.language || '') !== language) {
+        if (m.language) query('texts', found => found.texts && speak(m.language, found.texts))
+        else speak('')
+      }
       drawUsage()
       if (screen === 'new') drawNew()
       if (page) { drawChips(); updateSend() }
@@ -997,15 +1056,15 @@ function hear(m) {
     case 'missing':
       if (m.thread === thread) {
         home()
-        say('Thread no longer available')
+        say(T('Thread no longer available'))
       }
       return
     case 'result': return settle(m.id, m.outcome)
     case 'removed':
       if (!target.known) return refuse()
       leave()
-      for (const name of ['computer', 'name', 'drafts']) delete store[name]
-      return begin('Phone removed. Scan a new code to connect.')
+      forget()
+      return begin(T('Phone removed. Scan a new code to connect.'))
   }
 }
 
@@ -1013,10 +1072,9 @@ function welcome({version, computer}) {
   if (version !== VERSION) {
     leave()
     invite = null
-    return start('Version mismatch. Reload this page.')
+    return start(RELAY && version < VERSION ? T('Update Nimbeam on the computer.') : T('Version mismatch. Reload this page.'))
   }
-  if (store.computer !== target.computer) delete store.drafts
-  store.computer = target.computer
+  if (store.computer !== target.computer) choose(target.computer)
   store.name = computer
   target.known = true
   invite = null
@@ -1036,17 +1094,17 @@ function refuse() {
   leave()
   invite = null
   dropHash()
-  begin('Code expired. Make a new one on the computer.')
+  begin(T('Code expired. Make a new one on the computer.'))
 }
 function query(query, receive) {
-  if (!live()) return receive({nothing: 'No connection'})
+  if (!live()) return receive({nothing: T('No connection')})
   const id = uid()
   queries.set(id, receive)
   send({type: 'query', id, query})
   return id
 }
 function act(action, done, finish) {
-  if (!live()) return say('No connection. Nothing sent.')
+  if (!live()) return say(T('No connection. Nothing sent.'))
   const id = uid()
   acts.set(id, {do: action.do, thread: action.thread ?? thread, ask: action.ask, done, finish})
   send({type: 'act', id, action})
@@ -1059,12 +1117,13 @@ function settle(id, outcome) {
   item.finish?.()
   if (outcome === 'done' || outcome.opened != null) {
     item.done?.()
-    if (outcome.opened != null) openThread(outcome.opened)
+    const here = item.do === 'start' ? screen === 'new' : thread === item.thread
+    if (outcome.opened != null && here) openThread(outcome.opened)
   } else {
     const errors = {
-      changed: 'Changed on the computer. Review it again.',
-      gone: 'No longer available',
-      unknown: 'Not received. Check before trying again.'
+      changed: T('Changed on the computer. Review it again.'),
+      gone: T('No longer available'),
+      unknown: T('Not received. Check before trying again.')
     }
     say(outcome.refused || errors[outcome])
   }
@@ -1078,13 +1137,13 @@ function say(text) {
   node.timer = setTimeout(() => node.textContent = '', 5000)
 }
 function drawState() {
-  const line = live() ? '' : !lost || Date.now() - lost < 6000 ? 'Connecting…' : 'No connection' + (heard ? ' · ' + ago(heard - offset) : '')
+  const line = live() ? '' : !lost || Date.now() - lost < 6000 ? T('Connecting…') : T('No connection') + (heard ? ' · ' + ago(heard - offset) : '')
   for (const node of document.querySelectorAll('.state')) node.textContent = screen === 'list' && !rows ? '' : line
   $('computer').textContent = store.name || 'Nimbeam'
-  if (!target.known && fails) $('hint').textContent = 'No connection. Trying again…'
-  if (screen === 'list' && !rows) $('groups').replaceChildren(centre(line || 'Loading…'))
+  if (!target.known && fails) $('hint').textContent = T('No connection. Trying again…')
+  if (screen === 'list' && !rows) $('groups').replaceChildren(centre(line || T('Loading…')))
   if (!live()) {
-    for (const receive of queries.values()) receive({nothing: 'No connection'})
+    for (const receive of queries.values()) receive({nothing: T('No connection')})
     queries.clear()
   }
   refresh()
@@ -1102,7 +1161,7 @@ function display(name) {
 }
 function invitation(link = location.hash.slice(1)) {
   const [keys, ...rest] = link.split(',')
-  if (!/^[0-9a-f]{96}$/i.test(keys) || !rest.every(a => /^.+:\d+$/.test(a))) return null
+  if (!/^[0-9a-f]{96}$/i.test(keys) || !rest.every(a => /^.+:\d+$|^https:/.test(a))) return null
   return { computer: keys.slice(0, 64).toLowerCase(), secret: keys.slice(64) }
 }
 
@@ -1110,7 +1169,7 @@ function start(line) {
   thread = null
   if (history.state) history.replaceState(null, '')
   display('start')
-  $('hint').textContent = line || (invite ? 'Connect this phone to your computer.' : 'Scan the code in Settings → Devices on your computer.')
+  $('hint').textContent = line || (invite ? T('Connect this phone to your computer.') : T('Scan the code in Settings → Devices on your computer.'))
   $('use').hidden = $('native').hidden = !invite
   $('skip').hidden = !invite || !store.computer
   $('paste').hidden = !!invite
@@ -1118,7 +1177,7 @@ function start(line) {
 }
 
 function begin(line) {
-  rows = page = offer = meters = changes = chosen = filter = hit = null
+  rows = page = offer = meters = changes = chosen = wished = filter = hit = null
   preferences.clear()
   expanded.clear()
   queries.clear()
@@ -1126,6 +1185,7 @@ function begin(line) {
   heard = fails = lost = 0
   pause = 500
   drafts.clear()
+  messages.clear()
   answered.clear()
   sheet.close()
   body.replaceChildren()
@@ -1142,17 +1202,22 @@ function begin(line) {
 $('use').onclick = () => {
   store.secret ||= hex(random(32))
   target = { ...invite, known: false }
-  $('hint').textContent = 'Connecting…'
+  $('hint').textContent = T('Connecting…')
   $('use').hidden = $('native').hidden = true
   connect()
 }
 $('join').onclick = () => {
-  const [, first, rest] = /^(?:http|nimbeam):\/\/([\w.-]+:\d+)\/#(.+)$/i.exec($('address').value.trim()) || []
-  if (!first || !invitation(rest)) return $('hint').textContent = 'This is not a link from Nimbeam.'
+  const [, scheme, first, rest] = /^(https?|nimbeam):\/\/([\w.-]+(?::\d+)?)\/#(.+)$/i.exec($('address').value.trim()) || []
+  if (!first || !invitation(rest)) return $('hint').textContent = T('This is not a link from Nimbeam.')
   $('address').value = ''
   const [keys, ...others] = rest.split(',')
   const hosts = [first, ...others]
-  if (!hosts.includes(location.host)) return location.href = `http://${first}/#${rest}`
+  if (!hosts.includes(location.host) || !first.includes(':') && first !== location.host) {
+    // A relay with a port is named once more with its scheme.
+    const named = others.find(host => host.split('://')[1] === first)
+    const web = /^http/i.test(scheme) ? scheme : first.includes(':') ? 'http' : 'https'
+    return location.href = `${named || web + '://' + first}/#${rest}`
+  }
   history.replaceState(null, '', '/#' + [keys, ...hosts.filter(host => host !== location.host)])
   invited()
 }
@@ -1196,7 +1261,7 @@ function route() {
     $('ask').replaceChildren()
     log.loading = false
     log.follow = true
-    log.replaceChildren(centre('Loading…'))
+    log.replaceChildren(centre(T('Loading…')))
     $('files').replaceChildren()
     $('compose').hidden = true
     $('title').focus({preventScroll: true})
@@ -1228,11 +1293,34 @@ addEventListener('popstate', route)
 $('back').onclick = $('close').onclick = home
 $('add').onclick = () => navigate({new: true})
 $('computer').onclick = () => {
-  panel(store.name, menuItem('Forget', 'remove', () => confirmAction('Forget this computer?', 'Forget', () => {
+  const others = Object.entries(computers()).map(([key, { name }]) => menuItem(name || T('Computer'), 'next', () => {
     leave()
-    for (const name of ['secret', 'computer', 'name', 'drafts']) delete store[name]
+    choose(key)
+    begin()
+  }))
+  panel(store.name, ...others, menuItem(T('Forget'), 'remove', () => confirmAction(T('Forget this computer?'), T('Forget'), () => {
+    leave()
+    forget()
+    if (!store.computer) delete store.secret
     begin()
   })))
+}
+
+// The other computers of this browser with their names and drafts.
+function computers() {
+  try { return JSON.parse(store.computers) || {} } catch { return {} }
+}
+function choose(key) {
+  const all = computers(), { name = '', drafts = '{}' } = all[key] || {}
+  if (store.computer) all[store.computer] = { name: store.name, drafts: store.drafts }
+  delete all[key]
+  store.computers = JSON.stringify(all)
+  Object.assign(store, { computer: key, name, drafts })
+}
+function forget() {
+  for (const name of ['computer', 'name', 'drafts']) delete store[name]
+  const [next] = Object.keys(computers())
+  if (next) choose(next)
 }
 
 // Sheets
@@ -1243,6 +1331,7 @@ function panel(title, ...nodes) {
   $('caption').textContent = title
   sheet.querySelector('.notice').textContent = ''
   body.replaceChildren(...nodes)
+  body.inert = false
   sheet.scrollTop = 0
   if (!sheet.open) sheet.showModal()
   const focus = body.querySelector('.field') || $('dismiss')
@@ -1289,15 +1378,19 @@ function confirmAction(title, verb, run, detail = '') {
   panel(title, ...(detail ? [div('soft middle', detail)] : []), action)
 }
 function editor(title, hint, verb, run, value = '', quote = '', add) {
-  const field = input(hint, verb !== 'Rename', value)
+  const field = input(hint, verb !== T('Rename'), value)
   const save = button('button primary large', () => {
-    if (!live()) return say('No connection')
-    closeSheet()
-    run(field.value.trim())
+    if (!live()) return say(T('No connection'))
+    field.readOnly = true
+    field.oninput()
+    run(field.value.trim(), () => save.isConnected && closeSheet(), () => {
+      field.readOnly = false
+      field.oninput()
+    })
   }, verb)
-  const later = add && button('button large', () => { closeSheet(); add(field.value.trim()) }, 'Add to message')
+  const later = add && button('button large', () => { closeSheet(); add(field.value.trim()) }, T('Add to message'))
   field.oninput = () => {
-    save.disabled = !field.value.trim()
+    save.disabled = field.readOnly || !field.value.trim()
     if (later) later.disabled = save.disabled
   }
   field.oninput()
@@ -1307,18 +1400,19 @@ function editor(title, hint, verb, run, value = '', quote = '', add) {
 // Inbox
 function ago(at) {
   const m = Math.max(0, Math.floor((Date.now() + offset - at) / 60000))
-  return !at ? '' : !m ? '<1m' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd'
+  return !at ? '' : !m ? T('<1m') : m < 60 ? T('{minutes}m', {minutes: m}) :
+    m < 1440 ? T('{hours}h', {hours: Math.floor(m / 60)}) : T('{days}d', {days: Math.floor(m / 1440)})
 }
 function drawTimes() {
   for (const node of document.querySelectorAll('.time')) node.textContent = ago(node.at)
 }
 function rowButton(r) {
-  const sub = r.status === 'failed' ? 'Failed · ' + r.project : r.status === 'working' && r.note || r.project
+  const sub = r.status === 'failed' ? T('Failed') + ' · ' + r.project : r.status === 'working' && r.note || r.project
   const node = button('row', () => openThread(r.id), logo(r.logo, r.agent), div('grow', el('b', '', r.title), small(sub)))
   if (r.status === 'failed' || r.status === 'unread') {
     const dot = el('span', 'dot')
     dot.setAttribute('role', 'img')
-    label(dot, r.status === 'failed' ? 'Failed' : 'Unread')
+    label(dot, r.status === 'failed' ? T('Failed') : T('Unread'))
     node.append(dot)
   } else {
     const time = small(ago(r.at_ms))
@@ -1330,7 +1424,7 @@ function rowButton(r) {
   }
   return node
 }
-const groups = [['Needs you','asks'], ['Running','working'], ['Done','failed','unread'], ['Earlier','idle']]
+const groups = () => [[T('Needs you'),'asks'], [T('Running'),'working'], [T('Done'),'failed','unread'], [T('Earlier'),'idle']]
 function drawList() {
   const list = $('groups'), filters = $('filters')
   const cards = new Map([...list.querySelectorAll('.card')].map(n => [n.row.id, n]))
@@ -1344,20 +1438,20 @@ function drawList() {
   const x = filters.scrollLeft
   filters.replaceChildren()
   if (names.length > 1) for (const name of [null, ...names]) {
-    const node = button('', () => { filter = name; list.scrollTop = 0; drawList() }, name ?? 'All')
+    const node = button('', () => { filter = name; list.scrollTop = 0; drawList() }, name ?? T('All'))
     node.setAttribute('aria-pressed', name === filter)
     filters.append(node)
   }
   filters.scrollLeft = x
   const nodes = []
-  for (const [title, ...statuses] of groups) {
+  for (const [title, ...statuses] of groups()) {
     const items = rows?.filter(r => statuses.includes(r.status) && (filter == null || filter === r.project) &&
       (!r.ask || answered.get(r.ask.ask) !== r.ask.seen))
     if (!items?.length) continue
     items.sort((a,b) => Number(b.pinned) - Number(a.pinned))
-    nodes.push(el('h2', '', title), div(title === 'Needs you' ? 'stack' : '', ...items.map(entry)))
+    nodes.push(el('h2', '', title), div(statuses[0] === 'asks' ? 'stack' : '', ...items.map(entry)))
   }
-  list.replaceChildren(...(nodes.length ? nodes : [centre(rows ? 'No threads yet' : live() ? 'Loading…' : 'Connecting…')]))
+  list.replaceChildren(...(nodes.length ? nodes : [centre(rows ? T('No threads yet') : live() ? T('Loading…') : T('Connecting…'))]))
   measureCards()
 }
 function drawUsage() {
@@ -1365,27 +1459,27 @@ function drawUsage() {
   const limits = meters?.find(m => m.agent === usual?.name && m.logo === usual?.logo)?.limits || []
   const used = Math.max(0, ...limits.map(l => l.used))
   $('usage').replaceChildren(ring(used))
-  label($('usage'), limits.length ? 'Usage, ' + used + '% used' : 'Usage')
+  label($('usage'), limits.length ? T('Usage, {used}% used', {used}) : T('Usage'))
   if (!sheet.open || !body.querySelector('#meters')) return
   const list = $('meters')
   list.replaceChildren()
-  if (!meters?.length) return list.append(centre(meters ? 'No usage' : 'Loading…'))
+  if (!meters?.length) return list.append(centre(meters ? T('No usage') : T('Loading…')))
   for (const meter of meters) {
     list.append(el('h2', 'flex', logo(meter.logo), meter.agent))
     for (const l of meter.limits) {
       list.append(div('limit', div('flex', div('grow', l.name), l.used + '%'), bar(div('bar'), l.name, l.used), small(l.reset)))
     }
-    if (meter.note || !meter.limits.length) list.append(div('soft', meter.note || (meter.reading ? 'Loading…' : 'No usage')))
+    if (meter.note || !meter.limits.length) list.append(div('soft', meter.note || (meter.reading ? T('Loading…') : T('No usage'))))
   }
 }
 $('usage').onclick = () => {
   const list = div()
   list.id = 'meters'
-  panel('Usage', list)
+  panel(T('Usage'), list)
   drawUsage()
 }
 $('search').onclick = () => {
-  const field = input('Search threads'), results = div()
+  const field = input(T('Search threads')), results = div()
   field.type = 'search'
   results.id = 'results'
   let timer, lastQuery
@@ -1395,11 +1489,11 @@ $('search').onclick = () => {
     clearTimeout(timer)
     results.replaceChildren()
     if (!text) return
-    results.append(centre('Searching…'))
+    results.append(centre(T('Searching…')))
     function found(hit) {
       if (!results.isConnected) return
       results.replaceChildren()
-      if (!hit.threads?.length) return results.append(centre(hit.nothing || 'No results'))
+      if (!hit.threads?.length) return results.append(centre(hit.nothing || T('No results')))
       for (const r of hit.threads) results.append(button('row', () => openThread(r.thread, r), logo(r.logo),
         div('grow', el('b','',r.title), small(r.project), el('span','',r.excerpt))))
     }
@@ -1407,7 +1501,7 @@ $('search').onclick = () => {
       if (sheet.open && results.isConnected) lastQuery = query({threads: text}, found)
     }, 200)
   }
-  panel('Search', field, results)
+  panel(T('Search'), field, results)
 }
 
 // Request cards
@@ -1435,7 +1529,7 @@ function cardView(card, row) {
   node.row = row
   if (row) node.append(rowButton(row))
   else node.append(div('flex', logo(card.logo, card.agent), el('b', 'grow', card.title)))
-  if (card.changed) node.append(small('Changed'))
+  if (card.changed) node.append(small(T('Changed')))
   const go = () => openThread(row.id)
   let preview, more
   const last = detail.at(-1)
@@ -1449,13 +1543,13 @@ function cardView(card, row) {
     preview = div('preview' + (diff ? ' changes' : ''), ...lines)
     if (form.length) preview.append(div('', form[0].text || form[0].header))
     if (!preview.textContent.trim()) preview.replaceChildren(card.title)
-    more = button('more', go, 'Show all')
+    more = button('more', go, T('Show all'))
     more.hidden = true
     node.append(code && !diff ? div('code', preview) : preview, more)
   }
   const request = div('scroll request ' + (diff ? 'changes' : 'stack'), ...(row ? [] : diff ? changed(content) : blocks(content, true)))
   if (!row && (content.length || form.length)) node.append(request)
-  if (note) node.append(div('middle', plain(last)))
+  if (note) node.append(div('middle', T(plain(last))))
   const items = form.map(() => ({selected: [], own: ''}))
   const actions = div('actions')
   let until = 0, position, timer
@@ -1482,7 +1576,7 @@ function cardView(card, row) {
     actions.classList.add('options')
     q.options.forEach((p,i) => answer(p.label, {say: 'send', items: [{selected: [i], own: ''}]}))
   } else if (row && q) {
-    actions.append(button('button', go, 'Answer'))
+    actions.append(button('button', go, T('Answer')))
   } else {
     form.forEach((item,i) => request.append(field(item, items[i], i, () => node.update())))
     if (choices.length > 2 || choices.some(c => c.name.length > 16)) actions.className = 'stack'
@@ -1535,8 +1629,8 @@ function field(item, filled, at, update) {
     return pick
   })
   if (item.custom || !picks.length) {
-    own = input(picks.length ? 'Your own answer' : 'Answer')
-    label(own, item.text || item.header || 'Answer')
+    own = input(picks.length ? T('Your own answer') : T('Answer @noun'))
+    label(own, item.text || item.header || T('Answer @noun'))
     own.oninput = () => {
       filled.own = own.value.trim() && own.value
       if (!item.multiple && filled.own) {
@@ -1620,7 +1714,7 @@ async function copyCode(text) {
   try {
     if (navigator.clipboard) await navigator.clipboard.writeText(text)
     else {
-      const field = input('Code', true, text)
+      const field = input(T('Code'), true, text)
       const root = sheet.open ? body : $('app')
       root.append(field)
       field.select()
@@ -1628,8 +1722,8 @@ async function copyCode(text) {
       field.remove()
       if (!copied) throw Error()
     }
-    say('Copied')
-  } catch { say('Could not copy') }
+    say(T('Copied'))
+  } catch { say(T('Could not copy')) }
 }
 const rendered = new WeakMap(), quoted = new WeakMap()
 function drawing(d, cls = '') {
@@ -1650,7 +1744,7 @@ function mark(cell) {
   if (text !== '☐' && text !== '☑') return text
   const done = text === '☑'
   const box = drawing('M5 2h14q3 0 3 3v14q0 3-3 3H5q-3 0-3-3V5q0-3 3-3Z' + (done ? 'M6.5 12l4 4 7-8' : ''), done ? 'good' : 'open')
-  return stateIcon(box, done ? 'Done' : 'Open')
+  return stateIcon(box, done ? T('Done') : T('Open @state'))
 }
 function tableBlock(group) {
   const table = el('table')
@@ -1699,11 +1793,11 @@ function blocks(list, command = false, depth = 0) {
       const pre = el('pre','code')
       group.forEach(line => pre.append(div(diffClass(line.kind.diff), ...spans(line.cells[0] || [], command && b === list[0]))))
       const copy = button('icon', () => copyCode(group.map(plain).join('\n')), icon('copy'))
-      label(copy, 'Copy code')
+      label(copy, T('Copy code'))
       node = div('codebox', ...(kind === 'code' ? [pre, copy] : [pre]))
     } else if (kind === 'table') node = tableBlock(group)
     else if (kind === 'part') {
-      const status = {working: 'Running', unread: 'Done', idle: 'Waiting', failed: 'Failed', asks: 'Needs you'}
+      const status = {working: T('Running'), unread: T('Done'), idle: T('Waiting'), failed: T('Failed'), asks: T('Needs you')}
       const symbol = info === 'working' ? ring() : info === 'unread' ? icon('check', 'good') :
         info === 'failed' ? icon('close', 'danger') : drawing('M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0', 'soft')
       node = div('flex part', div('', stateIcon(symbol, status[info])), div('grow', ...spans(one), small(plain({cells:[two]}))))
@@ -1713,14 +1807,15 @@ function blocks(list, command = false, depth = 0) {
     else if (kind === 'media') node = div('flex media', picture(), div('grow', ...spans(one)))
     else if (kind === 'fault') {
       const warning = drawing('M10 4q2-3 4 0l8 15q1 2-2 2H4q-3 0-2-2ZM12 9v5m0 3v.1')
-      node = div('flex fault danger', stateIcon(warning, 'Error'), div('grow', ...spans(one)))
+      node = div('flex fault danger', stateIcon(warning, T('Error')), div('grow', ...spans(one)))
     } else if (kind === 'prompt') {
       const text = plain(b), count = /(?:^|\n)(1 picture|[1-9]\d* pictures)$/.exec(text)
       node = div('prompt')
       if (!count) node.append(...spans(one))
       else {
         if (count.index) node.append(div('', text.slice(0, count.index)))
-        node.append(el('small', '', picture(), count[1]))
+        const n = parseInt(count[1])
+        node.append(el('small', '', picture(), n === 1 ? T('1 picture') : T('{n} pictures', {n})))
       }
     } else node = div(kind, ...b.cells.flatMap(c => spans(c)))
     node.classList.add('block')
@@ -1736,13 +1831,22 @@ function summary(group) {
     const verb = /^(Read|Edit|Write|Run|Search)(?:\s|$)/.exec(plain(b))?.[1] || 'Other'
     counts[verb === 'Write' ? 'Edit' : verb]++
   }
-  return Object.entries(counts).filter(([,n]) => n).map(([verb,n],i) => {
-    const [word, noun] = {Read:['read ', 'file'], Edit:['edited ', 'file'], Run:['ran ', 'command'],
-      Search:['searched ', 'time'], Other:['', 'other step']}[verb]
-    const prefix = i ? ', ' + word : word.charAt(0).toUpperCase() + word.slice(1)
-    return prefix + n + ' ' + noun + (n === 1 ? '' : 's')
-  }).join('')
+  const words = n => ({
+    Read: n === 1 ? T('read 1 file') : T('read {n} files', {n}),
+    Edit: n === 1 ? T('edited 1 file') : T('edited {n} files', {n}),
+    Run: n === 1 ? T('ran 1 command') : T('ran {n} commands', {n}),
+    Search: n === 1 ? T('searched 1 time') : T('searched {n} times', {n}),
+    Other: n === 1 ? T('1 other step') : T('{n} other steps', {n})
+  })
+  const text = Object.entries(counts).filter(([,n]) => n).map(([verb,n]) => words(n)[verb]).join(', ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
+// The first word of a step, which the computer writes in English
+const stepKind = word => ({
+  __proto__: null, Read: T('Read'), Edit: T('Edit'), Write: T('Write'), Run: T('Run'), Search: T('Search'),
+  Fetch: T('Fetch'), Tool: T('Tool'), Agent: T('Agent'), Skill: T('Skill'), Ask: T('Ask'), Settings: T('Settings'),
+  Computer: T('Computer'), Service: T('Service'), Confirmed: T('Confirmed'), Cancelled: T('Cancelled'), 'Allowed once': T('Allowed once')
+})[word] || word
 function stepDetail(list, title) {
   const at = list.findIndex(b => b.kind.diff)
   const start = at > 0 && list[at - 1].kind === 'text' ? at - 1 : at
@@ -1750,18 +1854,20 @@ function stepDetail(list, title) {
   for (const [i, node] of nodes.entries()) {
     if (node.classList.contains('fault')) {
       node.className = 'block exit danger'
-      node.firstChild.replaceWith(stateIcon(icon('close', 'tiny'), 'Failed'))
+      node.firstChild.replaceWith(stateIcon(icon('close', 'tiny'), T('Failed')))
     } else if (node.classList.contains('text')) node.classList.add('small')
     else if (node.classList.contains('codebox') && (i || (title !== 'Run' && nodes.length === 1))) node.classList.add('output')
   }
   if (start >= 0) nodes.push(div('block changes', ...changed(list.slice(start))))
   return nodes
 }
-function stepWords(b) {
+function stepWords(b, before = '') {
   const text = plain(b)
-  const verb = /^(\S+)\s+/.exec(text)
+  const nested = /^(Allowed once|Cancelled)  (?=\S+  )/.exec(text)
+  if (nested) return stepWords({...b, cells: [[{text: text.slice(nested[0].length)}]]}, stepKind(nested[1]) + ' ')
+  const verb = /^(Allowed once|\S+)\s+/.exec(text)
   return verb && (verb[0].endsWith('  ') || /^(Read|Edit|Write|Run|Search)$/.test(verb[1])) ?
-    div('grow', verb[1] + ' ', el('code', '', text.slice(verb[0].length))) : div('grow', ...b.cells.flatMap(c => spans(c)))
+    div('grow', before + stepKind(verb[1]) + ' ', el('code', '', text.slice(verb[0].length))) : div('grow', ...b.cells.flatMap(c => spans(c)))
 }
 const unfolded = new WeakSet()
 function steps(group) {
@@ -1777,7 +1883,7 @@ function steps(group) {
       list.hidden = !unfolded.has(group[0])
       toggle.setAttribute('aria-expanded', !list.hidden)
       const words = running ? stepWords(running) : div('grow summary', summary(group))
-      if (failed && !running) words.append(el('span', 'danger', ' · ' + failed + ' failed'))
+      if (failed && !running) words.append(el('span', 'danger', ' · ' + T('{count} failed', {count: failed})))
       toggle.replaceChildren(running ? ring() : icon('check'), words, icon(list.hidden ? 'next' : 'down'))
     }
     expand()
@@ -1786,12 +1892,12 @@ function steps(group) {
   for (const b of group) {
     const {step, running, failed} = b.kind.step
     const line = step == null ? div('step') : button('step', () => {
-      const detail = div('detail', centre('Loading…'))
+      const detail = div('detail', centre(T('Loading…')))
       const title = plain(b).split('  ')[0]
-      panel(title, detail)
+      panel(stepKind(title), detail)
       query({step: {thread, step}}, hit => detail.replaceChildren(...(hit.step ? stepDetail(hit.step, title) : [centre(hit.nothing)])))
     })
-    line.append(running ? ring() : stateIcon(icon(failed ? 'close' : 'check'), failed ? 'Failed' : 'Done'), stepWords(b))
+    line.append(running ? ring() : stateIcon(icon(failed ? 'close' : 'check'), failed ? T('Failed') : T('Done')), stepWords(b))
     if (step != null) line.append(icon('next'))
     if (failed) line.classList.add('danger')
     list.append(line)
@@ -1802,25 +1908,25 @@ function steps(group) {
 
 function drawBar() {
   const row = current() || (hit?.thread === thread && hit)
-  $('title').textContent = row?.title || 'Thread'
+  $('title').textContent = row?.title || T('Thread')
   $('project').textContent = row?.project || ''
   updateSend()
 }
 $('menu').onclick = () => {
   const row = current(), id = thread
-  const run = (verb, extra = {}, done) => act({do: verb, thread: id, ...extra}, done)
-  panel('Thread',
-    menuItem('Rename', 'edit', () => editor('Rename', 'Title', 'Rename', title => run('rename', {title}), $('title').textContent)),
-    menuItem(row?.pinned ? 'Unpin' : 'Pin', row?.pinned ? 'unpin' : 'pin', () => { closeSheet(); run('pin', {on: !row?.pinned}) }),
-    menuItem('Fork', 'fork', () => { closeSheet(); run('fork') }),
-    menuItem('Archive', 'archive', () => { closeSheet(); run('archive', {}, () => { if (thread === id) home() }) }))
+  const run = (verb, extra = {}, ...then) => act({do: verb, thread: id, ...extra}, ...then)
+  panel(T('Thread'),
+    menuItem(T('Rename'), 'edit', () => editor(T('Rename'), T('Title'), T('Rename'), (title, ...then) => run('rename', {title}, ...then), $('title').textContent)),
+    menuItem(row?.pinned ? T('Unpin') : T('Pin'), row?.pinned ? 'unpin' : 'pin', () => { closeSheet(); run('pin', {on: !row?.pinned}) }),
+    menuItem(T('Fork'), 'fork', () => { closeSheet(); run('fork') }),
+    menuItem(T('Archive'), 'archive', () => { closeSheet(); run('archive', {}, () => { if (thread === id) home() }) }))
 }
 function queueMenu({ticket, text, now}) {
   const id = thread
-  const change = value => act({do: 'queue', thread: id, ticket, change: value})
-  const choices = [menuItem('Edit', 'edit', () => editor('Edit', 'Message', 'Save', text => change({text}), text))]
-  if (now) choices.push(menuItem('Send now', 'send', () => { closeSheet(); change('now') }))
-  panel('Waiting prompt', ...choices, menuItem('Remove', 'remove', () => { closeSheet(); change('remove') }))
+  const change = (value, ...then) => act({do: 'queue', thread: id, ticket, change: value}, ...then)
+  const choices = [menuItem(T('Edit'), 'edit', () => editor(T('Edit'), T('Message'), T('Save'), (text, ...then) => change({text}, ...then), text))]
+  if (now) choices.push(menuItem(T('Send now'), 'send', () => { closeSheet(); change('now') }))
+  panel(T('Waiting prompt'), ...choices, menuItem(T('Remove'), 'remove', () => { closeSheet(); change('remove') }))
 }
 const log = $('log')
 log.onscroll = () => {
@@ -1838,13 +1944,13 @@ function drawPage() {
     wanted = Math.min(MOST, wanted + ROWS)
     log.loading = true
     watch()
-  }, 'Show earlier'))
+  }, T('Show earlier')))
   for (const q of page.queue) {
     const menu = button('icon', () => queueMenu(q), icon('menu'))
-    label(menu, 'Waiting prompt')
+    label(menu, T('Waiting prompt'))
     content.push(div('waiting', menu, icon('clock', 'tiny'), div('', q.text, small(q.files.join(', ')))))
   }
-  if (!content.length) content.push(centre('No messages'))
+  if (!content.length) content.push(centre(T('No messages')))
   let keep = 0
   while (keep < content.length && log.children[keep] === content[keep]) keep++
   while (log.children.length > keep) log.lastElementChild.remove()
@@ -1896,7 +2002,7 @@ function drawChanges() {
   foot.replaceChildren()
   if (!changes?.ready || !changes.files.length) {
     foot.hidden = true
-    return list.replaceChildren(centre(changes?.blocked || (changes?.ready ? 'No changes' : 'Loading…')))
+    return list.replaceChildren(centre(changes?.blocked || (changes?.ready ? T('No changes') : T('Loading…'))))
   }
   const {seen, files, blocked} = changes
   const top = list.scrollTop
@@ -1922,27 +2028,27 @@ function drawChanges() {
       toggle.firstChild.replaceWith(icon(open ? 'down' : 'next','tiny'))
       places.replaceChildren()
       if (!open) return
-      if (!hit?.file?.length) return places.append(centre(hit ? hit.nothing || 'No lines' : 'Loading…'))
+      if (!hit?.file?.length) return places.append(centre(hit ? hit.nothing || T('No lines') : T('Loading…')))
       for (const place of hit.file) {
         const lines = div()
         for (const {number, sign, text, spans: cell = [{text}]} of place.lines) {
           const cls = sign === '+' ? 'added' : sign === '-' ? 'removed' : ''
           const ref = path + ':' + number + '\n> ' + sign + ' ' + text
-          const remark = () => editor('Remark', 'Remark', 'Send', message => {
-            act({do: 'send', thread, text: ref + '\n\n' + message, files: []})
+          const remark = () => editor(T('Remark'), T('Remark'), T('Send'), (message, ...then) => {
+            act({do: 'send', thread, text: ref + '\n\n' + message, files: []}, ...then)
           }, '', ref, message => {
             const d = draft()
             d.text = (d.text.trim() ? d.text + '\n\n' : '') + ref + '\n\n' + message
             $('message').value = d.text
             keep(thread, d.text)
-            say('Added')
+            say(T('Added'))
           })
           const space = /^\s*/.exec(text)[0]
           lines.append(indented(button('line ' + cls, remark, el('span','',String(number)), el('i','',sign), div('', ...spans(without(cell, space.length)))), space))
         }
-        const discard = button('discard', () => confirmAction('Discard this change?', 'Discard', () => {
+        const discard = button('discard', () => confirmAction(T('Discard this change?'), T('Discard'), () => {
           act({do: 'discard', thread, seen, path, place: place.id})
-        }, path), 'Discard')
+        }, path), T('Discard'))
         discard.disabled = !!blocked
         places.append(div('place', lines, discard))
       }
@@ -1954,13 +2060,19 @@ function drawChanges() {
   foot.hidden = false
   foot.append(blocked || button('button primary large', () => commitSheet(files, seen), commitLabel(files.length)))
 }
-const commitLabel = n => 'Commit ' + n + (n === 1 ? ' file' : ' files')
+const commitLabel = n => n === 1 ? T('Commit 1 file') : T('Commit {n} files', {n})
 function commitSheet(files, seen) {
-  const message = input('Commit message', true)
+  const id = thread, message = input(T('Commit message'), true, messages.get(id))
   const commit = button('button large primary', () => {
-    if (changes?.seen !== seen || changes.blocked) return say(changes?.blocked || 'Changes updated. Review again.')
-    closeSheet()
-    act({do: 'commit', thread, seen, paths: paths(), message: message.value.trim()}, () => say('Committed'))
+    if (changes?.seen !== seen || changes.blocked) return say(changes?.blocked || T('Changes updated. Review again.'))
+    const text = message.value.trim()
+    act({do: 'commit', thread, seen, paths: paths(), message: text}, () => {
+      if (messages.get(id)?.trim() === text) messages.delete(id)
+      if (!sheet.open || !commit.isConnected) return say(T('Committed'))
+      addEventListener('popstate', () => say(T('Committed')), {once: true})
+      closeSheet()
+    }, update)
+    update()
   })
   function paths() { return files.filter((_,i) => checks[i].checked).map(f => f.path) }
   function update() {
@@ -1975,31 +2087,49 @@ function commitSheet(files, seen) {
     check.onchange = update
     return check
   })
-  message.oninput = update
+  message.oninput = () => {
+    messages.set(id, message.value)
+    update()
+  }
   update()
-  panel('Commit', message, el('h2','','Files to include'), ...files.map((f,i) => el('label','file', checks[i], ...fileInfo(f))), commit)
+  panel(T('Commit'), message, el('h2','',T('Files to include')), ...files.map((f,i) => el('label','file', checks[i], ...fileInfo(f))), commit)
 }
 
 // Project and agent settings
-const modes = {
-  read_only: ['Read only', 'Restrict edits and shell commands.'],
-  ask: ['Ask', 'Review requests from the agent.'],
-  auto: ['Auto', 'Ask the agent to review actions automatically.'],
-  bypass: ['Bypass', 'Actions can run without approval.']
-}
+const modeWords = mode => ({
+  read_only: [T('Read only'), T('Restrict edits and shell commands.')],
+  ask: [T('Ask'), T('Review requests from the agent.')],
+  auto: [T('Auto'), T('Ask the agent to review actions automatically.')],
+  bypass: [T('Bypass'), T('Actions can run without approval.')]
+})[mode]
 const modeIcon = mode => icon(mode === 'bypass' ? 'bypass' : 'shield', mode === 'bypass' ? 'bypass' : 'soft')
 const project = () => offer?.projects.find(p => p.folder === chosen)
 const agentFor = setup => offer?.agents.find(a => a.id === setup.agent)
 const modelFor = setup => agentFor(setup)?.models.find(m => m.id === setup.model)
-const modelName = setup => modelFor(setup)?.name || setup.model || agentFor(setup)?.name || 'Agent'
+const modelName = setup => modelFor(setup)?.name || setup.model || agentFor(setup)?.name || T('Agent')
 function efforts(setup) {
   const model = modelFor(setup)
   return model?.efforts.length ? model.efforts : agentFor(setup)?.efforts || []
 }
 function preference() {
   const p = project()
-  if (!preferences.has(chosen)) preferences.set(chosen, {setup: {...p.setup}, copy: false})
+  const old = preferences.get(chosen)
+  const setup = {...p.setup}, agent = agentFor(setup)
+  if (!old || !agentFor(old.setup) && (agent || !old.setup.agent)) {
+    // The other choices stay when the agent is no longer there.
+    if (old?.setup.agent) {
+      setup.mode = agent.modes.includes(old.setup.mode) ? old.setup.mode : agent.modes.find(m => m !== 'bypass') || setup.mode
+      setup.orchestra = old.setup.orchestra
+      setup.workflow = old.setup.workflow
+    }
+    preferences.set(chosen, {setup, copy: old?.copy || false})
+  }
   return preferences.get(chosen)
+}
+// Sends an action of the sheet, which takes no other one before the answer.
+function actOnce(action, done) {
+  body.inert = live()
+  act(action, done, () => { body.inert = false })
 }
 function saveSetup(setup) {
   closeSheet()
@@ -2012,8 +2142,8 @@ function saveSetup(setup) {
 function accessSheet(setup) {
   const available = (agentFor(setup)?.modes || []).filter(m => m !== 'bypass')
   if (setup.mode === 'bypass') available.unshift('bypass')
-  panel('Access', ...available.map(mode => {
-    const [name, note] = modes[mode]
+  panel(T('Access'), ...available.map(mode => {
+    const [name, note] = modeWords(mode)
     const row = option(name, () => saveSetup({...setup, mode}), setup.mode === mode, note, modeIcon(mode))
     if (mode === 'bypass') {
       row.classList.add('bypass')
@@ -2037,7 +2167,7 @@ function agentSheet(original) {
     function section(name, prop, values) {
       if (!values?.length) return
       nodes.push(el('h2','',name))
-      for (const value of [{id:'', name:'Default'}, ...values.filter(v => v.id)]) {
+      for (const value of [{id:'', name:T('Default')}, ...values.filter(v => v.id)]) {
         nodes.push(option(value.name, () => {
           setup[prop] = value.id
           if (prop === 'model' && !efforts(setup).some(v => v.id === setup.effort)) setup.effort = ''
@@ -2045,59 +2175,102 @@ function agentSheet(original) {
         }, setup[prop] === value.id))
       }
     }
-    section('Model', 'model', a?.models)
-    section('Effort', 'effort', efforts(setup))
-    const done = button('button primary large', () => saveSetup(setup), 'Done')
+    section(T('Model'), 'model', a?.models)
+    section(T('Effort'), 'effort', efforts(setup))
+    if (offer.spare?.length) nodes.splice(offer.agents.length, 0, menuItem(T('Add agent'), 'plus', spareSheet))
+    const done = button('button primary large', () => saveSetup(setup), T('Done @button'))
     done.disabled = !a
     body.replaceChildren(...nodes, done)
     if (focus >= 0) nodes[focus]?.focus({preventScroll: true})
   }
-  panel('Agent')
+  panel(T('Agent'))
   draw()
+}
+// The agents that are installed on the computer and not in use.
+function spareSheet() {
+  const list = (offer.spare || []).map(agent => option(agent.name, () => actOnce({do: 'use', agent: agent.id}, () => {
+    if (list[0].isConnected) closeSheet()
+  }), null, '', logo(agent.logo)))
+  panel(T('Add agent'), ...(list.length ? list : [centre(T('Install an agent on the computer and sign in there.'))]))
+}
+// Looks through the folders of the computer.
+function folderSheet(path = '') {
+  const list = div('', centre(T('Loading…')))
+  panel(T('Choose folder'), list)
+  const slow = setTimeout(() => {
+    if (list.isConnected) list.replaceChildren(centre(T('No answer yet. The computer may ask for permission.')))
+  }, 8000)
+  query({folders: path}, hit => {
+    clearTimeout(slow)
+    if (!list.isConnected) return
+    const here = hit.folders
+    if (!here) return list.replaceChildren(centre(hit.nothing || T('Could not open this folder.')), ...(path ? [menuItem(T('Home'), 'back', () => folderSheet())] : []))
+    const rows = here.list.map(folder => menuItem(folder.name, 'folder', () => folderSheet(folder.id)))
+    if (here.up) rows.unshift(menuItem(T('Back'), 'back', () => folderSheet(here.up)))
+    if (!here.list.length) rows.push(centre(T('No folders in here')))
+    if (here.path) rows.push(div('foot', button('button primary large', () => actOnce({do: 'open', folder: here.path}, () => {
+      wished = here.path
+      if (list.isConnected) closeSheet()
+      drawNew()
+    }), T('Use this folder'))))
+    list.replaceChildren(...(here.path ? [small(here.path)] : []), ...rows)
+  })
 }
 function drawChips() {
   const s = page.setup, a = agentFor(s), row = current()
   $('model').replaceChildren(el('span','flex',logo(a?.logo || row?.logo, a?.name || row?.agent), modelName(s)))
-  $('access').replaceChildren(el('span','flex' + (s.mode === 'bypass' ? ' bypass' : ''), modeIcon(s.mode), modes[s.mode][0]))
+  $('access').replaceChildren(el('span','flex' + (s.mode === 'bypass' ? ' bypass' : ''), modeIcon(s.mode), modeWords(s.mode)[0]))
   $('model').onclick = () => agentSheet(s)
   $('access').onclick = () => accessSheet(s)
   $('context').hidden = page.context == null
-  bar($('context'), 'Context', page.context)
+  bar($('context'), T('Context'), page.context)
 }
 function drawNew() {
   const list = $('settings')
-  if (!project()) chosen = offer?.projects[0]?.folder
+  if (offer?.projects.some(item => item.folder === wished)) {
+    chosen = wished
+    wished = null
+  }
+  chosen ??= offer?.projects[0]?.folder
   drawPhotos()
   updateStart()
-  if (!project() || !offer.agents.length) {
-    return list.replaceChildren(centre(!offer ? 'Loading…' : !project() ? 'No projects' : 'No agents'))
+  if (!offer) return list.replaceChildren(centre(T('Loading…')))
+  const p = project()
+  if (!offer.spare && !(offer.projects.length && offer.agents.length)) {
+    return list.replaceChildren(centre(offer.projects.length ? T('First add an agent in Nimbeam on the computer.') : T('First choose a folder in Nimbeam on the computer.')))
   }
-  const p = project(), pref = preference(), s = pref.setup
-  const effort = efforts(s).find(e => e.id === s.effort)?.name || s.effort
+  const pref = p && preference(), s = pref?.setup
   const setting = (symbol, title, value, click) => button('setting', click, symbol, div('grow', title),
-    div('value' + (title === 'Access' && s.mode === 'bypass' ? ' bypass' : ''), value), icon('next','tiny soft'))
+    div('value' + (title === T('Access') && s.mode === 'bypass' ? ' bypass' : ''), value), icon('next','tiny soft'))
+  const place = setting(icon('folder','soft'), T('Project'), p?.name || T('Choose'), () => {
+    if (!offer.projects.length) return folderSheet()
+    panel(T('Project'), ...offer.projects.map(item => option(item.name, () => {
+      chosen = item.folder
+      closeSheet()
+      drawNew()
+    }, p === item, item.folder)), ...(offer.spare ? [menuItem(T('Choose folder'), 'plus', () => folderSheet())] : []))
+  })
+  if (!p || !offer.agents.length) {
+    const agent = offer.agents.length ? [] : [setting(icon('plus','soft'), T('Agent'), T('Add'), spareSheet)]
+    return list.replaceChildren(place, ...agent)
+  }
+  const effort = efforts(s).find(e => e.id === s.effort)?.name || s.effort
   list.replaceChildren(
-    setting(icon('folder','soft'), 'Project', p.name, () => {
-      panel('Project', ...offer.projects.map(item => option(item.name, () => {
-        chosen = item.folder
-        closeSheet()
-        drawNew()
-      }, p === item, item.folder)))
-    }),
-    setting(logo(agentFor(s)?.logo, agentFor(s)?.name), 'Agent', [modelName(s), effort].filter(Boolean).join(' · '), () => agentSheet(s)),
-    setting(modeIcon(s.mode), 'Access', modes[s.mode][0], () => accessSheet(s)))
+    place,
+    setting(logo(agentFor(s)?.logo, agentFor(s)?.name), T('Agent'), [modelName(s), effort].filter(Boolean).join(' · '), () => agentSheet(s)),
+    setting(modeIcon(s.mode), T('Access'), modeWords(s.mode)[0], () => accessSheet(s)))
   if (offer.workflows.length) {
-    list.append(setting(icon('flow','soft'), 'Workflow', s.workflow || (s.orchestra ? 'Orchestra' : 'None'), () => {
+    list.append(setting(icon('flow','soft'), T('Workflow'), s.workflow || (s.orchestra ? T('Orchestra') : T('None')), () => {
       const pick = (name, orchestra = false, workflow = '') =>
         option(name, () => saveSetup({...s, orchestra, workflow}), s.orchestra === orchestra && s.workflow === workflow)
-      panel('Workflow', pick('None'), pick('Orchestra', true), ...offer.workflows.map(w => pick(w, false, w)))
+      panel(T('Workflow'), pick(T('None')), pick(T('Orchestra'), true), ...offer.workflows.map(w => pick(w, false, w)))
     }))
   }
   if (p.copies) {
     const toggle = button('setting', () => {
       pref.copy = !pref.copy
       toggle.setAttribute('aria-checked', pref.copy)
-    }, icon('copy','soft'), div('grow','Own copy'), div('switch'))
+    }, icon('copy','soft'), div('grow',T('Own copy')), div('switch'))
     toggle.setAttribute('role','switch')
     toggle.setAttribute('aria-checked',pref.copy)
     list.append(toggle)
@@ -2131,7 +2304,7 @@ function drawPhotos() {
       drawPhotos()
       refresh()
     }, image, icon('close'))
-    label(remove, 'Remove photo ' + (i+1))
+    label(remove, T('Remove photo {n}', {n: i+1}))
     return remove
   }))
 }
@@ -2157,15 +2330,15 @@ async function jpeg(file) {
 }
 $('camera').onclick = $('plus').onclick = () => {
   const picker = $('photos'), d = draft()
-  if (d.photos.length === 4) return say('Up to four photos')
+  if (d.photos.length === 4) return say(T('Up to four photos'))
   picker.value = ''
   picker.onchange = async () => {
     d.reading = true
     refresh()
     for (const file of picker.files) {
-      if (d.photos.length === 4) { say('Up to four photos'); break }
+      if (d.photos.length === 4) { say(T('Up to four photos')); break }
       try { d.photos.push(await jpeg(file)) }
-      catch { say('Could not read photo') }
+      catch { say(T('Could not read photo')) }
       if (draft() === d) drawPhotos()
     }
     d.reading = false
@@ -2176,9 +2349,9 @@ $('camera').onclick = $('plus').onclick = () => {
 function submit() {
   const id = thread, d = draft(id)
   if (!live() || d.busy || d.reading || (!d.text.trim() && !d.photos.length)) return
-  if (utf8(d.text).length > 200 * 1024) return say('Message too long')
+  if (utf8(d.text).length > 200 * 1024) return say(T('Message too long'))
   const action = id ? {do:'send', thread:id} : {do:'start', setup:preference().setup, copy:project().copies && preference().copy}
-  const files = [], size = 512 * 1024
+  const files = [], size = 128 * 1024
   d.busy = true
   refresh()
   for (const url of d.photos) {
@@ -2202,7 +2375,7 @@ function updateStart() {
   const d = draft()
   $('task').readOnly = !!d.busy
   $('camera').disabled = d.busy || d.reading
-  $('launch').textContent = d.busy ? 'Starting…' : d.reading ? 'Preparing…' : 'Start'
+  $('launch').textContent = d.busy ? T('Starting…') : d.reading ? T('Preparing…') : T('Start')
   $('launch').disabled = !live() || d.busy || d.reading || !project() || !agentFor(preference().setup) || preference().setup.mode === 'bypass'
 }
 $('task').oninput = () => keep(null, draft().text = $('task').value)
@@ -2218,8 +2391,8 @@ function updateSend() {
   $('model').disabled = $('access').disabled = !offer || !!pending('choose')
   send.disabled = !live() || d.busy || d.reading || (stop ? !!pending('stop') : !d.text.trim() && !d.photos.length)
   send.replaceChildren(d.busy || d.reading ? ring() : stop ? icon('stop') : el('span','round primary',icon('up')))
-  label(send, stop ? 'Stop' : 'Send')
-  send.onclick = stop ? () => confirmAction('Stop this run?', 'Stop', () => act({do:'stop', thread, run})) : submit
+  label(send, stop ? T('Stop') : T('Send'))
+  send.onclick = stop ? () => confirmAction(T('Stop this run?'), T('Stop'), () => act({do:'stop', thread, run})) : submit
 }
 function growMessage() {
   const field = $('message')

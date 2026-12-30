@@ -5,15 +5,59 @@ use crate::view::{
 };
 use crate::*;
 use cpui::{Color, Rect, Sizing, Ui, accesskit::Role};
+use nimbeam_locale::{t, tr};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 /// The phones that may connect, with a row to add one.
 pub fn phone_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let on = s.settings.prefs.phones;
-    if switch_row(ui, look, "Let paired devices connect", on).changed() {
+    if switch_row(ui, look, t!("Let paired devices connect"), on).changed() {
         s.send(Msg::Phones(PhonesMsg::Turn))
     }
-    for (i, phone) in s.phones.list.iter().enumerate() {
+    if on {
+        let relay = s.settings.prefs.relay;
+        let r = switch_row(
+            ui,
+            look,
+            t!("Reach this computer from other networks"),
+            relay,
+        );
+        if r.changed() {
+            s.send(Msg::Phones(PhonesMsg::Relay))
+        }
+        if relay {
+            let address = s.settings.prefs.relay_address.as_str();
+            let host = match address.split_once("://") {
+                Some((_, host)) => host,
+                None if address.is_empty() => "Nimbeam",
+                None => address,
+            };
+            super::setting_value_row(ui, s, look, Setting::Relay, host);
+        }
+        if relay && !s.phones.relayed {
+            ui.row().w_fill().px(8).pb(4).children(|ui| {
+                caption(
+                    ui,
+                    look,
+                    t!("The relay is not connected"),
+                    12.,
+                    Face::Regular,
+                    FAINT,
+                );
+            });
+        }
+        let choose = s.settings.prefs.phones_choose;
+        let r = switch_row(
+            ui,
+            look,
+            t!("Let devices choose folders and add agents"),
+            choose,
+        );
+        if r.changed() {
+            s.send(Msg::Phones(PhonesMsg::Choose))
+        }
+    }
+    for phone in &s.phones.list {
         ui.key(&phone.key, |ui| {
             let row = ui.row().w_fill().h(40).px(8).gap(10).items_center();
             row.children(|ui| {
@@ -26,21 +70,25 @@ pub fn phone_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 caption(ui, look, &phone.name, 13., Face::Regular, INK).w_fill();
                 if s.phones.online.contains(&phone.key) {
                     dot(ui, look, DONE, 7.);
-                    caption(ui, look, "Connected", 12., Face::Regular, SOFT);
+                    caption(ui, look, t!("Connected"), 12., Face::Regular, SOFT);
                 } else {
                     let seen = if phone.seen_ms == 0 {
-                        "Not connected".into()
+                        t!("Not connected").into()
                     } else {
                         last_seen(phone, s.now_ms)
                     };
                     caption(ui, look, &seen, 12., Face::Regular, FAINT);
                 }
-                let r = icon_button(ui, look, "trash", &format!("Remove {}", phone.name));
-                on_click(s, r, PhonesMsg::Remove(i));
+                let r = icon_button(ui, look, "trash", &t!("Remove {name}", name = phone.name));
+                if r.clicked() {
+                    let title = t!("Remove {name}?", name = phone.name);
+                    let msg = PhonesMsg::Remove(phone.key.clone());
+                    s.send(s.removal(title, Msg::Phones(msg)))
+                }
             });
         });
     }
-    on_click(s, add_item(ui, look, "Add device"), PhonesMsg::Add);
+    on_click(s, add_item(ui, look, t!("Add device")), PhonesMsg::Add);
     if !s.phones.problem.is_empty() {
         ui.row().w_fill().px(8).pt(6).children(|ui| {
             ink(
@@ -68,10 +116,10 @@ pub fn phone_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
 /// The computers that this one controls, with a row to add one.
 fn computers(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.row().w_fill().px(8).pt(6).pb(4).children(|ui| {
-        let text = "Computers to control";
+        let text = t!("Computers to control");
         caption(ui, look, text, 12., Face::Medium, SOFT).aria_role(Role::Heading);
     });
-    for (i, remote) in s.remotes.list.iter().enumerate() {
+    for remote in &s.remotes.list {
         ui.key(("computer", &remote.computer), |ui| {
             let row = ui.row().w_fill().h(40).px(8).gap(10).items_center();
             row.children(|ui| {
@@ -79,17 +127,21 @@ fn computers(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 caption(ui, look, &remote.name, 13., Face::Regular, INK).w_fill();
                 if remote.session.up() {
                     dot(ui, look, DONE, 7.);
-                    caption(ui, look, "Connected", 12., Face::Regular, SOFT);
+                    caption(ui, look, t!("Connected"), 12., Face::Regular, SOFT);
                 } else {
-                    let text = remote.session.mismatch.unwrap_or("Not connected");
+                    let text = remote.session.mismatch.map_or(t!("Not connected"), tr);
                     caption(ui, look, text, 12., Face::Regular, FAINT);
                 }
-                let r = icon_button(ui, look, "trash", &format!("Remove {}", remote.name));
-                on(s, r, || Msg::Remotes(RemotesMsg::Forget(i)))
+                let r = icon_button(ui, look, "trash", &t!("Remove {name}", name = remote.name));
+                on(s, r, || {
+                    let title = t!("Remove {name}?", name = remote.name);
+                    let msg = RemotesMsg::Forget(remote.computer.clone());
+                    s.removal(title, Msg::Remotes(msg))
+                })
             })
         })
     }
-    let r = add_item(ui, look, "Add computer");
+    let r = add_item(ui, look, t!("Add computer"));
     on(s, r, || Msg::Remotes(RemotesMsg::Add))
 }
 
@@ -100,10 +152,11 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, link: &str) {
     behind(ui, s, look);
     popup(ui, look, (w - width) / 2., h / 4., width, false, |ui| {
         ui.column().w_fill().p(12).gap(12).children(|ui| {
-            caption(ui, look, "Add computer", 14., Face::Semibold, INK).aria_role(Role::Heading);
-            let hint = "On the other computer: Settings, Devices, Add device, Copy link.";
+            caption(ui, look, t!("Add computer"), 14., Face::Semibold, INK)
+                .aria_role(Role::Heading);
+            let hint = t!("On the other computer: Settings, Devices, Add device, Copy link.");
             ink(ui, look, hint, 12.5, Face::Regular, SOFT, false).w_fill();
-            let r = text_box(ui, look, "Link", link, 1, |text| {
+            let r = text_box(ui, look, t!("Link"), link, 1, |text| {
                 s.send(Msg::Remotes(RemotesMsg::Link(text)))
             });
             if ui.local_mut("begin", || true, std::mem::take) {
@@ -114,14 +167,14 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, link: &str) {
                 s.send(Msg::Remotes(RemotesMsg::Pair))
             }
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                let problem = s.remotes.problem;
+                let problem = tr(s.remotes.problem);
                 ink(ui, look, problem, 12., Face::Regular, FAULT, false).w(Sizing::FILL);
                 if s.remotes.pairing {
-                    spinner(ui, look, 14., SOFT, "Connecting")
+                    spinner(ui, look, 14., SOFT, t!("Connecting"))
                 }
-                on(s, chip(ui, look, "Cancel", |_| {}), || Msg::Dismiss);
+                on(s, chip(ui, look, t!("Cancel"), |_| {}), || Msg::Dismiss);
                 let tone = if ready { INK } else { OFF };
-                let r = main_button(ui, look, "Connect", tone);
+                let r = main_button(ui, look, t!("Connect"), tone);
                 if ready {
                     on(s, r, || Msg::Remotes(RemotesMsg::Pair))
                 }
@@ -148,7 +201,8 @@ fn code_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
             .gap(10)
             .items_center()
             .children(|ui| {
-                caption(ui, look, "Add device", 14., Face::Semibold, INK).aria_role(Role::Heading);
+                caption(ui, look, t!("Add device"), 14., Face::Semibold, INK)
+                    .aria_role(Role::Heading);
                 let code = QrCode::encode_text(&s.phones.link, QrCodeEcc::Low).ok();
                 let code = code.filter(|_| !s.phones.link.is_empty());
                 // Cameras expect dark squares on light paper in every theme.
@@ -163,7 +217,7 @@ fn code_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     let step = step / ui.scale_factor();
                     let side = step * code.size() as f32;
                     let canvas = ui.canvas(side, side).aria_role(Role::Image);
-                    canvas.aria_label("Pairing code").paint(move |p| {
+                    canvas.aria_label(t!("Pairing code")).paint(move |p| {
                         let n = code.size();
                         for y in 0..n {
                             let mut x = 0;
@@ -186,21 +240,30 @@ fn code_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         }
                     });
                 });
-                let text = "Scan with a phone, or copy the link to another computer.";
-                let safety = "Pair only on a network you trust.";
+                let text = t!("Scan with a phone, or copy the link to another computer.");
+                let (safety, tone) = if s.phones.relayed {
+                    (t!("Works from every network."), INK)
+                } else if s.settings.prefs.relay {
+                    let text = t!(
+                        "The relay is not connected yet. This code works only in the same network."
+                    );
+                    (text, FAULT)
+                } else {
+                    (t!("Pair only on a network you trust."), INK)
+                };
                 ui.column().w_fill().gap(4).children(|ui| {
-                    for (text, tone) in [(text, SOFT), (safety, INK)] {
+                    for (text, tone) in [(text, SOFT), (safety, tone)] {
                         ink(ui, look, text, 12.5, Face::Regular, tone, false)
                             .w_fill()
                             .text_align(cpui::Align::Center);
                     }
                 });
                 ui.row().w_fill().gap(8).justify_center().children(|ui| {
-                    let r = chip(ui, look, "Copy link", |ui| {
+                    let r = chip(ui, look, t!("Copy link"), |ui| {
                         symbol(ui, look, "doc.on.doc", 13., SOFT)
                     });
                     on_click(s, r, PhonesMsg::CopyLink);
-                    on(s, chip(ui, look, "Cancel", |_| {}), || Msg::Dismiss);
+                    on(s, chip(ui, look, t!("Cancel"), |_| {}), || Msg::Dismiss);
                 });
             });
     });

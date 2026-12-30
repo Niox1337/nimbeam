@@ -1,20 +1,20 @@
 use super::*;
 use nimbeam_core::{
     Change, GitError, GitReply, GitRequest, GitWork, LineKind, Report, Sources, git_worker,
-    list_changes, load_change,
+    list_changes, load_change, load_marks,
 };
 use nimbeam_link::{Changes, File, Line, Place};
 use std::sync::mpsc;
 
-const READ: &str = "Could not read changes. Check on the computer.";
-const BUSY: &str = "Wait for the folder to be free.";
-const LARGE: &str = "Review large files on the computer.";
+const READ: &str = mark!("Could not read changes. Check on the computer.");
+const BUSY: &str = mark!("Wait for the folder to be free.");
+const LARGE: &str = mark!("Review large files on the computer.");
 
 /// Uses the desktop Git worker for both local and SSH folders.
 pub(super) fn git(folder: &str, work: GitWork) -> Result<GitReply, Outcome> {
     let (send, requests) = mpsc::channel();
     let (replies, receive) = mpsc::channel();
-    let failed = || refused("Git failed. Check on the computer.");
+    let failed = || refused(mark!("Git failed. Check on the computer."));
     send.send(GitRequest {
         folder: folder.into(),
         work,
@@ -72,10 +72,8 @@ fn read(marks: &RandomState, folder: String, thread: u64) -> Result<Snapshot, Gi
         ..Sources::default()
     };
     let mut report = list_changes(&folder, &sources)?;
-    for file in &mut report.changes {
-        *file = load_change(&folder, &report.comparison, file)?;
-        file.fold();
-        file.hunks.clear();
+    if !report.changes.is_empty() {
+        report.changes = load_marks(&folder, &report.comparison, &report.changes)?
     }
     let file = |f: &Change| File {
         path: f.path.clone(),
@@ -91,7 +89,7 @@ fn read(marks: &RandomState, folder: String, thread: u64) -> Result<Snapshot, Gi
         blocked: if report.tracked {
             ""
         } else {
-            "Not a Git folder."
+            t!("Not a Git folder.")
         }
         .into(),
     };
@@ -182,14 +180,14 @@ impl Review {
         let mut changes = match &self.current {
             Some(now) => now.changes.clone(),
             None if self.failed => Changes {
-                blocked: READ.into(),
+                blocked: tr(READ).into(),
                 ..Changes::default()
             },
             None => Changes::default(),
         };
         changes.thread = thread;
         if changes.ready && changes.blocked.is_empty() && !free(s, &self.folder) {
-            changes.blocked = BUSY.into()
+            changes.blocked = tr(BUSY).into()
         }
         if self.sent.as_ref() == Some(&changes) {
             return None;
@@ -254,10 +252,10 @@ impl Snapshot {
 
     pub fn file(&self, path: &str) -> Found {
         match self.load(path) {
-            Ok(file) if file.large => Found::Nothing(LARGE.into()),
-            Ok(file) if file.hunks.is_empty() => Found::Nothing("No text changes.".into()),
+            Ok(file) if file.large => Found::Nothing(tr(LARGE).into()),
+            Ok(file) if file.hunks.is_empty() => Found::Nothing(t!("No text changes.").into()),
             Ok(file) => Found::File(places(&file)),
-            Err(_) => Found::Nothing("The file has changed.".into()),
+            Err(_) => Found::Nothing(t!("The file has changed.").into()),
         }
     }
 
@@ -284,7 +282,7 @@ impl Snapshot {
                 let mut matching = file.hunks.iter().filter(|h| h.id == place);
                 let h = matching.next().ok_or(Outcome::Changed)?;
                 if place.is_empty() || matching.next().is_some() {
-                    return Err(refused("Choose this change on the computer."));
+                    return Err(refused(mark!("Choose this change on the computer.")));
                 }
                 Ok(GitWork::Apply {
                     text: file.patch(h),
@@ -317,7 +315,7 @@ pub(super) fn write(
     if let Action::Commit { message, .. } = &action
         && (message.trim().is_empty() || message.len() > MESSAGE || message.contains('\0'))
     {
-        return Err(refused("Check the commit message."));
+        return Err(refused(mark!("Check the commit message.")));
     }
     Worker::start(notify, move || {
         let work = snap.work(action)?;
@@ -327,7 +325,7 @@ pub(super) fn write(
         git(&snap.folder, work)?;
         Ok(None)
     })
-    .map_err(|_| refused("Could not start Git."))
+    .map_err(|_| refused(mark!("Could not start Git.")))
 }
 
 #[cfg(test)]

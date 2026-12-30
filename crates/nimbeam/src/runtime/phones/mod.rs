@@ -3,6 +3,7 @@
 mod actions;
 mod changes;
 mod files;
+mod folders;
 mod offer;
 mod page;
 mod search;
@@ -14,8 +15,8 @@ pub(in crate::runtime) use offer::{folders, workflows};
 use page::{logo, spans};
 
 use crate::{
-    COLOR_NAMES, INK, LexState, PairedPhone, REMOVED, State, ensure_entries, file_language,
-    project_name,
+    COLOR_NAMES, INK, LexState, PairedPhone, REMOVED, State, asked_tool, ensure_entries,
+    file_language, project_name,
     view::{
         code::code_line,
         inline::{Files, Inline},
@@ -25,13 +26,15 @@ use crate::{
 };
 use nimbeam_core::{
     Answer, EntryKind, FormAction, News, PartStatus, Place, Prompt, Question, Thread, headline,
+    proxy_changes, proxy_for,
 };
 use nimbeam_link::{
-    Action, Block, Card, Choice, Event, Found, Identity, Invitation, Item, Kind, Link, Offer,
-    Outcome, PORT, Pick, Query, Reply, Request, Row, Server, Sheet, Span, Status, Update, VERSION,
-    from_hex, to_hex,
+    Action, Block, Card, Choice, Event, Found, Identity, Invitation, Item, Kind, Link, Named,
+    Offer, Outcome, PORT, Pick, Query, RELAY, Relay, Reply, Request, Row, Server, Sheet, Span,
+    Status, Update, VERSION, from_hex, to_hex,
 };
-use nimbeam_style::{logos::PROFILE_LOGOS, palettes::palette};
+use nimbeam_locale::{mark, t, tr};
+use nimbeam_style::{PHONE_ICON, logos::PROFILE_LOGOS, phone_page};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{BuildHasher, RandomState},
@@ -41,7 +44,7 @@ use std::{
 };
 
 fn refused(text: &str) -> Outcome {
-    Outcome::Refused(text.into())
+    Outcome::Refused(tr(text).into())
 }
 
 fn finished<T: Send + 'static>(worker: &Worker<T>) -> Option<Result<T, TryRecvError>> {
@@ -51,15 +54,10 @@ fn finished<T: Send + 'static>(worker: &Worker<T>) -> Option<Result<T, TryRecvEr
     }
 }
 const MESSAGE: usize = 10 * 1024;
-const HOST: &str = "Connect to the host on the computer.";
-const TRUST: &str = "Check repository trust on the computer.";
+const HOST: &str = mark!("Connect to the host on the computer.");
+const TRUST: &str = mark!("Check repository trust on the computer.");
 
-/// The page for phones, with the colours and logos in it.
-static PAGE: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    let page = include_str!("../../../assets/phone.html");
-    page.replacen("/*STYLE*/{}", &style(), 1).into_bytes()
-});
-const ICON: &[u8] = include_bytes!("../../../assets/phone.png");
+static PAGE: LazyLock<String> = LazyLock::new(|| phone_page(false));
 /// The shortest time between two updates of a phone.
 const PACE_NS: u64 = 200_000_000;
 const INVITED: Duration = Duration::from_secs(600);
@@ -73,7 +71,7 @@ const RESULTS: usize = 256;
 const TRIES: u32 = 15;
 /// The answers of an agent that a phone may give.
 const ONCE: [&str; 2] = ["allow_once", "reject_once"];
-const COMPUTER: &str = "Answer this on the computer.";
+const COMPUTER: &str = mark!("Answer this on the computer.");
 
 /// What the computer keeps about its phones.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -124,6 +122,9 @@ struct Shown {
 pub struct PhoneWork {
     kept: Option<Kept>,
     server: Option<Server>,
+    relay: Option<Relay>,
+    /// The state of the proxy with which the relay was reached.
+    proxy: u64,
     invited_ns: u64,
     /// When it tries again to listen, and how often it has tried.
     again_ns: u64,
@@ -149,7 +150,7 @@ impl PhoneWork {
     pub fn tick(&mut self, s: &mut State, dir: &str, now: u64, notify: &Notify) -> Option<u64> {
         if self.kept.is_none() && self.boot.is_empty() {
             self.boot = nimbeam_link::random::<8>().map_or(String::new(), |r| to_hex(&r));
-            self.kept = read(&file(s));
+            self.kept = read(&file(s)).ok().flatten();
             if let Some(kept) = &self.kept {
                 s.phones.list.clone_from(&kept.phones)
             }
@@ -203,7 +204,7 @@ impl PhoneWork {
         }
         self.on = on;
         if !on {
-            self.server = None;
+            (self.server, self.relay) = (None, None);
             self.guests.clear();
             s.phones.online.clear();
             self.again_ns = 0;
@@ -218,16 +219,43 @@ impl PhoneWork {
                     self.tries += 1;
                     self.again_ns = now + 1_000_000_000
                 }
-                Err(_) => {
-                    let port = self.kept.as_ref().map_or(PORT, |kept| kept.port);
-                    s.phones.problem = format!("Another program uses port {port}.")
-                }
+                Err(problem) => s.phones.problem = problem,
             }
         }
         let Some(server) = &self.server else {
             s.phones.adding &= s.phones.problem.is_empty();
             return;
         };
+        let relay = relay(&s.settings.prefs);
+        if self.relay.as_ref().map(|r| r.address.as_str()) != relay {
+            // The phones learn whether there is a relay when they connect again.
+            self.guests.clear();
+            self.relay = None
+        }
+        let proxy = proxy_changes();
+        if self.proxy != proxy {
+            self.proxy = proxy;
+            self.relay = None
+        }
+        if self.relay.is_none()
+            && let Some(relay) = relay
+            && let Some(kept) = &self.kept
+            && let Some(identity) = Identity::parse(&kept.key)
+        {
+            let proxies = Arc::new(proxy_for);
+            self.relay =
+                Relay::start(identity, relay.into(), server.port, proxies, notify.clone()).ok()
+        }
+        let relayed = self.relay.as_ref().is_some_and(Relay::is_up);
+        let open = || addresses(server.port, relay.filter(|_| relayed), None);
+        if relayed != s.phones.relayed {
+            s.phones.relayed = relayed;
+            // The code leads to the page of the relay while there is one.
+            if let Some(mut invitation) = Invitation::parse(&s.phones.link) {
+                invitation.addresses = open();
+                s.phones.link = invitation.link()
+            }
+        }
         if !s.phones.adding {
             if self.invited_ns > 0 {
                 server.withdraw_invitation();
@@ -235,36 +263,56 @@ impl PhoneWork {
                 s.phones.link.clear()
             }
         } else if self.invited_ns == 0 || now >= self.invited_ns {
-            match server.invite(addresses(server.port), INVITED) {
+            match server.invite(open(), INVITED) {
                 Ok(invitation) => {
                     s.phones.link = Invitation::link(&invitation);
                     self.invited_ns = now + INVITED.as_nanos() as u64
                 }
                 Err(_) => {
                     s.phones.adding = false;
-                    s.phones.problem = "Could not make a code.".into()
+                    s.phones.problem = t!("Could not make a code.").into()
                 }
             }
         }
     }
 
-    fn listen(&mut self, s: &State, notify: &Notify) -> std::io::Result<Server> {
+    /// Returns what to tell the user when it fails.
+    fn listen(&mut self, s: &mut State, notify: &Notify) -> Result<Server, String> {
+        const UNREADABLE: &str = mark!("phones.json could not be read.");
         if self.kept.is_none() {
-            self.kept = Some(Kept {
-                key: Identity::new()?.text(),
-                port: PORT,
-                phones: vec![],
-            })
+            let kept = match read(&file(s)).map_err(|_| tr(UNREADABLE))? {
+                Some(kept) => kept,
+                None => Kept {
+                    key: Identity::new()
+                        .map_err(|_| t!("Could not make a code."))?
+                        .text(),
+                    port: PORT,
+                    phones: vec![],
+                },
+            };
+            s.phones.list.clone_from(&kept.phones);
+            self.kept = Some(kept)
         }
-        let kept = self.kept.as_mut().ok_or(std::io::ErrorKind::NotFound)?;
-        let identity = Identity::parse(&kept.key).ok_or(std::io::ErrorKind::InvalidData)?;
+        let kept = self.kept.as_mut().ok_or(tr(UNREADABLE))?;
+        let identity = Identity::parse(&kept.key).ok_or(tr(UNREADABLE))?;
         let phones = kept
             .phones
             .iter()
             .filter_map(|p| from_hex(&p.key)?.try_into().ok());
-        let server = Server::start(identity, phones, kept.port, (&PAGE, ICON), notify.clone())?;
-        kept.port = server.port;
-        self.keep(s)?;
+        let server = Server::start(
+            identity,
+            phones,
+            kept.port,
+            (PAGE.as_bytes(), PHONE_ICON),
+            notify.clone(),
+        )
+        .map_err(|_| t!("Another program uses port {port}.", port = kept.port))?;
+        // The port only changes while no phone knows it.
+        if kept.phones.is_empty() {
+            kept.port = server.port;
+            self.keep(s)
+                .map_err(|_| t!("The list of phones could not be saved."))?
+        }
         Ok(server)
     }
 
@@ -287,11 +335,12 @@ impl PhoneWork {
             guest.link.dismiss(&Update::Removed)
         }
         s.phones.online.remove(key);
+        s.phones.folders.retain(|(phone, _)| phone != key);
         self.uploads.remove(key);
         self.revoke(key);
         self.results.retain(|r| r.0 != key);
         if self.keep(s).is_err() {
-            s.notice = "The list of phones could not be saved.".into()
+            s.notice = t!("The list of phones could not be saved.").into()
         }
     }
 
@@ -325,13 +374,13 @@ impl PhoneWork {
                 (phone.name, phone.kind, phone.seen_ms) = (name, kind, s.now_ms);
                 s.phones.list.clone_from(&kept.phones);
                 if self.keep(s).is_err() && paired {
-                    s.notice = "The list of phones could not be saved.".into()
+                    s.notice = t!("The list of phones could not be saved.").into()
                 }
                 let port = self.server.as_ref().map_or(PORT, |server| server.port);
                 link.send(&Update::Welcome {
                     version: VERSION,
                     computer: computer_name(),
-                    addresses: addresses(port),
+                    addresses: addresses(port, None, relay(&s.settings.prefs)),
                 });
                 if version != VERSION {
                     return link.dismiss(&Update::Pong);
@@ -339,6 +388,7 @@ impl PhoneWork {
                 self.catalogue.refresh(s, now, notify);
                 link.send(&Update::Offer((*self.catalogue.offer).clone()));
                 s.phones.online.insert(key.clone());
+                self.uploads.remove(&key);
                 self.guests.push(Guest {
                     link,
                     key,
@@ -405,13 +455,14 @@ impl PhoneWork {
                 }
                 guest.sheet = sheet;
             }
-            Request::Upload { file, data, last } => self
-                .uploads
-                .entry(guest.key.clone())
-                .or_default()
-                .add(file, &data, last),
+            Request::Upload { file, data, last } => {
+                let uploads = self.uploads.entry(guest.key.clone()).or_default();
+                uploads.add(file, &data, last);
+                // A client takes a silent connection for a dead one.
+                guest.link.send(&Update::Pong)
+            }
             Request::Query { id, query } => {
-                let missing = || Found::Nothing("Query unavailable.".into());
+                let missing = || Found::Nothing(t!("Query unavailable.").into());
                 if id.is_empty() || id.len() > MESSAGE {
                     guest.link.send(&Update::Found {
                         id,
@@ -443,7 +494,21 @@ impl PhoneWork {
                             guest.queries.push((id, worker));
                             return;
                         }
-                        Found::Nothing("The file has changed.".into())
+                        Found::Nothing(t!("The file has changed.").into())
+                    }
+                    Query::Texts => Found::Texts(nimbeam_locale::phone_texts()),
+                    Query::Folders(_) if !s.settings.prefs.phones_choose => {
+                        Found::Nothing(tr(actions::OFF).into())
+                    }
+                    Query::Folders(folder) => {
+                        if guest.queries.len() < 32
+                            && let Ok(worker) =
+                                Worker::start(notify, move || folders::list(&folder))
+                        {
+                            guest.queries.push((id, worker));
+                            return;
+                        }
+                        missing()
                     }
                 };
                 self.guests[at].link.send(&Update::Found { id, found })
@@ -530,8 +595,8 @@ impl PhoneWork {
                 let Some(result) = finished(worker) else {
                     return true;
                 };
-                let found =
-                    result.unwrap_or_else(|_| Found::Nothing("Could not read the file.".into()));
+                let found = result
+                    .unwrap_or_else(|_| Found::Nothing(t!("Could not read the file.").into()));
                 guest.link.send(&Update::Found {
                     id: id.clone(),
                     found,
@@ -601,29 +666,19 @@ impl PhoneWork {
     }
 }
 
-fn style() -> String {
-    let colors = |dark| -> HashMap<_, _> {
-        let palette = palette("", dark, &[]);
-        let hex = |value: u32| format!("#{value:08x}");
-        COLOR_NAMES.into_iter().zip(palette.rgba.map(hex)).collect()
-    };
-    serde_json::json!({
-        "light": colors(false),
-        "dark": colors(true),
-        "logos": HashMap::from(PROFILE_LOGOS),
-    })
-    .to_string()
-    .replace("</", "<\\/")
-}
-
 fn file(s: &State) -> String {
     format!("{}/phones.json", s.page.data)
 }
 
-fn read(path: &str) -> Option<Kept> {
-    let kept: Kept = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    Identity::parse(&kept.key)?;
-    Some(kept)
+/// Returns nothing when there is no file.
+fn read(path: &str) -> std::io::Result<Option<Kept>> {
+    let text = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        text => text?,
+    };
+    let kept: Kept = serde_json::from_slice(&text)?;
+    Identity::parse(&kept.key).ok_or(std::io::ErrorKind::InvalidData)?;
+    Ok(Some(kept))
 }
 
 fn host_name() -> String {
@@ -643,14 +698,15 @@ pub fn computer_name() -> String {
     let name = host_name();
     let name = name.split('.').next().unwrap_or_default();
     if name.is_empty() {
-        "Computer".into()
+        t!("Computer").into()
     } else {
         name.into()
     }
 }
 
-/// The addresses under which phones may find this computer, the most likely one first.
-fn addresses(port: u16) -> Vec<String> {
+/// The addresses under which phones may find this computer, the most likely one first. The relay
+/// comes before or after them.
+fn addresses(port: u16, before: Option<&str>, after: Option<&str>) -> Vec<String> {
     let mut found = own_addresses();
     // Choosing a route sends nothing, the address is one for documents.
     let main = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
@@ -679,7 +735,17 @@ fn addresses(port: u16) -> Vec<String> {
     if let Some(name) = name.split('.').next().filter(|name| !name.is_empty()) {
         all.push(format!("{name}.local:{port}"))
     }
+    if let Some(relay) = before {
+        all.insert(0, relay.into())
+    }
+    all.extend(after.map(String::from));
     all
+}
+
+/// The relay that the user wants, their own one or the one of Nimbeam.
+fn relay(p: &nimbeam_core::Prefs) -> Option<&str> {
+    let own = Some(p.relay_address.as_str()).filter(|a| !a.is_empty());
+    p.relay.then(|| own.unwrap_or(RELAY))
 }
 
 /// The addresses of this computer, each with whether a network card has it and not a tunnel or the

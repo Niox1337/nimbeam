@@ -148,7 +148,8 @@ fn an_answer_from_a_phone_reaches_only_the_request_it_was_given_to() {
     assert_eq!(desk.s.stage.stops, [7]);
 
     // A removed phone can no longer answer.
-    desk.s.update(Msg::Phones(PhonesMsg::Remove(0)));
+    desk.s
+        .update(Msg::Phones(PhonesMsg::Remove("phone".into())));
     let action = Action::Answer {
         ask: next.ask,
         seen: next.seen,
@@ -189,6 +190,15 @@ fn a_phone_cannot_enable_bypass_or_start_outside_the_offer() {
     assert!(matches!(d.act("3", start(setup)), Outcome::Refused(_)));
     assert_eq!(d.s.stage.threads.len(), 1);
     assert!(d.s.stage.jobs.is_empty());
+    // The next prompt from the computer runs with the access that the phone has chosen.
+    d.s.stage.threads[0].mode = nimbeam_core::Mode::Bypass;
+    d.s.setup.mode = nimbeam_core::Mode::Bypass;
+    let setup = d.offer.projects[0].setup.clone();
+    assert_eq!(
+        d.act("5", Action::Choose { thread: 7, setup }),
+        Outcome::Done
+    );
+    assert_eq!(d.s.setup.mode, nimbeam_core::Mode::Ask);
     d.s.stage.threads[0].mode = nimbeam_core::Mode::Bypass;
     let send = Action::Send {
         thread: 7,
@@ -197,4 +207,54 @@ fn a_phone_cannot_enable_bypass_or_start_outside_the_offer() {
     };
     assert_eq!(d.act("4", send), Outcome::Done);
     assert_eq!(d.s.stage.jobs[0].mode, nimbeam_core::Mode::Bypass);
+}
+
+#[test]
+fn a_phone_chooses_only_folders_and_agents_of_this_computer() {
+    let mut d = Desk::new();
+    d.s.settings.prefs.phones_choose = true;
+    let host = nimbeam_core::Target::new("ada@host").unwrap();
+    let far = nimbeam_core::remote_folder(&host, "/srv/app");
+    for (i, folder) in ["", "app", "../app", &far].into_iter().enumerate() {
+        let folder = folder.to_owned();
+        let outcome = d.act(&format!("f{i}"), Action::Open { folder });
+        assert!(matches!(outcome, Outcome::Refused(_)));
+    }
+    assert!(d.s.phones.folders.is_empty());
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let open = Action::Open { folder };
+    d.s.settings.prefs.phones_choose = false;
+    assert!(matches!(d.act("off", open.clone()), Outcome::Refused(_)));
+    d.s.settings.prefs.phones_choose = true;
+    assert_eq!(d.act("on", open), Outcome::Done);
+    let agent = nimbeam_core::Agent::Codex;
+    d.s.installed = vec![agent];
+    d.s.settings.turn(agent, false);
+    let member = d.s.settings.members(agent)[0].key();
+    let key = member.to_string();
+    let turn = |agent: &str| Action::Use {
+        agent: agent.into(),
+    };
+    d.s.stage.signed.insert(member, false);
+    assert_eq!(d.act("1", turn(&key)), Outcome::Gone);
+    d.s.stage.signed.remove(&member);
+    assert_eq!(d.act("2", turn(&key)), Outcome::Done);
+    assert!(d.s.settings.uses(agent) && d.s.save_settings);
+}
+
+#[test]
+#[ignore = "writes the page that the relay serves"]
+fn relay_page() {
+    let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/../../relay/dist");
+    std::fs::create_dir_all(dist).unwrap();
+    std::fs::write(
+        format!("{dist}/index.html"),
+        nimbeam_style::phone_page(true),
+    )
+    .unwrap();
+    for name in ["icon.png", "apple-touch-icon.png", "favicon.ico"] {
+        std::fs::write(format!("{dist}/{name}"), nimbeam_style::PHONE_ICON).unwrap()
+    }
+    let headers = "/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n";
+    std::fs::write(format!("{dist}/_headers"), headers).unwrap()
 }

@@ -1,5 +1,5 @@
 use super::{
-    blocks::{bubble, piece, plain_block},
+    blocks::{bubble, piece, plain_block, step_words},
     card, changes,
     parts::*,
     task,
@@ -10,6 +10,7 @@ use crate::{
 };
 use cpui::{Align, Font, IconName, Ui};
 use nimbeam_link::{Block, Changes, Kind, Mode};
+use nimbeam_locale::{t, tr};
 use nimbeam_style::palettes::*;
 
 pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
@@ -43,7 +44,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             .rounded(GAP)
             .items_stretch()
             .children(|ui| {
-                for (name, on) in [("Chat", !diff), ("Changes", diff)] {
+                for (name, on) in [(t!("Chat"), !diff), (t!("Changes"), diff)] {
                     ui.row()
                         .w_fill()
                         .min_h(CHIP - UNIT)
@@ -63,7 +64,8 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                                 .left(0)
                                 .right(0)
                                 .children(|ui| {
-                                    described(ui, name, if on { "Selected" } else { "" }).clicked()
+                                    described(ui, name, if on { t!("Selected") } else { "" })
+                                        .clicked()
                                 })
                                 && !on
                             {
@@ -79,7 +81,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
         s.subscribe();
     }
     if let Some(text) = s.mismatch {
-        centre(ui, l, text);
+        centre(ui, l, tr(text));
         return None;
     }
     if s.open.as_ref()?.changes.is_some() {
@@ -115,22 +117,26 @@ fn summary(blocks: &[Block]) -> String {
         counts[kind] += 1;
     }
     let mut parts = Vec::new();
-    let names = [
-        ("read ", "file"),
-        ("edited ", "file"),
-        ("ran ", "command"),
-        ("searched ", "time"),
-        ("", "other step"),
-    ];
-    for (n, (verb, unit)) in counts.into_iter().zip(names) {
-        if n > 0 {
-            let plural = if n == 1 { "" } else { "s" };
-            parts.push(format!("{verb}{n} {unit}{plural}"));
-        }
+    for (kind, n) in counts.into_iter().enumerate() {
+        let part: String = match (kind, n) {
+            (_, 0) => continue,
+            (0, 1) => t!("read 1 file").into(),
+            (0, _) => t!("read {n} files", n),
+            (1, 1) => t!("edited 1 file").into(),
+            (1, _) => t!("edited {n} files", n),
+            (2, 1) => t!("ran 1 command").into(),
+            (2, _) => t!("ran {n} commands", n),
+            (3, 1) => t!("searched 1 time").into(),
+            (3, _) => t!("searched {n} times", n),
+            (_, 1) => t!("1 other step").into(),
+            _ => t!("{n} other steps", n),
+        };
+        parts.push(part)
     }
     let mut line = parts.join(", ");
-    if let Some(first) = line.get_mut(..1) {
-        first.make_ascii_uppercase()
+    if let Some(first) = line.chars().next() {
+        let upper = first.to_uppercase().to_string();
+        line.replace_range(..first.len_utf8(), &upper)
     }
     line
 }
@@ -145,15 +151,16 @@ fn step(
 ) -> bool {
     let fault = !group && failed > 0;
     let tone = if fault { FAULT } else { SOFT };
+    let text = &step_words(text);
     let state = if running {
-        "Running, "
+        format!("{}, ", t!("Running"))
     } else if fault {
-        "Failed, "
+        format!("{}, ", t!("Failed"))
     } else {
-        ""
+        String::new()
     };
     let suffix = if group && !running && failed > 0 {
-        format!(" · {failed} failed")
+        format!(" · {}", t!("{count} failed", count = failed))
     } else {
         String::new()
     };
@@ -210,13 +217,13 @@ fn step(
 fn conversation(ui: &mut Ui<'_>, l: &Look, s: &mut Session) -> Option<Ask> {
     let o = s.open.as_mut()?;
     if !o.loaded {
-        centre(ui, l, "Loading…");
+        centre(ui, l, t!("Loading…"));
         return None;
     }
     let first = usize::from(o.more);
     let count = first + o.pieces.len() + o.queue.len();
     if count == 0 {
-        centre(ui, l, "No messages");
+        centre(ui, l, t!("No messages"));
         return None;
     }
     let (mut link, mut earlier, mut unfold, mut panel) = (None, false, None, None);
@@ -270,7 +277,7 @@ fn conversation(ui: &mut Ui<'_>, l: &Look, s: &mut Session) -> Option<Ask> {
                         .children(|_| {});
                 }
                 let Some(i) = index else {
-                    earlier = button(ui, "Earlier", false, !o.earlier).clicked();
+                    earlier = button(ui, t!("Earlier"), false, !o.earlier).clicked();
                     return;
                 };
                 let Some(part) = part else {
@@ -359,7 +366,7 @@ fn conversation(ui: &mut Ui<'_>, l: &Look, s: &mut Session) -> Option<Ask> {
             .bottom(GAP)
             .rounded(TOUCH / 2.)
             .bg(l.color(MIST))
-            .children(|ui| icon_button(ui, l, IconName::ArrowDown, "To the end", INK));
+            .children(|ui| icon_button(ui, l, IconName::ArrowDown, t!("To the end"), INK));
         if down.clicked() {
             ui.scroll_to_end(&list)
         }
@@ -425,7 +432,7 @@ fn end(ui: &mut Ui<'_>, l: &Look, draft: &Draft, run: &str, sending: bool) -> En
                 let square = ui.row().size(9, 9).rounded(2);
                 square.bg(l.color(INK)).children(|_| {});
             });
-            let stop = press(ui, "Stop").clicked();
+            let stop = press(ui, t!("Stop")).clicked();
             return if stop { End::Stop } else { End::None };
         }
         let (ground, sign) = if typed {
@@ -438,7 +445,7 @@ fn end(ui: &mut Ui<'_>, l: &Look, draft: &Draft, run: &str, sending: bool) -> En
             let icon = ui.icon(IconName::ArrowUp).size(ICON);
             icon.text_color(l.color(sign));
         });
-        if press(ui, "Send message").clicked() && typed {
+        if press(ui, t!("Send message")).clicked() && typed {
             End::Send
         } else {
             End::None
@@ -496,8 +503,8 @@ fn write(
                                 ui.textarea(&mut draft.text)
                                     .multiline(1)
                                     .max_rows(rows)
-                                    .placeholder("Message")
-                                    .aria_label("Message")
+                                    .placeholder(t!("Message"))
+                                    .aria_label(t!("Message"))
                                     .w_fill()
                                     .unframed()
                                     .response()
@@ -545,7 +552,8 @@ fn write(
                         ui.flow().w_fill().px(GAP).gap(SMALL).children(&mut chips)
                     }
                     ui.row().w_fill().items_center().gap(UNIT).children(|ui| {
-                        if photos && icon_button(ui, l, IconName::Plus, "Photos", INK).clicked() {
+                        if photos && icon_button(ui, l, IconName::Plus, t!("Photos"), INK).clicked()
+                        {
                             ask = Some(Ask::Photos)
                         }
                         if !wide {
@@ -555,7 +563,7 @@ fn write(
                         if let Some(pct) = o.context {
                             ui.column()
                                 .w(bar)
-                                .children(|ui| meter(ui, l, pct, SOFT, "Context"));
+                                .children(|ui| meter(ui, l, pct, SOFT, t!("Context")));
                         }
                         pressed = end(ui, l, draft, run, sending)
                     })

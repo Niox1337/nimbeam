@@ -1,9 +1,11 @@
 //! What an app knows of the computer it controls, and what became of the actions it has sent.
 
 use crate::{
-    Action, Agent, Block, Card, Changes, ClientEvent, Filled, Found, Kind, Mode, Named, Offer,
-    Outcome, Query, Reply, Request, Row, Setup, Sheet, Update, VERSION, Waiting, random, to_hex,
+    Action, Agent, Block, Card, Change, Changes, ClientEvent, Filled, Found, Kind, Mode, Named,
+    Offer, Outcome, Query, Reply, Request, Row, Setup, Sheet, Update, VERSION, Waiting, random,
+    to_hex,
 };
+use nimbeam_locale::{mark, t};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -16,6 +18,8 @@ const NOTE: Duration = Duration::from_secs(5);
 pub const AWAY: Duration = Duration::from_secs(6);
 /// The blocks that a thread opens with.
 const ROWS: usize = 120;
+/// How long the folders of the computer may take without a word about it.
+const SLOW: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Line {
@@ -129,7 +133,10 @@ pub enum Panel {
     Discard(String, String, String),
     Commit(String),
     Project,
+    Folders,
     Agent,
+    /// The agents of the computer that are not in use.
+    Spare,
     Model,
     Access,
     Workflow,
@@ -143,6 +150,8 @@ pub struct Session {
     pub lost: Option<Duration>,
     pub mismatch: Option<&'static str>,
     pub addresses: Option<Vec<String>>,
+    /// The texts of the language of the computer, once they were asked for.
+    pub texts: Option<std::collections::BTreeMap<String, String>>,
     pub rows: Vec<Row>,
     pub leaving: Vec<(Duration, usize, Row)>,
     pub listed: bool,
@@ -159,14 +168,28 @@ pub struct Session {
     pub new: bool,
     pub task: Task,
     pub choices: HashMap<String, Task>,
+    /// The folder that new tasks use as soon as the computer offers it.
+    wished: Option<String>,
     pub panel: Option<Panel>,
     pub input: String,
+    /// The text that the panel has without an edit.
+    start: String,
     pub editing: Setup,
     pub excluded: HashSet<String>,
     pub found: Option<Found>,
+    /// Since when the panel shows that an answer is on its way.
+    waits: Option<Duration>,
     queries: HashMap<String, Query>,
     pub pending: Option<String>,
     edits: HashMap<(Option<u64>, Panel), String>,
+}
+
+/// The panel under which a text is kept. A commit message outlives the mark of its changes.
+fn kept(panel: Panel) -> Panel {
+    match panel {
+        Panel::Commit(_) => Panel::Commit(String::new()),
+        other => other,
+    }
 }
 
 impl Session {
@@ -185,11 +208,11 @@ impl Session {
     pub fn away(&self, now: Duration) -> (&'static str, Option<Duration>) {
         let end = self.lost.unwrap_or_default() + AWAY;
         if self.line != Line::Down {
-            ("Connecting…", None)
+            (t!("Connecting…"), None)
         } else if now >= end {
-            ("No connection", None)
+            (t!("No connection"), None)
         } else {
-            ("Connecting…", Some(end - now))
+            (t!("Connecting…"), Some(end - now))
         }
     }
     pub fn up(&self) -> bool {
@@ -198,7 +221,7 @@ impl Session {
     pub fn show(&mut self, thread: Option<u64>) {
         self.close();
         self.new = false;
-        self.queries.clear();
+        self.queries.retain(|_, q| *q == Query::Texts);
         self.leaving.clear();
         self.open = thread.map(|thread| Open {
             thread,
@@ -249,34 +272,38 @@ impl Session {
                 panel,
                 Panel::Edit(_) | Panel::Remark(_) | Panel::Commit(_) | Panel::Rename
             )
+            && self.input != self.start
         {
-            self.edits
-                .insert((self.thread(), panel), std::mem::take(&mut self.input));
+            self.edits.insert(
+                (self.thread(), kept(panel)),
+                std::mem::take(&mut self.input),
+            );
         }
         self.input.clear();
         self.found = None;
         self.pending = None;
-        self.queries.retain(|_, q| matches!(q, Query::File { .. }));
+        self.queries.retain(|_, q| stays(q));
     }
     pub fn present(&mut self, panel: Panel) {
         self.close();
+        self.start = match &panel {
+            Panel::Rename => self
+                .thread()
+                .and_then(|t| self.row(t))
+                .map(|r| r.title.clone())
+                .unwrap_or_default(),
+            Panel::Edit(ticket) => self
+                .open
+                .as_ref()
+                .and_then(|o| o.queue.iter().find(|w| w.ticket == *ticket))
+                .map(|w| w.text.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         self.input = self
             .edits
-            .remove(&(self.thread(), panel.clone()))
-            .unwrap_or_else(|| match &panel {
-                Panel::Rename => self
-                    .thread()
-                    .and_then(|t| self.row(t))
-                    .map(|r| r.title.clone())
-                    .unwrap_or_default(),
-                Panel::Edit(ticket) => self
-                    .open
-                    .as_ref()
-                    .and_then(|o| o.queue.iter().find(|w| w.ticket == *ticket))
-                    .map(|w| w.text.clone())
-                    .unwrap_or_default(),
-                _ => String::new(),
-            });
+            .remove(&(self.thread(), kept(panel.clone())))
+            .unwrap_or_else(|| self.start.clone());
         match panel {
             Panel::Agent | Panel::Model | Panel::Access => {
                 self.editing = self
@@ -291,6 +318,7 @@ impl Session {
                     self.query(Query::Step { thread, step })
                 }
             }
+            Panel::Folders => self.query(Query::Folders(String::new())),
             _ => {}
         }
         self.panel = Some(panel)
@@ -299,15 +327,32 @@ impl Session {
         if !self.up() {
             return;
         }
-        if !matches!(query, Query::File { .. }) {
-            self.queries.retain(|_, q| matches!(q, Query::File { .. }));
+        if !stays(&query) {
+            self.queries.retain(|_, q| stays(q));
             self.found = None;
+            self.waits = None
         }
         let Ok(id) = random::<12>().map(|v| to_hex(&v)) else {
             return;
         };
         self.queries.insert(id.clone(), query.clone());
         self.out.push(Request::Query { id, query })
+    }
+    /// The folders that were asked for, or what to say in their place and how long that holds.
+    pub fn folders(&mut self, now: Duration) -> Result<&crate::Folders, (&str, Option<Duration>)> {
+        if !self.up() {
+            return Err((t!("No connection"), None));
+        }
+        let end = *self.waits.get_or_insert(now) + SLOW;
+        match &self.found {
+            Some(Found::Folders(folders)) => Ok(folders),
+            Some(Found::Nothing(reason)) => Err((reason, None)),
+            _ if now < end => Err((t!("Loading…"), Some(end - now))),
+            _ => Err((
+                t!("No answer yet. The computer may ask for permission."),
+                None,
+            )),
+        }
     }
     pub fn toggle_file(&mut self, path: String) {
         let Some(o) = &mut self.open else { return };
@@ -407,7 +452,7 @@ impl Session {
             }
         };
         for photo in &d.photos {
-            let mut chunks = photo.bytes.chunks(384 * 1024).peekable();
+            let mut chunks = photo.bytes.chunks(96 * 1024).peekable();
             while let Some(bytes) = chunks.next() {
                 self.out.push(Request::Upload {
                     file: photo.file.clone(),
@@ -460,6 +505,9 @@ impl Session {
                     self.watch()
                 }
                 self.subscribe();
+                if self.panel == Some(Panel::Folders) {
+                    self.query(Query::Folders(String::new()))
+                }
             }
             ClientEvent::Lost => {
                 self.line = Line::Down;
@@ -496,8 +544,8 @@ impl Session {
                 self.addresses = Some(addresses);
                 let mismatch = self.mismatch.is_some();
                 self.mismatch = match version.cmp(&VERSION) {
-                    std::cmp::Ordering::Less => Some("Update Nimbeam on the computer"),
-                    std::cmp::Ordering::Greater => Some("Update this app"),
+                    std::cmp::Ordering::Less => Some(mark!("Update Nimbeam on the computer")),
+                    std::cmp::Ordering::Greater => Some(mark!("Update this app")),
                     _ => None,
                 };
                 if mismatch && self.up() {
@@ -521,7 +569,10 @@ impl Session {
                 self.listed = true;
                 self.retire()
             }
-            Update::Offer(o) => self.offer = o,
+            Update::Offer(o) => {
+                self.offer = o;
+                self.settle()
+            }
             Update::Usage { meters } => self.meters = meters,
             Update::Changes(changes) => {
                 if let Some(o) = &mut self.open
@@ -542,6 +593,11 @@ impl Session {
                         && o.changes.as_ref().is_some_and(|c| c.seen == seen)
                     {
                         o.files.insert(path, found);
+                    }
+                }
+                Some(Query::Texts) => {
+                    if let Found::Texts(texts) = found {
+                        self.texts = Some(texts)
                     }
                 }
                 Some(_) => self.found = Some(found),
@@ -596,7 +652,7 @@ impl Session {
                     if self.answering(&gone.ask).is_some() {
                         self.open.as_mut().unwrap().leaving = Some((now, gone));
                     } else if self.note.as_ref().is_none_or(|n| n.until <= now) {
-                        self.tell("Already answered or withdrawn", false, now)
+                        self.tell(t!("Already answered or withdrawn"), false, now)
                     }
                 }
                 self.retire()
@@ -604,7 +660,7 @@ impl Session {
             Update::Missing { thread } => {
                 if self.thread() == Some(thread) {
                     self.show(None);
-                    self.tell("This thread is no longer there", false, now)
+                    self.tell(t!("This thread is no longer there"), false, now)
                 }
             }
             Update::Result { id, outcome } => self.result(&id, outcome, now),
@@ -625,14 +681,51 @@ impl Session {
         }
         self.new = true
     }
-    pub fn select(&mut self, folder: String) {
-        if let Some(p) = self.offer.projects.iter().find(|p| p.folder == folder) {
-            self.task = self.choices.get(&folder).cloned().unwrap_or_else(|| Task {
-                setup: p.setup.clone(),
-                copy: false,
-            });
-            self.task.copy &= p.copies
+    /// Moves the new task to the wished folder, or away from an agent that is gone.
+    fn settle(&mut self) {
+        let projects = &self.offer.projects;
+        let wished = self
+            .wished
+            .take_if(|f| projects.iter().any(|p| p.folder == *f));
+        let setup = &self.task.setup;
+        if let Some(folder) = wished {
+            self.select(folder)
+        } else if setup.folder.is_empty() && self.new {
+            self.start()
+        } else if !self.offer.agents.iter().any(|a| a.id == setup.agent) {
+            self.select(setup.folder.clone())
         }
+    }
+    pub fn select(&mut self, folder: String) {
+        let Offer {
+            projects, agents, ..
+        } = &self.offer;
+        let Some(p) = projects.iter().find(|p| p.folder == folder) else {
+            return;
+        };
+        let known = self.choices.get(&folder);
+        let mut task = known
+            .filter(|t| !t.setup.agent.is_empty())
+            .cloned()
+            .unwrap_or_else(|| Task {
+                setup: p.setup.clone(),
+                copy: known.is_some_and(|t| t.copy),
+            });
+        let setup = &mut task.setup;
+        if !agents.iter().any(|a| a.id == setup.agent)
+            && let Some(agent) = agents.iter().find(|a| a.id == p.setup.agent)
+        {
+            setup.agent.clone_from(&p.setup.agent);
+            setup.model.clone_from(&p.setup.model);
+            setup.effort.clone_from(&p.setup.effort);
+            if !agent.modes.contains(&setup.mode)
+                && let Some(mode) = agent.modes.iter().find(|m| **m != Mode::Bypass)
+            {
+                setup.mode = *mode
+            }
+        }
+        task.copy &= p.copies;
+        self.task = task
     }
     fn retire(&mut self) {
         let cards = self
@@ -658,15 +751,15 @@ impl Session {
             Outcome::Done | Outcome::Opened(_) => None,
             Outcome::Gone => Some(
                 match sent.action {
-                    Action::Stop { .. } => "The run was already over",
-                    Action::Answer { .. } => "Already answered or withdrawn",
-                    _ => "No longer available",
+                    Action::Stop { .. } => t!("The run was already over"),
+                    Action::Answer { .. } => t!("Already answered or withdrawn"),
+                    _ => t!("No longer available"),
                 }
                 .to_owned(),
             ),
-            Outcome::Changed => Some("This has changed. Check it again".into()),
+            Outcome::Changed => Some(t!("This has changed. Check it again").into()),
             Outcome::Refused(ref why) => Some(why.clone()),
-            Outcome::Unknown => Some("No record of this action. Check the thread first".into()),
+            Outcome::Unknown => Some(t!("No record of this action. Check the thread first").into()),
         };
         if let Some(text) = problem {
             return self.tell(text, false, now);
@@ -675,14 +768,19 @@ impl Session {
             self.panel = None;
             self.input.clear()
         }
+        let here = match &sent.action {
+            Action::Start { .. } => self.new,
+            Action::Fork { thread } => self.thread() == Some(*thread),
+            _ => false,
+        };
         match &sent.action {
             Action::Answer { .. } => {
                 sent.way = Way::Done;
                 self.acts.push(sent);
                 self.retire();
-                self.tell("Received", true, now)
+                self.tell(t!("Received"), true, now)
             }
-            Action::Stop { .. } => self.tell("Stopped", true, now),
+            Action::Stop { .. } => self.tell(t!("Stopped"), true, now),
             Action::Send { text, files, .. } | Action::Start { text, files, .. } if sent.prompt => {
                 let thread = match sent.action {
                     Action::Send { thread, .. } => Some(thread),
@@ -695,10 +793,36 @@ impl Session {
                     d.photos.retain(|p| !files.contains(&p.file))
                 }
             }
+            Action::Commit {
+                thread,
+                message: text,
+                ..
+            }
+            | Action::Rename {
+                thread,
+                title: text,
+            }
+            | Action::Queue {
+                thread,
+                change: Change::Text(text),
+                ..
+            } => {
+                let panel = match &sent.action {
+                    Action::Rename { .. } => Panel::Rename,
+                    Action::Queue { ticket, .. } => Panel::Edit(*ticket),
+                    _ => Panel::Commit(String::new()),
+                };
+                let key = (Some(*thread), panel);
+                self.edits.retain(|k, edit| *k != key || edit != text)
+            }
             Action::Archive { thread } if self.thread() == Some(*thread) => self.show(None),
+            Action::Open { folder } => {
+                self.wished = Some(folder.clone());
+                self.settle()
+            }
             _ => {}
         }
-        if let Outcome::Opened(thread) = outcome {
+        if here && let Outcome::Opened(thread) = outcome {
             self.show(Some(thread))
         }
     }
@@ -711,6 +835,11 @@ pub fn levels<'a>(agent: &'a Agent, setup: &Setup) -> &'a [Named] {
         .iter()
         .find(|m| m.id == setup.model && !m.efforts.is_empty())
         .map_or(&agent.efforts, |m| &m.efforts)
+}
+
+/// Whether a question goes on when the page changes.
+fn stays(query: &Query) -> bool {
+    matches!(query, Query::File { .. } | Query::Texts)
 }
 
 /// The logo and the name of what a setup runs with.
@@ -875,6 +1004,87 @@ mod tests {
     }
 
     #[test]
+    fn a_task_keeps_its_access_and_copy_when_its_agent_goes() {
+        let agent = |id: &str| Agent {
+            id: id.into(),
+            modes: vec![Mode::ReadOnly, Mode::Ask, Mode::Auto],
+            ..Agent::default()
+        };
+        let offer = |id: &str| {
+            let setup = Setup {
+                folder: "/app".into(),
+                agent: id.into(),
+                mode: Mode::Auto,
+                ..Setup::default()
+            };
+            Offer {
+                projects: vec![crate::Project {
+                    folder: "/app".into(),
+                    copies: true,
+                    setup,
+                    ..Default::default()
+                }],
+                agents: vec![agent(id)],
+                ..Offer::default()
+            }
+        };
+        let mut s = Session::default();
+        let hear = |s: &mut Session, id: &str| {
+            s.hear(
+                ClientEvent::Update(Box::new(Update::Offer(offer(id)))),
+                at(0),
+            )
+        };
+        hear(&mut s, "a");
+        s.start();
+        s.task.setup.mode = Mode::ReadOnly;
+        s.task.copy = true;
+        s.choices.insert("/app".into(), s.task.clone());
+        hear(&mut s, "b");
+        assert_eq!(
+            (&*s.task.setup.agent, s.task.setup.mode),
+            ("b", Mode::ReadOnly)
+        );
+        assert!(s.task.copy);
+    }
+
+    #[test]
+    fn a_title_left_alone_does_not_come_back_over_a_newer_one() {
+        let mut s = Session::default();
+        s.show(Some(7));
+        let title = |s: &mut Session, title: &str| {
+            s.rows = vec![Row {
+                id: 7,
+                title: title.into(),
+                ..Row::default()
+            }]
+        };
+        title(&mut s, "Old");
+        s.present(Panel::Rename);
+        s.close();
+        title(&mut s, "New");
+        s.present(Panel::Rename);
+        assert_eq!(s.input, "New");
+        s.input = "Typed".into();
+        s.present(Panel::Rename);
+        s.close();
+        s.present(Panel::Rename);
+        assert_eq!(s.input, "Typed");
+
+        // The panel closes with the connection, before the result of the new title.
+        s.hear(ClientEvent::Connected, at(0));
+        s.act(Action::Rename {
+            thread: 7,
+            title: "Typed".into(),
+        });
+        let id = s.acts[0].id.clone();
+        s.hear(ClientEvent::Lost, at(1));
+        s.hear(result(&id, Outcome::Done), at(2));
+        s.present(Panel::Rename);
+        assert_eq!(s.input, "New");
+    }
+
+    #[test]
     fn uploads_precede_start_and_a_lost_result_does_not_repeat_it() {
         let mut s = Session {
             new: true,
@@ -885,7 +1095,7 @@ mod tests {
         draft.text = "Read this".into();
         draft.photos.push(Photo {
             file: String::new(),
-            bytes: vec![0xff; 384 * 1024 + 1],
+            bytes: vec![0xff; 96 * 1024 + 1],
             preview: None,
         });
         s.out.clear();
@@ -909,7 +1119,7 @@ mod tests {
         else {
             panic!("Upload order")
         };
-        assert_eq!(first.len(), 512 * 1024);
+        assert_eq!(first.len(), 128 * 1024);
         assert_eq!(last, "/w==");
         assert!(one == two && files == std::slice::from_ref(one));
         let id = id.clone();

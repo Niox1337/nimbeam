@@ -96,6 +96,7 @@ fn offer() -> Offer {
         ..Setup::default()
     };
     Offer {
+        language: String::new(),
         projects: vec![Project {
             folder: setup.folder.clone(),
             name: "parser".into(),
@@ -131,6 +132,12 @@ fn offer() -> Offer {
             },
         ],
         workflows: vec!["Build and review".into()],
+        spare: Some(vec![nimbeam_link::Agent {
+            id: "3".into(),
+            name: "OpenCode".into(),
+            logo: "OpenCode".into(),
+            ..Default::default()
+        }]),
     }
 }
 
@@ -302,6 +309,35 @@ fn the_pages_of_another_computer_fit() {
         s.update(Msg::Remotes(RemotesMsg::Open("a".into(), None)));
         idle(&mut s);
         check("new", s);
+
+        for name in ["folders", "spare", "project", "first"] {
+            let mut s = remote_sample(theme);
+            s.update(Msg::Remotes(RemotesMsg::Open("a".into(), None)));
+            idle(&mut s);
+            let session = &mut s.remotes.list[0].session;
+            match name {
+                "folders" => {
+                    session.present(Panel::Folders);
+                    let folder = |name: &str| Named {
+                        id: format!("/srv/{name}"),
+                        name: name.into(),
+                    };
+                    session.found = Some(nimbeam_link::Found::Folders(nimbeam_link::Folders {
+                        path: "/srv/teams/compilers/projects".into(),
+                        up: Some("/srv".into()),
+                        list: ["cache", "lexer", "parser", "website"].map(folder).into(),
+                    }))
+                }
+                "spare" => session.present(Panel::Spare),
+                "project" => session.present(Panel::Project),
+                _ => {
+                    session.offer.projects.clear();
+                    session.offer.agents.clear();
+                    session.task = Default::default()
+                }
+            }
+            check(name, s)
+        }
 
         let mut s = remote_sample(theme);
         idle(&mut s);

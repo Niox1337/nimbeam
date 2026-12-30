@@ -25,7 +25,7 @@ impl Search {
             id: self.id.clone(),
             found,
         };
-        let failed = || answer(Found::Nothing("Search stopped.".into()));
+        let failed = || answer(Found::Nothing(t!("Search stopped.").into()));
         if let Some(worker) = &self.worker {
             let Ok(hits) = finished(worker)? else {
                 return Some(failed());

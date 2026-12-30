@@ -4,7 +4,8 @@ use crate::{
     view::{self, Look},
 };
 use cpui::{App, Key, Ui};
-use nimbeam_link::{Identity, Invitation, Known, Phone, Target, from_hex, to_hex};
+use nimbeam_link::{Identity, Invitation, Known, Offer, Phone, Query, Target, from_hex, to_hex};
+use nimbeam_locale::t;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -63,6 +64,9 @@ pub struct Remote {
     front: bool,
     deep: bool,
     started: bool,
+    /// The name of the language in use, and of the one whose texts were asked for.
+    language: String,
+    asked: String,
     #[cfg(test)]
     pub now: std::time::Duration,
 }
@@ -90,6 +94,8 @@ impl Remote {
             front: false,
             deep: false,
             started: false,
+            language: String::new(),
+            asked: String::new(),
             #[cfg(test)]
             now: std::time::Duration::ZERO,
         }
@@ -156,13 +162,13 @@ impl Remote {
             secret: None,
         });
         if !target.is_some_and(|target| self.connect(ui, &key, target)) {
-            self.problem = "The connection could not be started.".into()
+            self.problem = t!("The connection could not be started.").into()
         }
     }
 
     fn pair(&mut self, ui: &Ui<'_>, invitation: Invitation) {
         let Ok(identity) = Identity::new() else {
-            self.problem = "The connection could not be started.".into();
+            self.problem = t!("The connection could not be started.").into();
             return;
         };
         let key = identity.text();
@@ -176,7 +182,7 @@ impl Remote {
         });
         if !self.connect(ui, &key, invitation.into()) {
             self.pairing = None;
-            self.problem = "The connection could not be started.".into();
+            self.problem = t!("The connection could not be started.").into();
             self.resume(ui)
         }
     }
@@ -184,7 +190,10 @@ impl Remote {
     fn pause(&mut self) {
         self.phone = None;
         let mut s = std::mem::take(&mut self.session);
-        if let Some(k) = self.kept.first() {
+        // During a pairing the session of the computer is already put away.
+        if self.pairing.take().is_none()
+            && let Some(k) = self.kept.first()
+        {
             s.hear(nimbeam_link::ClientEvent::Lost, std::time::Duration::ZERO);
             s.rows.clear();
             s.open = None;
@@ -199,7 +208,7 @@ impl Remote {
     fn remember(&mut self) {
         let data = serde_json::to_vec(&self.kept).unwrap_or_default();
         if self.save(&self.file, data).is_err() {
-            self.problem = "Could not save the computers".into()
+            self.problem = t!("Could not save the computers").into()
         }
     }
 
@@ -260,21 +269,23 @@ impl Remote {
         if let Some(parted) = self.session.parted.take() {
             if self.pairing.take().is_some() {
                 self.problem =
-                    "This code is no longer valid. Make a new one on the computer.".into();
+                    t!("This code is no longer valid. Make a new one on the computer.").into();
                 return self.resume(ui);
             }
             if parted == Parted::Removed {
                 if let Some(k) = self.kept.first() {
                     self.forget(ui, &k.computer.clone())
                 }
-                self.problem = "This phone was removed on the computer.".into()
+                self.problem = t!("This phone was removed on the computer.").into()
             }
         }
         if let Some(new) = self.session.addresses.take() {
             let paired = self.pairing.is_some();
             if let Some(kept) = self.pairing.take() {
                 self.kept.retain(|c| c.computer != kept.computer);
-                self.paused.remove(&kept.computer);
+                if let Some(old) = self.paused.remove(&kept.computer) {
+                    self.session.drafts = old.drafts
+                }
                 self.kept.insert(0, kept);
                 self.adding = false;
                 self.link.clear()
@@ -293,11 +304,42 @@ impl Remote {
         }
     }
 
+    fn speak(&mut self, name: String, texts: &BTreeMap<String, String>) {
+        let id = name.split(' ').next().unwrap_or_default();
+        nimbeam_locale::set(id, texts.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        self.language = name
+    }
+
+    /// Takes over the language of the computer.
+    fn follow_language(&mut self, ui: &Ui<'_>) {
+        if self.session.offer == Offer::default() {
+            return;
+        }
+        if let Some(texts) = self.session.texts.take() {
+            let name = self.asked.clone();
+            let data = serde_json::to_vec(&(&name, &texts)).unwrap_or_default();
+            let _ = self.save(&self.file.with_file_name("language.json"), data);
+            self.speak(name, &texts);
+            ui.waker().wake()
+        }
+        let wanted = &self.session.offer.language;
+        if !self.session.up() || *wanted == self.language {
+            self.asked.clear()
+        } else if wanted.is_empty() {
+            self.asked.clear();
+            self.session.texts = Some(BTreeMap::new());
+            ui.waker().wake()
+        } else if self.asked != *wanted {
+            self.asked.clone_from(wanted);
+            self.session.query(Query::Texts)
+        }
+    }
+
     pub fn ask(&mut self, ui: &Ui<'_>, ask: Ask) {
         match ask {
             Ask::Pair(link) => match Invitation::parse(&link) {
                 Some(invitation) => self.pair(ui, invitation),
-                None => self.problem = "This is not a link from Nimbeam.".into(),
+                None => self.problem = t!("This is not a link from Nimbeam.").into(),
             },
             Ask::Accept => {
                 if let Some(invitation) = self.offer.take() {
@@ -356,6 +398,12 @@ impl App for Remote {
                 })
                 .unwrap_or_default();
             self.read_drafts();
+            let kept = fs::read(self.file.with_file_name("language.json"));
+            if let Ok((name, texts)) = serde_json::from_slice(&kept.unwrap_or_default()) {
+                self.speak(name, &texts)
+            } else if nimbeam_locale::system_language(&cpui::preferred_languages()) == "zh-Hans" {
+                self.speak("zh-Hans".into(), &nimbeam_locale::chinese_for_phones())
+            }
             self.resume(ui)
         }
         #[cfg(test)]
@@ -406,10 +454,11 @@ impl App for Remote {
                 self.session.close();
                 ui.close_dialog("sheet");
             } else {
-                self.problem = "This is not a link from Nimbeam.".into()
+                self.problem = t!("This is not a link from Nimbeam.").into()
             }
         }
         self.listen(ui);
+        self.follow_language(ui);
         if self.paired() && !self.adding && self.offer.is_none() && !self.problem.is_empty() {
             self.session
                 .tell(std::mem::take(&mut self.problem), false, ui.elapsed());
@@ -430,7 +479,7 @@ impl App for Remote {
                             preview: Some(preview),
                         });
                     } else {
-                        self.problem = "Could not read the photo".into()
+                        self.problem = t!("Could not read the photo").into()
                     }
                 }
             }

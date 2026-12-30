@@ -1,29 +1,30 @@
 use super::{
     parts::*,
-    sheets::{option, tick},
+    sheets::{menu_item, option, tick},
 };
 use crate::{
     app::{Ask, Remote},
     session::{Panel, Session, levels, model},
 };
 use cpui::{IconName, Sizing, Ui};
-use nimbeam_link::{Action, Mode, Offer, Setup};
+use nimbeam_link::{Action, Mode, Offer, Query, Setup};
+use nimbeam_locale::t;
 use nimbeam_style::palettes::*;
 
 pub fn mode(mode: Mode) -> &'static str {
     match mode {
-        Mode::ReadOnly => "Read only",
-        Mode::Ask => "Ask",
-        Mode::Auto => "Auto",
-        Mode::Bypass => "Bypass",
+        Mode::ReadOnly => t!("Read only"),
+        Mode::Ask => t!("Ask"),
+        Mode::Auto => t!("Auto"),
+        Mode::Bypass => t!("Bypass"),
     }
 }
 fn description(mode: Mode) -> &'static str {
     match mode {
-        Mode::ReadOnly => "Read files without making changes",
-        Mode::Ask => "Ask before actions that need approval",
-        Mode::Auto => "Approve routine actions automatically",
-        Mode::Bypass => "Runs without approval",
+        Mode::ReadOnly => t!("Read files without making changes"),
+        Mode::Ask => t!("Ask before actions that need approval"),
+        Mode::Auto => t!("Approve routine actions automatically"),
+        Mode::Bypass => t!("Runs without approval"),
     }
 }
 fn setting(
@@ -94,13 +95,26 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
         .rounded(ROUND)
         .bg(l.color(MIST))
         .children(|ui| {
-            let name = project.map_or("Choose", |p| &p.name);
-            if setting(ui, l, "Project", name, IconName::Folder, SOFT, None) {
-                panel = Some(Panel::Project)
+            let name = project.map_or(t!("Choose"), |p| &p.name);
+            if setting(ui, l, t!("Project"), name, IconName::Folder, SOFT, None) {
+                panel = Some(if s.offer.projects.is_empty() {
+                    Panel::Folders
+                } else {
+                    Panel::Project
+                })
+            }
+            if s.offer.agents.is_empty() {
+                divider(ui, l);
+                if setting(ui, l, t!("Agent"), t!("Add"), IconName::Plus, SOFT, None) {
+                    panel = Some(Panel::Spare)
+                }
+            }
+            if project.is_none() || s.offer.agents.is_empty() {
+                return;
             }
             divider(ui, l);
             let (mark, label) = model(&s.offer, setup, true);
-            if setting(ui, l, "Agent", &label, IconName::More, SOFT, Some(mark)) {
+            if setting(ui, l, t!("Agent"), &label, IconName::More, SOFT, Some(mark)) {
                 panel = Some(Panel::Agent)
             }
             divider(ui, l);
@@ -112,7 +126,7 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
             if setting(
                 ui,
                 l,
-                "Access",
+                t!("Access"),
                 mode(setup.mode),
                 IconName::Shield,
                 tone,
@@ -123,13 +137,21 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
             if !s.offer.workflows.is_empty() {
                 divider(ui, l);
                 let label = if setup.orchestra {
-                    "Orchestra"
+                    t!("Orchestra")
                 } else if setup.workflow.is_empty() {
-                    "None"
+                    t!("None")
                 } else {
                     &setup.workflow
                 };
-                if setting(ui, l, "Workflow", label, IconName::GitBranch, SOFT, None) {
+                if setting(
+                    ui,
+                    l,
+                    t!("Workflow"),
+                    label,
+                    IconName::GitBranch,
+                    SOFT,
+                    None,
+                ) {
                     panel = Some(Panel::Workflow)
                 }
             }
@@ -144,7 +166,7 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
                     .items_center()
                     .children(|ui| {
                         ui.icon(IconName::Copy).size(ICON).text_color(l.color(SOFT));
-                        words(ui, l, "Own copy", TEXT, INK).w_fill();
+                        words(ui, l, t!("Own copy"), TEXT, INK).w_fill();
                         let track = if on {
                             l.color(ACCENT)
                         } else {
@@ -158,7 +180,15 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
                             .bg(track)
                             .when(on, |r| r.justify_end())
                             .children(|ui| dot(ui, l, if on { PAPER } else { KNOB }, ICON));
-                        press(ui, if on { "Own copy, on" } else { "Own copy, off" }).clicked()
+                        press(
+                            ui,
+                            if on {
+                                t!("Own copy, on")
+                            } else {
+                                t!("Own copy, off")
+                            },
+                        )
+                        .clicked()
                     })
                 {
                     s.task.copy = !on
@@ -174,17 +204,17 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
 pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
     let (l, s) = (&app.look, &mut app.session);
     let mut ask = None;
-    if header(ui, l, "New task", None).0 {
+    if header(ui, l, t!("New task"), None).0 {
         s.new = false
     }
-    if s.offer.projects.is_empty() || s.offer.agents.is_empty() {
+    if s.offer.spare.is_none() && (s.offer.projects.is_empty() || s.offer.agents.is_empty()) {
         centre(
             ui,
             l,
             if s.offer.projects.is_empty() {
-                "No projects"
+                t!("First choose a folder in Nimbeam on the computer.")
             } else {
-                "No agents"
+                t!("First add an agent in Nimbeam on the computer.")
             },
         );
         return None;
@@ -211,7 +241,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             .children(|ui| {
                 if text.is_empty() {
                     ui.column().absolute().inset(0).pt(gap).children(|ui| {
-                        words(ui, l, "What should be done?", LARGE, FAINT).w_fill();
+                        words(ui, l, t!("What should be done?"), LARGE, FAINT).w_fill();
                     });
                 }
                 ui.with_theme(t, |ui| {
@@ -219,7 +249,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                         .unframed()
                         .w_fill()
                         .h_fill()
-                        .aria_label("New task");
+                        .aria_label(t!("New task"));
                 })
             });
         let room = (l.height - BAR - prompt - ACTION - EDGE - UNIT - preview).max(TOUCH);
@@ -251,7 +281,9 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                     .rounded(14)
                     .bg(l.color(HOVER))
                     .center()
-                    .children(|ui| icon_button(ui, l, IconName::Camera, "Photos", INK).clicked())
+                    .children(|ui| {
+                        icon_button(ui, l, IconName::Camera, t!("Photos"), INK).clicked()
+                    })
             {
                 ask = Some(Ask::Photos)
             }
@@ -261,11 +293,20 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                 && !empty
                 && s.up()
                 && s.task.setup.mode != Mode::Bypass
+                && !s.offer.agents.is_empty()
                 && s.offer
                     .projects
                     .iter()
                     .any(|p| p.folder == s.task.setup.folder);
-            if action(ui, if sending { "Starting…" } else { "Start" }, enabled) {
+            if action(
+                ui,
+                if sending {
+                    t!("Starting…")
+                } else {
+                    t!("Start")
+                },
+                enabled,
+            ) {
                 s.send()
             }
         });
@@ -285,11 +326,39 @@ pub fn choices(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) {
                 s.select(folder);
                 s.close()
             }
+            if s.offer.spare.is_some() && menu_item(ui, l, IconName::Plus, t!("Choose folder")) {
+                s.present(Panel::Folders)
+            }
+        }
+        Panel::Folders => folders(ui, l, s),
+        Panel::Spare => {
+            let mut next = None;
+            let spare = s.offer.spare.as_deref().unwrap_or_default();
+            for a in spare {
+                ui.row().w_fill().gap(GAP).items_center().children(|ui| {
+                    logo(ui, l, &a.logo, &a.name, LOGO);
+                    if option(ui, l, &a.name, false) {
+                        next = Some(Action::Use {
+                            agent: a.id.clone(),
+                        })
+                    }
+                })
+            }
+            if spare.is_empty() {
+                status(
+                    ui,
+                    l,
+                    t!("Install an agent on the computer and sign in there."),
+                )
+            }
+            if let Some(action) = next {
+                s.pending = s.act(action)
+            }
         }
         Panel::Workflow => {
             let setup = &mut s.task.setup;
             let mut chosen = false;
-            for (name, orchestra, value) in [("None", false, ""), ("Orchestra", true, "")]
+            for (name, orchestra, value) in [(t!("None"), false, ""), (t!("Orchestra"), true, "")]
                 .into_iter()
                 .chain(
                     s.offer
@@ -314,6 +383,11 @@ pub fn choices(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) {
             }
         }
         Panel::Agent | Panel::Access => {
+            let add =
+                *panel == Panel::Agent && s.offer.spare.as_ref().is_some_and(|a| !a.is_empty());
+            if add && menu_item(ui, l, IconName::Plus, t!("Add agent")) {
+                return s.present(Panel::Spare);
+            }
             let done = if *panel == Panel::Agent {
                 agent(ui, l, &s.offer, &mut s.editing)
             } else {
@@ -330,6 +404,62 @@ pub fn choices(ui: &mut Ui<'_>, l: &Look, s: &mut Session, panel: &Panel) {
             }
         }
         _ => {}
+    }
+}
+fn status(ui: &mut Ui<'_>, l: &Look, text: &str) {
+    ui.column()
+        .w_fill()
+        .min_h(ROW * 3.)
+        .center()
+        .children(|ui| {
+            words(ui, l, text, CODE, SOFT)
+                .w_fill()
+                .text_align(cpui::Align::Center)
+                .aria_role(cpui::accesskit::Role::Status);
+        })
+}
+/// Looks through the folders of the computer.
+fn folders(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
+    let (mut next, mut chosen) = (None, None);
+    match s.folders(ui.elapsed()) {
+        Ok(here) => {
+            if !here.path.is_empty() {
+                words(ui, l, &here.path, CODE, SOFT).mono().w_fill();
+                ui.row().w_fill().h(GAP).children(|_| {});
+                if action(ui, t!("Use this folder"), true) {
+                    chosen = Some(here.path.clone())
+                }
+            }
+            if let Some(up) = &here.up
+                && menu_item(ui, l, IconName::ChevronLeft, t!("Back"))
+            {
+                next = Some(up.clone())
+            }
+            for folder in &here.list {
+                if ui.key(&folder.id, |ui| {
+                    menu_item(ui, l, IconName::Folder, &folder.name)
+                }) {
+                    next = Some(folder.id.clone())
+                }
+            }
+            if here.list.is_empty() {
+                status(ui, l, t!("No folders in here"))
+            }
+        }
+        Err((text, wait)) => {
+            status(ui, l, text);
+            if let Some(wait) = wait {
+                ui.request_repaint_after(wait)
+            } else if menu_item(ui, l, IconName::ChevronLeft, t!("Home")) {
+                next = Some(String::new())
+            }
+        }
+    }
+    if let Some(folder) = next {
+        s.query(Query::Folders(folder))
+    }
+    if let Some(folder) = chosen {
+        s.pending = s.act(Action::Open { folder })
     }
 }
 fn agent(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
@@ -351,8 +481,8 @@ fn agent(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
     }
     if let Some(a) = offer.agents.iter().find(|a| a.id == setup.agent) {
         if !a.models.is_empty() {
-            group(ui, l, "Model");
-            for (name, id) in std::iter::once(("Default", ""))
+            group(ui, l, t!("Model"));
+            for (name, id) in std::iter::once((t!("Default"), ""))
                 .chain(a.models.iter().map(|m| (m.name.as_str(), m.id.as_str())))
             {
                 if option(ui, l, name, id == setup.model) && id != setup.model {
@@ -363,8 +493,8 @@ fn agent(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
         }
         let levels = levels(a, setup);
         if !levels.is_empty() {
-            group(ui, l, "Effort");
-            if option(ui, l, "Default", setup.effort.is_empty()) {
+            group(ui, l, t!("Effort"));
+            if option(ui, l, t!("Default"), setup.effort.is_empty()) {
                 setup.effort.clear()
             }
             for e in levels {
@@ -375,7 +505,7 @@ fn agent(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
         }
     }
     ui.row().w_fill().h(GAP).children(|_| {});
-    action(ui, "Done", setup.mode != Mode::Bypass)
+    action(ui, t!("Done" @ "button"), setup.mode != Mode::Bypass)
 }
 fn access(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
     let Some(agent) = offer.agents.iter().find(|a| a.id == setup.agent) else {
@@ -404,7 +534,7 @@ fn access(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
                 if setup.mode == m {
                     tick(ui, l);
                 }
-                let state = if setup.mode == m { "Selected" } else { "" };
+                let state = if setup.mode == m { t!("Selected") } else { "" };
                 !bypass && described(ui, mode(m), state).clicked()
             })
         {

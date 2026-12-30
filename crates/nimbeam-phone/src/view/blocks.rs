@@ -5,6 +5,7 @@ pub use crate::session::plain_block;
 use crate::session::{Piece, plain};
 use cpui::{Align, Color, Font, FontWeight, IconName, Scrollbar, Sizing, Ui, accesskit::Role};
 use nimbeam_link::{Block, Kind, Span, Status};
+use nimbeam_locale::{mark, t, tr};
 use nimbeam_style::palettes::*;
 
 /// Draws one piece, with code on `ground`, and returns the link that was tapped.
@@ -92,7 +93,7 @@ fn block(ui: &mut Ui<'_>, look: &Look, block: &Block) -> Option<String> {
                         ring(ui, look, None)
                     }
                     let tone = if *failed { FAULT } else { SOFT };
-                    words(ui, look, &plain(cell(0)), CODE, tone)
+                    words(ui, look, &step_words(&plain(cell(0))), CODE, tone)
                         .w_fill()
                         .truncate();
                 });
@@ -121,11 +122,11 @@ fn block(ui: &mut Ui<'_>, look: &Look, block: &Block) -> Option<String> {
         }
         Kind::Part(status) => {
             let (icon, tone, state) = match status {
-                Status::Working => (None, ACCENT, "Running"),
-                Status::Unread => (Some(IconName::Check), DONE, "Done"),
-                Status::Failed => (Some(IconName::Close), FAULT, "Failed"),
-                Status::Asks => (Some(IconName::Circle), WAIT, "Needs you"),
-                Status::Idle => (Some(IconName::Circle), FAINT, "Waiting"),
+                Status::Working => (None, ACCENT, t!("Running")),
+                Status::Unread => (Some(IconName::Check), DONE, t!("Done")),
+                Status::Failed => (Some(IconName::Close), FAULT, t!("Failed")),
+                Status::Asks => (Some(IconName::Circle), WAIT, t!("Needs you")),
+                Status::Idle => (Some(IconName::Circle), FAINT, t!("Waiting")),
             };
             ui.column().w_fill().pl(BREAK * scale).children(|ui| {
                 ui.row()
@@ -190,7 +191,11 @@ fn block(ui: &mut Ui<'_>, look: &Look, block: &Block) -> Option<String> {
                                     ui.row().absolute().inset(0).children(|ui| {
                                         ui.canvas(Sizing::FILL, Sizing::FILL)
                                             .aria_role(Role::Label)
-                                            .aria_label(if done { "Done" } else { "Open" })
+                                            .aria_label(if done {
+                                                t!("Done")
+                                            } else {
+                                                t!("Open" @ "state")
+                                            })
                                             .paint(|_| {});
                                     });
                                 });
@@ -244,8 +249,8 @@ pub fn bubble(ui: &mut Ui<'_>, look: &Look, text: &str, waits: bool) -> bool {
         .gap(SMALL)
         .items_center()
         .children(|ui| {
-            let menu =
-                waits && icon_button(ui, look, IconName::More, "Waiting prompt", SOFT).clicked();
+            let menu = waits
+                && icon_button(ui, look, IconName::More, t!("Waiting prompt"), SOFT).clicked();
             if waits {
                 ui.icon(IconName::Clock)
                     .size(PAD)
@@ -255,18 +260,28 @@ pub fn bubble(ui: &mut Ui<'_>, look: &Look, text: &str, waits: bool) -> bool {
             area.bg(look.color(HOVER)).children(|ui| {
                 let tone = if waits { SOFT } else { INK };
                 let (body, last) = text.rsplit_once('\n').unwrap_or(("", text));
-                let photos = !waits
-                    && (last == "1 picture"
-                        || last
-                            .strip_suffix(" pictures")
-                            .is_some_and(|s| s.parse::<usize>().is_ok_and(|n| n > 1)));
-                if !photos || !body.is_empty() {
-                    words(ui, look, if photos { body } else { text }, TEXT, tone)
-                        .line_height(PROMPT_LINE)
-                        .w_fill()
-                        .selectable();
+                let photos = if waits {
+                    None
+                } else if last == "1 picture" {
+                    Some(t!("1 picture").to_owned())
+                } else {
+                    let n = last.strip_suffix(" pictures");
+                    let n = n.and_then(|n| n.parse::<usize>().ok());
+                    n.filter(|n| *n > 1).map(|n| t!("{n} pictures", n))
+                };
+                if photos.is_none() || !body.is_empty() {
+                    words(
+                        ui,
+                        look,
+                        if photos.is_some() { body } else { text },
+                        TEXT,
+                        tone,
+                    )
+                    .line_height(PROMPT_LINE)
+                    .w_fill()
+                    .selectable();
                 }
-                if photos {
+                if let Some(photos) = &photos {
                     ui.row()
                         .pt(if body.is_empty() { 0. } else { UNIT })
                         .gap(UNIT)
@@ -275,7 +290,7 @@ pub fn bubble(ui: &mut Ui<'_>, look: &Look, text: &str, waits: bool) -> bool {
                             ui.icon(IconName::Image)
                                 .size(PAD)
                                 .text_color(look.color(SOFT));
-                            words(ui, look, last, SUB, SOFT);
+                            words(ui, look, photos, SUB, SOFT);
                         });
                 }
             });
@@ -584,10 +599,10 @@ pub(super) fn content(card: &nimbeam_link::Card) -> (&[Block], Option<&str>) {
         && let Some(note) = last.cells.iter().flatten().next()
         && matches!(
             note.text.as_str(),
-            "Answer on the computer" | "Answer this on the computer."
+            "Answer on the computer" | mark!("Answer this on the computer.")
         )
     {
-        return (before, Some(&note.text));
+        return (before, Some(tr(&note.text)));
     }
     (&card.detail, None)
 }
@@ -604,11 +619,45 @@ pub(super) fn step_title(blocks: &[Block], id: u64) -> Option<&str> {
         if let Kind::Step { step: Some(n), .. } = block.kind
             && n == id
         {
-            block.cells.first()?.first()?.text.split("  ").next()
+            Some(block.cells.first()?.first()?.text.as_str())
         } else {
             None
         }
     })
+}
+
+/// The kind of a step, which the computer writes in English, as the user reads it.
+pub(super) fn step_kind(kind: &str) -> &str {
+    match kind {
+        "Read" => t!("Read"),
+        "Edit" => t!("Edit"),
+        "Write" => t!("Write"),
+        "Run" => t!("Run"),
+        "Search" => t!("Search"),
+        "Fetch" => t!("Fetch"),
+        "Tool" => t!("Tool"),
+        "Agent" => t!("Agent"),
+        "Skill" => t!("Skill"),
+        "Ask" => t!("Ask"),
+        "Settings" => t!("Settings"),
+        "Computer" => t!("Computer"),
+        "Service" => t!("Service"),
+        "Confirmed" => t!("Confirmed"),
+        "Cancelled" => t!("Cancelled"),
+        "Allowed once" => t!("Allowed once"),
+        _ => kind,
+    }
+}
+
+/// The text of a step with its kind as the user reads it.
+pub(super) fn step_words(text: &str) -> String {
+    match text.split_once("  ") {
+        Some((kind @ ("Allowed once" | "Cancelled"), rest)) => {
+            format!("{}  {}", step_kind(kind), step_words(rest))
+        }
+        Some((kind, rest)) => format!("{}  {rest}", step_kind(kind)),
+        None => text.into(),
+    }
 }
 
 pub(super) fn detail(
@@ -734,6 +783,6 @@ fn copy(ui: &mut Ui<'_>, l: &Look) -> bool {
             ui.icon(IconName::Copy)
                 .size(ROUND)
                 .text_color(l.color(SOFT));
-            press(ui, "Copy").clicked()
+            press(ui, t!("Copy")).clicked()
         })
 }

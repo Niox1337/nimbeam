@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::steps::step_words;
 use std::borrow::Cow;
 
 impl PhoneWork {
@@ -22,7 +23,7 @@ impl PhoneWork {
                 logo: logo(agent),
                 status,
                 note: match asks {
-                    Some(q) if q.ask.questions.is_empty() => q.ask.tool.clone(),
+                    Some(q) if q.ask.questions.is_empty() => asked_tool(&q.ask).into(),
                     Some(q) => headline(&q.ask.questions[0].text, 120),
                     None => note(t),
                 },
@@ -72,12 +73,12 @@ impl PhoneWork {
                 EntryKind::Prompt => {
                     let text = prompt(&item.text);
                     let text = match item.from {
-                        Some(id) => format!("From {}\n\n{text}", s.sender(id)),
+                        Some(id) => format!("{}\n\n{text}", t!("From {name}", name = s.sender(id))),
                         None => text,
                     };
                     vec![Block::line(Kind::Prompt, text)]
                 }
-                EntryKind::Fault => vec![Block::line(Kind::Fault, &item.text)],
+                EntryKind::Fault => vec![Block::line(Kind::Fault, tr(&item.text))],
                 EntryKind::Step
                     if (item.parent.is_some() || item.child)
                         && !tool(e).is_some_and(crate::view::feed::has_detail) =>
@@ -92,13 +93,19 @@ impl PhoneWork {
                             .then_some(e as u64),
                         failed: item.failed,
                     };
-                    vec![Block::line(kind, terminal(&item.text))]
+                    let text = if item.text.contains("  ") {
+                        item.text.as_str().into()
+                    } else {
+                        step_words(&item.text)
+                    };
+                    vec![Block::line(kind, terminal(&text))]
                 }
                 EntryKind::Reply => {
-                    let stamp = item.rev << 32 ^ item.text.len() as u64;
+                    let reply = item.reply();
+                    let stamp = item.rev << 32 ^ reply.len() as u64;
                     let files = Files::default();
-                    let text = page.texts.update(e as u64, stamp, &item.text, &files);
-                    let source = markdown::Source::Markdown(&item.text, &files);
+                    let text = page.texts.update(e as u64, stamp, reply, &files);
+                    let source = markdown::Source::Markdown(reply, &files);
                     blocks(&text.text(source, 1).reply().blocks)
                 }
                 EntryKind::Score => t.score.iter().map(part).collect(),
@@ -130,7 +137,7 @@ impl PhoneWork {
         let context = t.context(t.lead());
         let shown = Shown {
             blocks,
-            more: page.from > 0,
+            more: page.from > 0 && wanted < BLOCKS,
             queue: t
                 .queue
                 .iter()
@@ -203,7 +210,7 @@ impl PhoneWork {
             seen: String::new(),
             agent: q.seat.agent.label().into(),
             logo: logo(q.seat.agent),
-            title: ask.tool.clone(),
+            title: asked_tool(ask).into(),
             detail,
             changed: q.changed_ns.is_some(),
             choices,
@@ -246,17 +253,20 @@ pub(super) fn choices(q: &Question) -> Vec<Choice> {
         main,
     };
     if q.ask.form || !q.ask.questions.is_empty() {
-        let send = choice("Send", Reply::Send { items: vec![] }, true);
-        let decline = q.ask.form.then(|| choice("Decline", Reply::Decline, false));
+        let send = choice(t!("Send"), Reply::Send { items: vec![] }, true);
+        let decline = q
+            .ask
+            .form
+            .then(|| choice(t!("Decline"), Reply::Decline, false));
         return decline.into_iter().chain([send]).collect();
     }
     if q.ask.permits.is_empty() {
-        let allow = (!q.ask.lasting).then(|| choice("Allow", Reply::Allow, true));
-        let deny = choice("Deny", Reply::Deny, false);
+        let allow = (!q.ask.lasting).then(|| choice(t!("Allow"), Reply::Allow, true));
+        let deny = choice(t!("Deny"), Reply::Deny, false);
         return [deny].into_iter().chain(allow).collect();
     }
     let refuses = (q.ask.permits.iter()).any(|p| p.kind.starts_with("reject"));
-    let deny = (!refuses).then(|| choice("Deny", Reply::Deny, false));
+    let deny = (!refuses).then(|| choice(t!("Deny"), Reply::Deny, false));
     let permits = q.ask.permits.iter().enumerate();
     let permits = permits
         .filter(|(_, p)| ONCE.contains(&p.kind.as_str()))
@@ -328,13 +338,21 @@ fn prompt(text: &str) -> String {
 fn note(t: &Thread) -> String {
     let playing = t.score.iter().find(|p| p.status == PartStatus::Playing);
     if let Some(part) = playing {
-        return headline(&format!("{}: {}", part.title, part.activity), 120);
+        return headline(
+            &format!("{}: {}", part.title, step_words(&part.activity)),
+            120,
+        );
     }
     let last = t.entries.iter().rev().find(|e| !e.text.trim().is_empty());
     let Some(last) = last.filter(|e| e.kind != EntryKind::Prompt) else {
         return String::new();
     };
-    let line = last.text.lines().rev().find(|line| !line.trim().is_empty());
+    let text = match last.kind {
+        EntryKind::Step | EntryKind::Score => step_words(&last.text),
+        EntryKind::Fault => tr(&last.text).into(),
+        _ => last.reply().into(),
+    };
+    let line = text.lines().rev().find(|line| !line.trim().is_empty());
     let line = line
         .unwrap_or_default()
         .trim_start_matches(['#', '-', '*', '>', ' ', '`']);
@@ -349,7 +367,9 @@ fn part(p: &nimbeam_core::Part) -> Block {
         _ => Status::Idle,
     };
     let mut block = Block::line(Kind::Part(status), &p.title);
-    block.cells.push(vec![Span::plain(terminal(&p.activity))]);
+    block
+        .cells
+        .push(vec![Span::plain(terminal(&step_words(&p.activity)))]);
     block
 }
 
@@ -487,7 +507,7 @@ pub(super) fn step(s: &State, thread: u64, step: u64) -> Found {
         .get(&thread)
         .and_then(|log| log.details.get(&(step as usize)));
     let Some(call) = call.filter(|c| crate::view::feed::has_detail(c)) else {
-        return Found::Nothing("Step unavailable.".into());
+        return Found::Nothing(t!("Step unavailable.").into());
     };
     let mut out = Vec::new();
     let command = terminal(&call.command);
@@ -495,7 +515,7 @@ pub(super) fn step(s: &State, thread: u64, step: u64) -> Found {
         out.extend(code(&command, "bash"))
     }
     if let Some(code) = call.bad_code() {
-        out.push(Block::line(Kind::Fault, format!("Exit code {code}")))
+        out.push(Block::line(Kind::Fault, t!("Exit code {code}", code)))
     }
     let output = terminal(&call.output);
     let output = output.trim_end_matches(['\r', '\n']);
@@ -508,8 +528,12 @@ pub(super) fn step(s: &State, thread: u64, step: u64) -> Found {
     if !tail.trim().is_empty() {
         if tail.len() < output.len() {
             let n = tail.lines().count();
-            let unit = if n == 1 { "line" } else { "lines" };
-            out.push(Block::line(Kind::Text, format!("Last {n} {unit}")))
+            let text = if n == 1 {
+                t!("Last 1 line").into()
+            } else {
+                t!("Last {n} lines", n)
+            };
+            out.push(Block::line(Kind::Text, text))
         }
         let lines = tail.lines();
         let lines = lines.map(|line| line.rsplit('\r').find(|s| !s.is_empty()).unwrap_or(""));

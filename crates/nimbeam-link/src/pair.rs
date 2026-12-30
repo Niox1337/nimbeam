@@ -1,4 +1,4 @@
-use crate::{KEY_BYTES, from_hex, to_hex};
+use crate::{KEY_BYTES, from_hex, relay::is_relay, to_hex};
 
 pub const SECRET_BYTES: usize = 16;
 
@@ -8,7 +8,7 @@ pub const SECRET_BYTES: usize = 16;
 pub struct Invitation {
     pub computer: [u8; KEY_BYTES],
     pub secret: [u8; SECRET_BYTES],
-    /// Host and port, the best one first.
+    /// Hosts with their ports and relays, the best one first.
     pub addresses: Vec<String>,
 }
 
@@ -18,10 +18,19 @@ impl Invitation {
             Some((first, rest)) => (first.as_str(), rest),
             None => ("", &[][..]),
         };
-        let mut link = format!("http://{first}/#");
+        let scheme = if is_relay(first) { "" } else { "http://" };
+        // An app gets the link without its scheme, so a relay with a port is named once more.
+        let again = first
+            .split_once("://")
+            .filter(|(_, host)| host.contains(':'));
+        let mut link = format!("{scheme}{first}/#");
         link.push_str(&to_hex(&self.computer));
         link.push_str(&to_hex(&self.secret));
-        for address in rest {
+        for address in again
+            .map(|_| first)
+            .into_iter()
+            .chain(rest.iter().map(String::as_str))
+        {
             link.push(',');
             link.push_str(address)
         }
@@ -32,14 +41,26 @@ impl Invitation {
     pub fn parse(link: &str) -> Option<Self> {
         let (_, rest) = link.trim().split_once("://")?;
         let (first, rest) = rest.split_once("/#")?;
+        // Only the page of a relay comes without a port.
+        let first = if first.contains(':') {
+            first.to_owned()
+        } else {
+            format!("https://{first}")
+        };
         let mut parts = rest.split(',');
         let keys = from_hex(parts.next()?)?;
         let (computer, secret) = keys.split_at_checked(KEY_BYTES)?;
-        let addresses = std::iter::once(first).chain(parts);
-        let addresses: Vec<_> = addresses.map(String::from).collect();
+        let mut addresses: Vec<_> = parts.map(String::from).collect();
+        let again = addresses
+            .first()
+            .and_then(|a| a.split_once("://"))
+            .is_some_and(|(_, host)| host == first);
+        if !again {
+            addresses.insert(0, first)
+        }
         let known = |a: &String| {
-            a.rsplit_once(':')
-                .is_some_and(|(_, port)| port.parse::<u16>().is_ok())
+            let port = a.rsplit_once(':');
+            a.starts_with("https://") || port.is_some_and(|(_, port)| port.parse::<u16>().is_ok())
         };
         addresses.iter().all(known).then_some(Self {
             computer: computer.try_into().ok()?,

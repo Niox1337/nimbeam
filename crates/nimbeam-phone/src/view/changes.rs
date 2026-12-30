@@ -2,10 +2,15 @@ use super::{blocks::code_line, parts::*};
 use crate::session::{Panel, Session};
 use cpui::{IconName, Ui};
 use nimbeam_link::{File, Found, Place};
+use nimbeam_locale::t;
 use nimbeam_style::palettes::*;
 
 pub fn count(n: usize) -> String {
-    format!("Commit {n} file{}", if n == 1 { "" } else { "s" })
+    if n == 1 {
+        t!("Commit 1 file").into()
+    } else {
+        t!("Commit {n} files", n)
+    }
 }
 
 pub enum FileRow {
@@ -15,10 +20,10 @@ pub enum FileRow {
 
 pub fn file_row(ui: &mut Ui<'_>, l: &Look, file: &File, row: FileRow) -> bool {
     let (edge, icon, state) = match row {
-        FileRow::Expanded(true) => (EDGE, Some(IconName::ChevronDown), "Expanded"),
-        FileRow::Expanded(false) => (EDGE, Some(IconName::ChevronRight), "Collapsed"),
-        FileRow::Included(true) => (0., Some(IconName::Check), "Selected"),
-        FileRow::Included(false) => (0., None, "Not selected"),
+        FileRow::Expanded(true) => (EDGE, Some(IconName::ChevronDown), t!("Expanded")),
+        FileRow::Expanded(false) => (EDGE, Some(IconName::ChevronRight), t!("Collapsed")),
+        FileRow::Included(true) => (0., Some(IconName::Check), t!("Selected")),
+        FileRow::Included(false) => (0., None, t!("Not selected")),
     };
     let scale = ui.theme().text_scale;
     let added = format!("+{}", file.added);
@@ -79,7 +84,12 @@ pub fn file_row(ui: &mut Ui<'_>, l: &Look, file: &File, row: FileRow) -> bool {
             described(
                 ui,
                 &file.path,
-                &format!("{state}, {} added, {} removed", file.added, file.removed),
+                &t!(
+                    "{state}, {added} added, {removed} removed",
+                    state,
+                    added = file.added,
+                    removed = file.removed
+                ),
             )
             .clicked()
         })
@@ -91,13 +101,13 @@ pub fn page(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
     let mut toggle = None;
     let mut panel = None;
     if !c.ready {
-        centre(ui, l, "Loading…")
+        centre(ui, l, t!("Loading…"))
     } else if c.files.is_empty() {
         centre(
             ui,
             l,
             if c.blocked.is_empty() {
-                "No changes"
+                t!("No changes")
             } else {
                 &c.blocked
             },
@@ -202,8 +212,8 @@ fn lines(
             if allowed && !place.id.is_empty() {
                 ui.row().w_fill().px(EDGE).justify_end().children(|ui| {
                     if ui.row().min_h(TOUCH).center().children(|ui| {
-                        words(ui, l, "Discard", CODE, SOFT);
-                        press(ui, "Discard").clicked()
+                        words(ui, l, t!("Discard"), CODE, SOFT);
+                        press(ui, t!("Discard")).clicked()
                     }) {
                         next = Some(Panel::Discard(seen.into(), path.into(), place.id.clone()))
                     }

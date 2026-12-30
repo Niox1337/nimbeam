@@ -5,6 +5,7 @@ use super::{
 use crate::session::{LOCK, Piece, Session, Way, filled, pieces};
 use cpui::{Font, IconName, Motion, Response, Sizing, Ui};
 use nimbeam_link::{Block, Card, Filled, Item, Kind, Reply};
+use nimbeam_locale::t;
 use nimbeam_style::palettes::*;
 use std::time::Duration;
 
@@ -78,9 +79,9 @@ fn tapped(ui: &mut Ui<'_>, response: Response, card: &Card, index: usize, top: f
 }
 fn sending(ui: &mut Ui<'_>, l: &Look, way: Way) {
     let text = match way {
-        Way::Going => "Sending…",
-        Way::Open => "Checking…",
-        Way::Done => "Received",
+        Way::Going => t!("Sending…"),
+        Way::Open => t!("Checking…"),
+        Way::Done => t!("Received"),
     };
     ui.row().w_fill().min_h(TOUCH).center().children(|ui| {
         words(ui, l, text, TEXT, SOFT).aria_role(cpui::accesskit::Role::Status);
@@ -109,7 +110,7 @@ fn choices(ui: &mut Ui<'_>, c: &Card, form: &[Filled], on: bool, top: f32) -> Op
 }
 pub fn preview(ui: &mut Ui<'_>, l: &Look, c: &Card, on: bool, sent: Option<Way>, top: f32) -> Tap {
     if c.changed {
-        words(ui, l, "Changed", SUB, WAIT);
+        words(ui, l, t!("Changed"), SUB, WAIT);
     }
     let mut tap = Tap::None;
     let width = ui.available_width();
@@ -164,7 +165,7 @@ pub fn preview(ui: &mut Ui<'_>, l: &Look, c: &Card, on: bool, sent: Option<Way>,
             .filter(|t| !t.is_empty())
             .unwrap_or(&c.title);
         words(ui, l, text, TEXT, INK).w_fill().line_clamp(6);
-        if button(ui, "Answer", true, on).clicked() {
+        if button(ui, t!("Answer"), true, on).clicked() {
             return Tap::Open;
         }
         return tap;
@@ -178,8 +179,8 @@ pub fn preview(ui: &mut Ui<'_>, l: &Look, c: &Card, on: bool, sent: Option<Way>,
     };
     if more
         && ui.row().w_fill().min_h(TOUCH).center().children(|ui| {
-            words(ui, l, "Show all", CODE, SOFT);
-            press(ui, "Show all").clicked() && on
+            words(ui, l, t!("Show all"), CODE, SOFT);
+            press(ui, t!("Show all")).clicked() && on
         })
     {
         return Tap::Open;
@@ -371,7 +372,7 @@ pub fn show(ui: &mut Ui<'_>, l: &Look, s: &mut Session, dock: f32) {
                     logo(ui, l, &c.logo, &c.agent, LOGO);
                     words(ui, l, &c.title, TEXT, INK).font_semibold().w_fill();
                     if c.changed {
-                        words(ui, l, "Changed", SUB, WAIT);
+                        words(ui, l, t!("Changed"), SUB, WAIT);
                     }
                 });
                 if !detail.is_empty() || !c.form.is_empty() {
@@ -472,8 +473,13 @@ fn question(ui: &mut Ui<'_>, look: &Look, item: &Item, fill: &mut Filled, locked
                             words(ui, look, &pick.preview, SUB, SOFT).mono().w_fill();
                         }
                     });
-                    let state = if on { "selected" } else { "not selected" };
-                    press(ui, &format!("{}, {state}", pick.label)).clicked()
+                    let label = &pick.label;
+                    let label = if on {
+                        t!("{label}, selected", label)
+                    } else {
+                        t!("{label}, not selected", label)
+                    };
+                    press(ui, &label).clicked()
                 });
                 if tapped && on {
                     fill.selected.retain(|at| *at != i)
@@ -488,9 +494,9 @@ fn question(ui: &mut Ui<'_>, look: &Look, item: &Item, fill: &mut Filled, locked
             }
             if item.custom || item.options.is_empty() {
                 let hint = if item.options.is_empty() {
-                    "Answer"
+                    t!("Answer" @ "noun")
                 } else {
-                    "Your own answer"
+                    t!("Your own answer")
                 };
                 let label = if item.header.is_empty() {
                     hint

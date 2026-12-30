@@ -1,4 +1,5 @@
 use super::*;
+use nimbeam_locale::t;
 
 /// A phone that may connect.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -21,9 +22,14 @@ pub struct Phones {
     /// The link in the code, once there is one.
     pub link: String,
     pub problem: String,
+    /// Whether the relay has a connection to this computer.
+    pub relayed: bool,
     /// The threads that are open on a phone.
     pub watched: HashSet<u64>,
     pub workflows: HashMap<u64, String>,
+    /// The folders that phones have chosen for new threads, the last one first, each with the key
+    /// of its phone.
+    pub folders: Vec<(String, String)>,
     pub removed: Vec<String>,
 }
 
@@ -40,15 +46,18 @@ impl State {
     /// The name of the thread a prompt comes from.
     pub fn sender(&self, id: u64) -> &str {
         let i = self.stage.find(id);
-        i.map_or("Another thread", |i| &self.stage.threads[i].title)
+        i.map_or(t!("Another thread"), |i| &self.stage.threads[i].title)
     }
 }
 
 pub enum PhonesMsg {
     Turn,
+    Relay,
+    Choose,
     Add,
     CopyLink,
-    Remove(usize),
+    /// Removes the phone with this public key.
+    Remove(String),
 }
 
 pub fn update_phones(s: &mut State, action: PhonesMsg) {
@@ -58,12 +67,20 @@ pub fn update_phones(s: &mut State, action: PhonesMsg) {
             s.phones.problem.clear();
             s.save_settings = true
         }
+        PhonesMsg::Relay => {
+            s.settings.prefs.relay = !s.settings.prefs.relay;
+            s.save_settings = true
+        }
+        PhonesMsg::Choose => {
+            s.settings.prefs.phones_choose = !s.settings.prefs.phones_choose;
+            s.save_settings = true
+        }
         PhonesMsg::Add => s.phones.adding = true,
         PhonesMsg::CopyLink => s.copy = Some(s.phones.link.clone()),
-        PhonesMsg::Remove(i) => {
-            if i < s.phones.list.len() {
-                let phone = s.phones.list.remove(i);
-                s.phones.removed.push(phone.key)
+        PhonesMsg::Remove(key) => {
+            if let Some(i) = s.phones.list.iter().position(|p| p.key == key) {
+                s.phones.list.remove(i);
+                s.phones.removed.push(key)
             }
         }
     }
@@ -72,9 +89,9 @@ pub fn update_phones(s: &mut State, action: PhonesMsg) {
 pub fn last_seen(phone: &PairedPhone, now_ms: u64) -> String {
     let minutes = now_ms.saturating_sub(phone.seen_ms) / 60_000;
     match minutes {
-        0 => "Just now".into(),
-        1..60 => format!("{minutes} min ago"),
-        60..1440 => format!("{} h ago", minutes / 60),
-        _ => format!("{} d ago", minutes / 1440),
+        0 => t!("Just now").into(),
+        1..60 => t!("{minutes} min ago", minutes),
+        60..1440 => t!("{hours} h ago", hours = minutes / 60),
+        _ => t!("{days} d ago", days = minutes / 1440),
     }
 }

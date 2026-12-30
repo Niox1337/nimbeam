@@ -483,6 +483,7 @@ fn catalogue() -> Offer {
         ..Default::default()
     };
     Offer {
+        language: String::new(),
         projects: vec![Project {
             folder: setup.folder.clone(),
             name: "nimbeam".into(),
@@ -511,6 +512,12 @@ fn catalogue() -> Offer {
             },
         ],
         workflows: vec![],
+        spare: Some(vec![Agent {
+            id: "OpenCode".into(),
+            name: "OpenCode".into(),
+            logo: "OpenCode".into(),
+            ..Default::default()
+        }]),
     }
 }
 
@@ -805,7 +812,26 @@ fn screens(h: &mut Harness<Remote>, tag: &str) {
     h.click(Role::Button, "New task");
     shot(h, "new");
     panel(h, Panel::Project, "project");
+    h.app.session.present(Panel::Folders);
+    h.app.session.found = Some(Found::Folders(Folders {
+        path: "/Users/ada/Code".into(),
+        up: Some("/Users/ada".into()),
+        list: ["nimbeam", "parser", "website"]
+            .map(|name| Named {
+                id: format!("/Users/ada/Code/{name}"),
+                name: name.into(),
+            })
+            .into(),
+    }));
+    shot(h, "folders");
+    h.key(cpui::Key::Escape);
+    panel(h, Panel::Spare, "spare");
     panel(h, Panel::Agent, "agent");
+    let offer = h.app.session.offer.clone();
+    h.app.session.offer.projects.clear();
+    h.app.session.offer.agents.clear();
+    shot(h, "first");
+    h.app.session.offer = offer;
     panel(h, Panel::Access, "access");
     h.app.session.offer.workflows.push("Release".into());
     shot(h, "workflows");
@@ -1002,5 +1028,22 @@ fn switching_computers_keeps_drafts_separate() {
     h.frame();
     h.frame();
     h.click(Role::Button, "Studio");
+    assert_eq!(h.app.session.drafts[&Some(3)].text, "Private draft");
+
+    // A second code comes before the first is answered, for a computer that is listed.
+    for _ in 0..2 {
+        h.app.offer = Some(Invitation {
+            computer: [0; KEY_BYTES],
+            secret: [1; 16],
+            addresses: vec!["studio.local:4180".into()],
+        });
+        h.frame();
+        h.frame();
+        h.click(Role::Button, "Connect");
+        assert!(h.app.pairing());
+    }
+    h.app.session.addresses = Some(vec![]);
+    h.frame();
+    assert!(!h.app.pairing());
     assert_eq!(h.app.session.drafts[&Some(3)].text, "Private draft");
 }

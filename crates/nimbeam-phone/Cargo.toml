@@ -9,6 +9,7 @@ publish.workspace = true
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
+nimbeam-locale.workspace = true
 nimbeam-link.workspace = true
 nimbeam-style.workspace = true
 cpui.workspace = true

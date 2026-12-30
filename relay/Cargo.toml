@@ -1,0 +1,9 @@
+[package]
+name = "nimbeam-relay"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+nimbeam-link.workspace = true
+nimbeam-style.workspace = true

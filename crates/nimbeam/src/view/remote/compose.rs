@@ -4,16 +4,17 @@ use super::logo;
 use crate::view::{
     dock::{folder_choice, prompt_card, send_circle},
     menus::{CHOICE_W, DETAIL_W, WIDE_W, mode_label, mode_symbol, option, segment},
-    theme::{Face, caption},
+    theme::{Face, caption, ink},
     usage_context::context_mark,
     widgets::*,
 };
 use crate::*;
 use cpui::{FileDialog, FileDialogOutcome, KeyCode, Shortcut, Sizing, Ui};
 use nimbeam_link::{
-    Action, Change, Mode, Setup,
+    Action, Change, Mode, Query, Setup,
     session::{Panel, Session, levels, model},
 };
+use nimbeam_locale::t;
 use std::time::Duration;
 
 const PICTURES: &str = "remote pictures";
@@ -36,7 +37,7 @@ fn choose(session: &mut Session, now: Duration, change: impl FnOnce(&mut Setup))
     change(&mut setup);
     if setup.mode == Mode::Bypass {
         session.close();
-        return session.tell("Choose another access first.", false, now);
+        return session.tell(t!("Choose another access first."), false, now);
     }
     if let Some(thread) = session.thread() {
         session.act(Action::Choose { thread, setup });
@@ -65,7 +66,7 @@ pub fn compose(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Sessio
                 tools_row.children(|ui| tools(ui, s, look, session, now))
             });
             if fresh {
-                place(ui, s, look, session)
+                place(ui, s, look, session, now)
             }
         })
     })
@@ -94,18 +95,19 @@ fn queue(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
                         if !waiting.files.is_empty() {
                             symbol(ui, look, "paperclip", 11., FAINT)
                         }
-                        action(ui, &format!("Edit queued prompt: {text}"), false, QUEUE_H)
+                        action(ui, &t!("Edit queued prompt: {text}", text), false, QUEUE_H)
                     });
                     if r.clicked() {
                         edit = Some(ticket)
                     }
                     reveal_actions(ui, r.hovered() || r.focused()).children(|ui| {
                         if waiting.now
-                            && icon_button(ui, look, "arrow.turn.down.right", "Send now").clicked()
+                            && icon_button(ui, look, "arrow.turn.down.right", t!("Send now"))
+                                .clicked()
                         {
                             change = Some((ticket, Change::Now))
                         }
-                        if icon_button(ui, look, "xmark", "Remove queued prompt").clicked() {
+                        if icon_button(ui, look, "xmark", t!("Remove queued prompt")).clicked() {
                             change = Some((ticket, Change::Remove))
                         }
                     });
@@ -139,7 +141,7 @@ fn pictures(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
     ui.scroll().w_fill().max_h(50).children(|ui| {
         ui.flow().w_fill().gap(4).children(|ui| {
             for at in 0..draft.photos.len() {
-                let label = format!("Remove picture {}", at + 1);
+                let label = t!("Remove picture {number}", number = at + 1);
                 let r = ui.key(at, |ui| {
                     let row = menu_item(ui, look, false, 8.)
                         .h(24)
@@ -168,7 +170,7 @@ fn pictures(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
 fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> bool {
     let mut send = false;
     let mut added = vec![];
-    if ui.local("writing", || false) {
+    if ui.local("writing", || false) && ui.input().preedit.is_empty() {
         for key in ui.input().shortcuts.clone() {
             if matches!(prompt_command(s, key.key, key.mods), Some(Msg::Send)) {
                 if let KeyCode::Named(key) = key.key {
@@ -196,20 +198,20 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
     let sending = session.sending(thread);
     let setup = current(session);
     let hint = if session.open.as_ref().is_some_and(|o| o.ask.is_some()) {
-        "Waiting for your answer".to_owned()
+        t!("Waiting for your answer").to_owned()
     } else if thread
         .and_then(|id| session.row(id))
         .is_some_and(|row| !row.run.is_empty())
     {
-        "Queue a prompt".to_owned()
+        t!("Queue a prompt").to_owned()
     } else if !setup.workflow.is_empty() {
-        format!("Run {}", setup.workflow)
+        t!("Run {name}", name = setup.workflow)
     } else if setup.orchestra {
-        "Describe the piece".to_owned()
+        t!("Describe the piece").to_owned()
     } else if let Some(agent) = session.offer.agents.iter().find(|a| a.id == setup.agent) {
-        format!("Ask {}", agent.name)
+        t!("Ask {name}", name = agent.name)
     } else {
-        "Message".to_owned()
+        t!("Message").to_owned()
     };
     let draft = session.drafts.entry(thread).or_default();
     let font = look.font(look.size, Face::Regular, true);
@@ -222,7 +224,7 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
         let field = ui.with_theme(theme, |ui| {
             let field = ui.textarea(&mut draft.text).multiline(1).max_rows(8);
             let field = field.unframed().placeholder(&hint);
-            field.aria_label("Prompt").w_fill().response()
+            field.aria_label(t!("Prompt")).w_fill().response()
         });
         still(ui, &field);
         field
@@ -246,26 +248,51 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Du
     let setup = current(session).clone();
     let known = session.offer.agents.iter().any(|a| a.id == setup.agent);
     let mut panel = None;
+    let adding = session.panel == Some(Panel::Spare);
+    let choosing = adding || session.panel == Some(Panel::Agent);
+    let some = !session.offer.agents.is_empty();
+    let ready = match &session.open {
+        Some(open) => open.loaded,
+        None => {
+            !some
+                || session
+                    .offer
+                    .projects
+                    .iter()
+                    .any(|p| p.folder == setup.folder)
+        }
+    };
+    if !known && ready && (some || session.offer.spare.is_some()) {
+        let label = if some {
+            t!("Choose agent")
+        } else {
+            t!("Add agent")
+        };
+        let r = toggle(ui, look, "plus", label, choosing, SOFT);
+        if r.clicked() {
+            panel = Some(if some { Panel::Agent } else { Panel::Spare })
+        }
+        if choosing {
+            agent_menu(ui, s, look, session, r.rect(), now)
+        }
+    }
     if known {
         let (mark, label) = {
             let agent = session.offer.agents.iter().find(|a| a.id == setup.agent);
             agent.map_or_else(Default::default, |a| (a.logo.clone(), a.name.clone()))
         };
-        let open = session.panel == Some(Panel::Agent);
-        let r = square(ui, look, &label, open, |ui| {
+        let r = square(ui, look, &label, choosing, |ui| {
             logo(ui, look, &mark, &label, 18.)
         });
         if r.clicked() {
             panel = Some(Panel::Agent)
         }
-        if open {
-            menu_at(ui, s, look, r.rect(), CHOICE_W, |ui| {
-                agents(ui, look, session, now)
-            })
+        if choosing {
+            agent_menu(ui, s, look, session, r.rect(), now)
         }
         let open = session.panel == Some(Panel::Model);
         let label = if setup.model.is_empty() && setup.effort.is_empty() {
-            "Model and effort".into()
+            t!("Model and effort").into()
         } else {
             model(&session.offer, &setup, true).1
         };
@@ -296,7 +323,7 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Du
         let open = session.panel == Some(Panel::Workflow);
         let used = setup.orchestra || !setup.workflow.is_empty();
         let label = if setup.workflow.is_empty() {
-            "Orchestra"
+            t!("Orchestra")
         } else {
             &setup.workflow
         };
@@ -326,14 +353,17 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Du
                 access(ui, look, session, now)
             })
         }
-        if icon_button(ui, look, "paperclip", "Attach pictures").clicked() {
-            let dialog = FileDialog::open_files().title("Attach");
-            ui.show_file_dialog(PICTURES, dialog.filter("Pictures", &["png", "jpg", "jpeg"]))
+        if icon_button(ui, look, "paperclip", t!("Attach pictures")).clicked() {
+            let dialog = FileDialog::open_files().title(t!("Attach"));
+            ui.show_file_dialog(
+                PICTURES,
+                dialog.filter(t!("Pictures"), &["png", "jpg", "jpeg"]),
+            )
         }
     }
     ui.spacer();
     if let Some(used) = session.open.as_ref().and_then(|o| o.context) {
-        let label = format!("Context, {used}% full");
+        let label = t!("Context, {used}% full", used);
         let area = ui.row().size(28, 26).center();
         let (_, r) = area.children_with_response(|ui| {
             context_mark(ui, look, f32::from(used) / 100.);
@@ -364,9 +394,9 @@ fn send_button(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duratio
     let ready = typed && !sending && session.up();
     let stop = !run.is_empty() && !typed;
     let label = match (stop, run.is_empty()) {
-        (true, _) => "Stop",
-        (_, false) => "Queue prompt",
-        _ => "Send",
+        (true, _) => t!("Stop"),
+        (_, false) => t!("Queue prompt"),
+        _ => t!("Send"),
     };
     let colours = if stop || ready || sending {
         (INK, INK_HOVER, SOFT)
@@ -399,17 +429,30 @@ fn send_button(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duratio
 }
 
 /// Where a new thread works, under the prompt box.
-fn place(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session) {
+fn place(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Duration) {
     let row = ui.row().w_fill().h(36).px(10).gap(2).items_center();
     row.children(|ui| {
         let folder = &session.task.setup.folder;
         let project = session.offer.projects.iter().find(|p| p.folder == *folder);
-        let name = project.map_or("No projects", |p| p.name.as_str());
+        let can_look = session.offer.spare.is_some();
+        let several = !session.offer.projects.is_empty();
+        let name = match project {
+            Some(p) => p.name.as_str(),
+            None if can_look || several => t!("Choose folder"),
+            None => t!("First choose a folder on the other computer"),
+        };
         let copies = project.is_some_and(|p| p.copies);
         let r = folder_choice(ui, look, name);
         let open = session.panel == Some(Panel::Project);
-        if r.clicked() && project.is_some() {
+        if session.panel == Some(Panel::Folders) {
+            menu_at(ui, s, look, r.rect(), DETAIL_W, |ui| {
+                folders(ui, look, session, now)
+            })
+        }
+        if r.clicked() && several {
             session.present(Panel::Project)
+        } else if r.clicked() && can_look {
+            session.present(Panel::Folders)
         }
         if open {
             menu_at(ui, s, look, r.rect(), CHOICE_W, |ui| {
@@ -429,18 +472,126 @@ fn place(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session) {
                     session.select(folder);
                     session.close()
                 }
+                if can_look && add_item(ui, look, t!("Choose folder")).clicked() {
+                    session.present(Panel::Folders)
+                }
             })
         }
         if copies {
             let on = session.task.copy;
             let tone = if on { ACCENT } else { SOFT };
-            if toggle(ui, look, "doc.on.doc", "Work in an own copy", on, tone).clicked() {
+            if toggle(ui, look, "doc.on.doc", t!("Work in an own copy"), on, tone).clicked() {
                 session.task.copy = !on;
                 let task = session.task.clone();
                 session.choices.insert(task.setup.folder.clone(), task);
             }
         }
     })
+}
+
+/// Looks through the folders of the other computer.
+fn folders(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
+    let (mut next, mut chosen) = (None, None);
+    let busy = session.pending.is_some();
+    match session.folders(now) {
+        Ok(here) => {
+            if !here.path.is_empty() {
+                let row = ui.row().w_fill().h(MENU_H + 8.).px(8).gap(8).items_center();
+                row.children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .children(|ui| path_text(ui, look, &here.path, 12.));
+                    if main_button(ui, look, t!("Use this folder"), INK).clicked() && !busy {
+                        chosen = Some(here.path.clone())
+                    }
+                });
+                menu_rule(ui, look)
+            }
+            if let Some(up) = &here.up
+                && menu_line(ui, look, "chevron.left", t!("Back"), "").clicked()
+            {
+                next = Some(up.clone())
+            }
+            let rows = here.list.len().min(8) as f32;
+            ui.scroll().w_fill().h(rows * MENU_H).children(|ui| {
+                for folder in &here.list {
+                    if ui.key(&folder.id, |ui| {
+                        menu_line(ui, look, "folder", &folder.name, "").clicked()
+                    }) {
+                        next = Some(folder.id.clone())
+                    }
+                }
+            });
+            if here.list.is_empty() {
+                nothing(ui, look, t!("No folders in here"))
+            }
+        }
+        Err((text, wait)) => {
+            nothing(ui, look, text);
+            if let Some(wait) = wait {
+                ui.request_repaint_after(wait)
+            } else if menu_line(ui, look, "chevron.left", t!("Home"), "").clicked() {
+                next = Some(String::new())
+            }
+        }
+    }
+    if let Some(folder) = next {
+        session.query(Query::Folders(folder))
+    }
+    if let Some(folder) = chosen {
+        session.pending = session.act(Action::Open { folder })
+    }
+}
+
+fn nothing(ui: &mut Ui<'_>, look: &Look, text: &str) {
+    ui.row().w_fill().px(8).py(6).children(|ui| {
+        ink(ui, look, text, 13., Face::Regular, SOFT, false).w_fill();
+    })
+}
+
+fn agent_menu(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    session: &mut Session,
+    at: cpui::Rect,
+    now: Duration,
+) {
+    menu_at(ui, s, look, at, CHOICE_W, |ui| {
+        if session.panel == Some(Panel::Spare) {
+            spare(ui, look, session, now)
+        } else {
+            agents(ui, look, session, now)
+        }
+    })
+}
+
+/// The agents of the other computer that are not in use.
+fn spare(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
+    let mut next = None;
+    let spare = session.offer.spare.as_deref().unwrap_or_default();
+    for agent in spare {
+        let r = ui.key(&agent.id, |ui| {
+            option(ui, look, &agent.name, false, |ui| {
+                logo(ui, look, &agent.logo, &agent.name, 18.)
+            })
+        });
+        if r.clicked() {
+            next = Some(Action::Use {
+                agent: agent.id.clone(),
+            })
+        }
+    }
+    if spare.is_empty() {
+        nothing(ui, look, t!("Install an agent there and sign in"))
+    }
+    if next.is_some() && !session.up() {
+        session.tell(t!("No connection"), false, now)
+    } else if let Some(action) = next
+        && session.pending.is_none()
+    {
+        session.pending = session.act(action)
+    }
 }
 
 fn agents(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
@@ -470,6 +621,10 @@ fn agents(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
         });
         session.close()
     }
+    let more = session.offer.spare.as_ref().is_some_and(|a| !a.is_empty());
+    if more && add_item(ui, look, t!("Add agent")).clicked() {
+        session.present(Panel::Spare)
+    }
 }
 
 fn models(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
@@ -485,7 +640,7 @@ fn models(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
             .models
             .iter()
             .map(|m| (m.id.as_str(), m.name.as_str()));
-        for (id, name) in std::iter::once(("", "Default")).chain(names) {
+        for (id, name) in std::iter::once(("", t!("Default"))).chain(names) {
             if ui.key(id, |ui| {
                 option(ui, look, name, id == setup.model, |_| {}).clicked()
             }) {
@@ -499,10 +654,10 @@ fn models(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
         let row = ui.row().w_fill().h(MENU_H).gap(2).items_center();
         row.children(|ui| {
             let names = levels.iter().map(|l| (l.id.as_str(), l.name.as_str()));
-            for (id, name) in std::iter::once(("", "Default")).chain(names) {
+            for (id, name) in std::iter::once(("", t!("Default"))).chain(names) {
                 let on = id == setup.effort;
                 let r = ui.key(("effort", id), |ui| {
-                    segment(ui, look, name, &format!("{name} effort"), on)
+                    segment(ui, look, name, &t!("{name} effort", name), on)
                 });
                 if r.clicked() {
                     effort = Some(id.to_owned())
@@ -526,7 +681,7 @@ fn models(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
 fn workflows(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
     let setup = current(session).clone();
     let mut next = None;
-    if option(ui, look, "Orchestra", setup.orchestra, |ui| {
+    if option(ui, look, t!("Orchestra"), setup.orchestra, |ui| {
         symbol(ui, look, "orchestra", 12., SOFT)
     })
     .clicked()
@@ -570,7 +725,7 @@ fn access(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
         let (own, name) = mode_name(mode);
         let (mark, tone) = mode_symbol(own);
         let on = mode == setup.mode;
-        let r = ui.key(name, |ui| {
+        let r = ui.key(own, |ui| {
             menu_row(ui, look, false).children(|ui| {
                 menu_mark(ui, look, mark, tone);
                 menu_text(ui, look, name, INK, Face::Regular);

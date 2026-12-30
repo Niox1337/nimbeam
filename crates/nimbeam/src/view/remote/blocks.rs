@@ -1,7 +1,7 @@
 //! Draws the blocks of a conversation on another computer.
 
 use crate::view::{
-    steps::{fold_mark, step_counts, step_mark},
+    steps::{fold_mark, step_counts, step_mark, step_words},
     theme::{Face, Look, caption, ink},
     widgets::*,
 };
@@ -11,6 +11,7 @@ use nimbeam_link::{
     Block, Kind, Span, Status,
     session::{Piece, plain, plain_block},
 };
+use nimbeam_locale::t;
 
 const INDENT: f32 = 14.;
 
@@ -37,7 +38,7 @@ pub fn piece(
     source: Source,
 ) -> Option<String> {
     match piece {
-        Piece::One(at) => block(ui, look, &blocks[at]),
+        Piece::One(at) => block(ui, look, &blocks[at], digits(blocks, at)),
         Piece::Steps(from, to) => {
             for (at, one) in blocks[from..to].iter().enumerate() {
                 ui.key(at, |ui| step(ui, look, one, false));
@@ -58,10 +59,10 @@ pub fn piece(
             let block = (source as u64, from);
             let (link, area) = ui.column().w_fill().children_with_response(|ui| {
                 let (link, copy, save) = if grid {
-                    (table(ui, look, rows), "Copy table", "Save CSV")
+                    (table(ui, look, rows), t!("Copy table"), t!("Save CSV"))
                 } else {
                     code(ui, look, rows, false);
-                    (None, "Copy code", "Save code")
+                    (None, t!("Copy code"), t!("Save code"))
                 };
                 let buttons = [("doc.on.doc", copy), ("square.and.arrow.down", save)];
                 if let Some(which) = block_corner(ui, look, pick.over(block), &buttons) {
@@ -127,6 +128,7 @@ pub fn step(ui: &mut Ui<'_>, look: &Look, block: &Block, nested: bool) -> bool {
         return false;
     };
     let text = plain_block(block);
+    let words = step_words(&text);
     let tone = match (failed, running) {
         (true, _) => FAULT,
         (_, true) => SOFT,
@@ -143,15 +145,15 @@ pub fn step(ui: &mut Ui<'_>, look: &Look, block: &Block, nested: bool) -> bool {
         line.w_fill().h(height).gap(6).children(|ui| {
             lead_mark(ui, |ui| {
                 if running {
-                    spinner(ui, look, 11., ACCENT, "Working")
+                    spinner(ui, look, 11., ACCENT, t!("Working"))
                 } else if failed {
                     symbol(ui, look, "xmark.circle.fill", 12., tone)
                 } else {
                     symbol(ui, look, step_mark(&text), 12., tone)
                 }
             });
-            caption(ui, look, &text, 12., Face::Mono, tone).w_fill();
-            step.is_some() && action(ui, &format!("Show {text}"), false, height).clicked()
+            caption(ui, look, &words, 12., Face::Mono, tone).w_fill();
+            step.is_some() && action(ui, &t!("Show {text}", text = words), false, height).clicked()
         })
     })
 }
@@ -163,7 +165,8 @@ pub fn steps(ui: &mut Ui<'_>, look: &Look, blocks: &[Block], open: bool) -> bool
     let count = |wanted: fn(&Kind) -> bool| blocks.iter().filter(|b| wanted(&b.kind)).count();
     let failed = count(|k| matches!(k, Kind::Step { failed: true, .. }));
     let ended = count(|k| matches!(k, Kind::Step { running: false, .. }));
-    let label = format!("{} steps", blocks.len());
+    let count = blocks.len();
+    let label = t!("{count} steps", count);
     let mut marks: Vec<&str> = vec![];
     for block in blocks {
         let mark = step_mark(
@@ -180,7 +183,7 @@ pub fn steps(ui: &mut Ui<'_>, look: &Look, blocks: &[Block], open: bool) -> bool
     line.children(|ui| {
         lead_mark(ui, |ui| {
             if running {
-                spinner(ui, look, 11., ACCENT, "Working")
+                spinner(ui, look, 11., ACCENT, t!("Working"))
             } else {
                 symbol(ui, look, fold_mark(open), 11., FAINT)
             }
@@ -190,12 +193,40 @@ pub fn steps(ui: &mut Ui<'_>, look: &Look, blocks: &[Block], open: bool) -> bool
         for mark in marks {
             symbol(ui, look, mark, 12., FAINT)
         }
-        let verb = if open { "Collapse" } else { "Expand" };
-        action(ui, &format!("{verb} {label}"), open, 26.).clicked()
+        let label = if open {
+            t!("Collapse {count} steps", count)
+        } else {
+            t!("Expand {count} steps", count)
+        };
+        action(ui, &label, open, 26.).clicked()
     })
 }
 
-fn block(ui: &mut Ui<'_>, look: &Look, block: &Block) -> Option<String> {
+/// The digits of the number of an item, 0 when it has none.
+fn number(item: &Block) -> usize {
+    let mark = item.cells.first().map_or(String::new(), |cell| plain(cell));
+    let number = mark.strip_suffix('.').unwrap_or_default();
+    let digits = number.bytes().all(|b| b.is_ascii_digit());
+    if digits { number.len() } else { 0 }
+}
+
+/// The digits of the longest number in the list of the item at `at`.
+fn digits(blocks: &[Block], at: usize) -> usize {
+    let own = &blocks[at];
+    let same = |b: &&Block| {
+        let item = b.kind == Kind::Item && b.quotes == own.quotes && number(b) > 0;
+        b.inset > own.inset || item && b.inset == own.inset
+    };
+    if !same(&own) {
+        return 0;
+    }
+    let before = blocks[..at].iter().rev().take_while(same);
+    let list = before.chain(blocks[at..].iter().take_while(same));
+    let list = list.filter(|b| b.inset == own.inset);
+    list.map(number).max().unwrap_or(0)
+}
+
+fn block(ui: &mut Ui<'_>, look: &Look, block: &Block, digits: usize) -> Option<String> {
     let cell = |at: usize| block.cells.get(at).map_or(&[][..], Vec::as_slice);
     match &block.kind {
         Kind::Prompt => {
@@ -255,9 +286,15 @@ fn block(ui: &mut Ui<'_>, look: &Look, block: &Block) -> Option<String> {
                     Kind::Item => {
                         let mark = plain(cell(0));
                         let font = look.font(look.size, Face::Regular, true);
-                        let room = ui.font_system().measure(font, &mark).ceil().max(8.) + 6.;
-                        ui.column().w_fill().pl(room).children(|ui| {
-                            ui.row().absolute().top(0).left(0).children(|ui| {
+                        let widest = match digits {
+                            0 => mark.clone(),
+                            n => format!("{}.", "0".repeat(n)),
+                        };
+                        let room = ui.font_system().measure(font, &widest).ceil().max(8.);
+                        ui.column().w_fill().pl(room + 6.).children(|ui| {
+                            let column = ui.row().absolute().top(0).left(0).w(room);
+                            let column = column.when(digits > 0, |c| c.justify_end());
+                            column.children(|ui| {
                                 ink(ui, look, &mark, look.size, Face::Regular, SOFT, true);
                             });
                             spans(ui, look, cell(1), 0., tone, false)

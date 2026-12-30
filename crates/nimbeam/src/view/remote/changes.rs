@@ -10,6 +10,7 @@ use nimbeam_link::{
     Action, Found, Place,
     session::{Panel, Session},
 };
+use nimbeam_locale::t;
 
 pub fn changes(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
     let Some(open) = &session.open else { return };
@@ -23,12 +24,19 @@ pub fn changes(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
         ui.column()
             .fill()
             .center()
-            .children(|ui| spinner(ui, look, 16., FAINT, "Loading"));
+            .children(|ui| spinner(ui, look, 16., FAINT, t!("Loading")));
         return;
     }
     if changes.files.is_empty() {
         let none = changes.blocked.is_empty();
-        return centre(ui, if none { "No changes" } else { &changes.blocked });
+        return centre(
+            ui,
+            if none {
+                t!("No changes")
+            } else {
+                &changes.blocked
+            },
+        );
     }
     let (mut toggle, mut panel) = (None, None);
     let allowed = changes.blocked.is_empty();
@@ -45,7 +53,7 @@ pub fn changes(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
                         "chevron.right"
                     };
                     menu_mark(ui, look, mark, SOFT);
-                    caption(ui, look, &file.path, 12.5, Face::Mono, INK).w_fill();
+                    path_text(ui, look, &file.path, 12.5);
                     for (sign, n, tone) in [('+', file.added, DONE), ('-', file.removed, FAULT)] {
                         if n > 0 {
                             caption(ui, look, &format!("{sign}{n}"), 12., Face::Mono, tone);
@@ -76,7 +84,7 @@ pub fn changes(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
                         .w_fill()
                         .h(36)
                         .center()
-                        .children(|ui| spinner(ui, look, 14., FAINT, "Loading")),
+                        .children(|ui| spinner(ui, look, 14., FAINT, t!("Loading"))),
                     _ => {}
                 }
             })
@@ -93,7 +101,7 @@ pub fn changes(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
             &changes.blocked
         };
         caption(ui, look, text, 12., Face::Regular, SOFT).w_fill();
-        if allowed && main_button(ui, look, "Commit", INK).clicked() {
+        if allowed && main_button(ui, look, t!("Commit"), INK).clicked() {
             panel = Some(Panel::Commit(changes.seen.clone()))
         }
     });
@@ -145,7 +153,7 @@ fn hunk(ui: &mut Ui<'_>, look: &Look, place: &Place, allowed: bool) -> bool {
         if !allowed || place.id.is_empty() {
             return false;
         }
-        block_corner(ui, look, shown, &[("arrow.uturn.backward", "Discard")]).is_some()
+        block_corner(ui, look, shown, &[("arrow.uturn.backward", t!("Discard"))]).is_some()
     });
     if area.hovered() != shown {
         ui.local_mut("over_hunk", || false, |value| *value = area.hovered());
@@ -165,7 +173,7 @@ pub fn commit(ui: &mut Ui<'_>, look: &Look, session: &mut Session, seen: &str) {
     };
     if changes.seen != seen || !changes.blocked.is_empty() {
         let text = if changes.blocked.is_empty() {
-            "The changes are new. Review them again."
+            t!("The changes are new. Review them again.")
         } else {
             &changes.blocked
         };
@@ -173,7 +181,7 @@ pub fn commit(ui: &mut Ui<'_>, look: &Look, session: &mut Session, seen: &str) {
         return;
     }
     let mut message = None;
-    text_box(ui, look, "Commit message", &session.input, 2, |text| {
+    text_box(ui, look, t!("Commit message"), &session.input, 2, |text| {
         message = Some(text)
     });
     for file in &changes.files {
@@ -186,7 +194,7 @@ pub fn commit(ui: &mut Ui<'_>, look: &Look, session: &mut Session, seen: &str) {
                     ("square", FAINT)
                 };
                 menu_mark(ui, look, mark, tone);
-                caption(ui, look, &file.path, 12.5, Face::Mono, INK).w_fill();
+                path_text(ui, look, &file.path, 12.5);
                 action(ui, &file.path, on, MENU_H)
             })
         });
@@ -204,11 +212,11 @@ pub fn commit(ui: &mut Ui<'_>, look: &Look, session: &mut Session, seen: &str) {
         && session.pending.is_none()
         && session.up();
     let clicked = ui.row().w_fill().gap(8).justify_end().children(|ui| {
-        if chip(ui, look, "Cancel", |_| {}).clicked() {
+        if chip(ui, look, t!("Cancel"), |_| {}).clicked() {
             session.close();
             return false;
         }
-        let label = format!("Commit {}", paths.len());
+        let label = t!("Commit {count}", count = paths.len());
         main_button(ui, look, &label, if ready { INK } else { OFF }).clicked()
     });
     if clicked && ready {

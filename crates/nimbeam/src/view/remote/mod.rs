@@ -21,6 +21,7 @@ use nimbeam_link::{
     Action, Change, Found, Kind,
     session::{Panel, Piece, Session, pieces},
 };
+use nimbeam_locale::{t, tr};
 use nimbeam_style::logos::PROFILE_LOGOS;
 use std::time::Duration;
 
@@ -61,7 +62,9 @@ pub fn page(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                     card::card(ui, s, look, &mut session, now, &mut scene.feed.pick)
                 }
             });
-            ui.local_mut("card", || 0., |card| *card = height)
+            if ui.local_mut("card", || 0., |card| std::mem::replace(card, height)) != height {
+                ui.request_repaint()
+            }
         });
         compose::compose(ui, s, look, &mut session, now)
     });
@@ -81,7 +84,7 @@ pub fn page(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
 /// What to say about a connection that is not there.
 fn away(ui: &mut Ui<'_>, session: &Session, now: Duration) -> &'static str {
     if let Some(text) = session.mismatch {
-        return text;
+        return tr(text);
     }
     let (text, wait) = session.away(now);
     if let Some(wait) = wait {
@@ -103,7 +106,7 @@ fn header(
         let row = thread.and_then(|thread| session.row(thread));
         let title = match (row, thread) {
             (Some(row), _) => row.title.as_str(),
-            (None, None) => "New thread",
+            (None, None) => t!("New thread"),
             _ => "",
         };
         let project = row.map_or("", |row| row.project.as_str());
@@ -118,7 +121,7 @@ fn header(
         let pinned = row.is_some_and(|r| r.pinned);
         let open = session.open.as_ref().is_some_and(|o| o.changes.is_some());
         let tone = if open { ACCENT } else { SOFT };
-        if toggle(ui, look, "plusminus", "Changes", open, tone).clicked()
+        if toggle(ui, look, "plusminus", t!("Changes"), open, tone).clicked()
             && let Some(o) = &mut session.open
         {
             o.changes = (!open).then(Default::default);
@@ -126,7 +129,7 @@ fn header(
             session.subscribe()
         }
         let menu = session.panel == Some(Panel::Menu);
-        let r = toggle(ui, look, "ellipsis", "Thread actions", menu, SOFT);
+        let r = toggle(ui, look, "ellipsis", t!("Thread actions"), menu, SOFT);
         if r.clicked() {
             session.present(Panel::Menu)
         }
@@ -141,13 +144,13 @@ fn header(
 }
 
 fn thread_menu(ui: &mut Ui<'_>, look: &Look, session: &mut Session, thread: u64, pinned: bool) {
-    if menu_line(ui, look, "pencil", "Rename", "").clicked() {
+    if menu_line(ui, look, "pencil", t!("Rename"), "").clicked() {
         return session.present(Panel::Rename);
     }
     let (mark, label) = if pinned {
-        ("pin.slash", "Unpin")
+        ("pin.slash", t!("Unpin"))
     } else {
-        ("pin", "Pin")
+        ("pin", t!("Pin"))
     };
     let mut action = None;
     if menu_line(ui, look, mark, label, "").clicked() {
@@ -156,10 +159,10 @@ fn thread_menu(ui: &mut Ui<'_>, look: &Look, session: &mut Session, thread: u64,
             on: !pinned,
         })
     }
-    if menu_line(ui, look, "arrow.triangle.branch", "Fork", "").clicked() {
+    if menu_line(ui, look, "arrow.triangle.branch", t!("Fork"), "").clicked() {
         action = Some(Action::Fork { thread })
     }
-    if menu_line(ui, look, "archivebox", "Archive", "").clicked() {
+    if menu_line(ui, look, "archivebox", t!("Archive"), "").clicked() {
         action = Some(Action::Archive { thread })
     }
     if let Some(action) = action {
@@ -205,13 +208,13 @@ fn conversation(
         ui.column()
             .fill()
             .center()
-            .children(|ui| spinner(ui, look, 16., FAINT, "Loading"));
+            .children(|ui| spinner(ui, look, 16., FAINT, t!("Loading")));
         return;
     }
     let first = usize::from(open.more);
     let count = first + open.pieces.len();
     let pad = column_pad(look, 0., 0., 0.);
-    let below = 28. + ui.local("card", || 0.);
+    let below = 28. + ui.local("card", || 0_f32);
     let (mut earlier, mut fold, mut step, mut link) = (false, None, None, None);
     let list = ui
         .list(count)
@@ -245,9 +248,9 @@ fn conversation(
                 let Some(part) = own else {
                     ui.row().w_fill().justify_center().children(|ui| {
                         if open.earlier {
-                            spinner(ui, look, 14., FAINT, "Loading")
+                            spinner(ui, look, 14., FAINT, t!("Loading"))
                         } else {
-                            earlier = chip(ui, look, "Earlier", |ui| {
+                            earlier = chip(ui, look, t!("Earlier"), |ui| {
                                 symbol(ui, look, "arrow.up", 12., SOFT)
                             })
                             .clicked()
@@ -292,7 +295,8 @@ fn conversation(
     if !ui.is_scrolled_to_end(&list) {
         let place = ui.row().absolute().left(0).right(0).bottom(below - 16.);
         let r = place.justify_center().children(|ui| {
-            panel(ui, look, 1.).children(|ui| icon_button(ui, look, "arrow.down", "Jump to end"))
+            panel(ui, look, 1.)
+                .children(|ui| icon_button(ui, look, "arrow.down", t!("Jump to end")))
         });
         if r.clicked() {
             ui.scroll_to_end(&list)
@@ -326,8 +330,8 @@ fn dialogs(
         return;
     };
     if let Panel::Discard(seen, path, place) = &panel {
-        let title = "Discard this change?";
-        match confirm_popup(ui, look, title, ("Discard", FAULT), path) {
+        let title = t!("Discard this change?");
+        match confirm_popup(ui, look, title, (t!("Discard"), FAULT), path) {
             Some(true) => {
                 session.close();
                 session.act(Action::Discard {
@@ -343,10 +347,10 @@ fn dialogs(
         return;
     }
     let (title, width) = match &panel {
-        Panel::Rename => ("Rename", DETAIL_W),
-        Panel::Edit(_) => ("Edit prompt", WIDE_W),
-        Panel::Commit(_) => ("Commit", WIDE_W),
-        Panel::Step(_) => ("Step", 720.),
+        Panel::Rename => (t!("Rename"), DETAIL_W),
+        Panel::Edit(_) => (t!("Edit prompt"), WIDE_W),
+        Panel::Commit(_) => (t!("Commit"), WIDE_W),
+        Panel::Step(_) => (t!("Step"), 720.),
         _ => return,
     };
     behind(ui, s, look);
@@ -391,14 +395,14 @@ fn detail(
             .w_fill()
             .h(48)
             .center()
-            .children(|ui| spinner(ui, look, 14., FAINT, "Loading")),
+            .children(|ui| spinner(ui, look, 14., FAINT, t!("Loading"))),
     }
 }
 
 fn edit(ui: &mut Ui<'_>, look: &Look, session: &mut Session, thread: u64, panel: &Panel) {
     let (hint, rows) = match panel {
-        Panel::Rename => ("Title", 1),
-        _ => ("Prompt", 3),
+        Panel::Rename => (t!("Title"), 1),
+        _ => (t!("Prompt"), 3),
     };
     let mut new = None;
     let r = text_box(ui, look, hint, &session.input, rows, |text| {
@@ -409,11 +413,11 @@ fn edit(ui: &mut Ui<'_>, look: &Look, session: &mut Session, thread: u64, panel:
     }
     let ready = !session.input.trim().is_empty() && session.pending.is_none() && session.up();
     let clicked = ui.row().w_fill().gap(8).justify_end().children(|ui| {
-        if chip(ui, look, "Cancel", |_| {}).clicked() {
+        if chip(ui, look, t!("Cancel"), |_| {}).clicked() {
             session.close();
             return false;
         }
-        main_button(ui, look, "Save", if ready { INK } else { OFF }).clicked()
+        main_button(ui, look, t!("Save"), if ready { INK } else { OFF }).clicked()
     });
     if ready && (clicked || rows == 1 && r.submitted()) {
         let input = session.input.clone();

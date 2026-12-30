@@ -1,13 +1,16 @@
 use crate::{
     Identity, Invitation, KEY_BYTES, Request, SECRET_BYTES, Update, VERSION,
     noise::{Cipher, Handshake},
-    socket::{Input, MAGIC, Output, halves},
+    relay::is_relay,
+    socket::{Input, MAGIC, Output, Proxies, Stream, Way, dial, halves},
+    to_hex,
 };
 use std::{
     io::{self, ErrorKind, Write},
     net::{Shutdown, TcpStream, ToSocketAddrs},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -19,6 +22,10 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
 /// The computer answers every sign of life, so a longer silence means that it is out of reach.
 const SILENCE: Duration = Duration::from_secs(12);
 const RETRY: Duration = Duration::from_secs(8);
+/// How long the direct ways are tried alone before a relay comes in.
+const HEAD_START: Duration = Duration::from_millis(700);
+/// How long all ways together may take.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// The most bytes of one message from the computer.
 const MESSAGE: usize = 32 << 20;
 
@@ -26,6 +33,7 @@ const MESSAGE: usize = 32 << 20;
 #[derive(Clone)]
 pub struct Target {
     pub computer: [u8; KEY_BYTES],
+    /// Hosts with their ports and relays.
     pub addresses: Vec<String>,
     /// The secret of the invitation, until the phone is paired.
     pub secret: Option<[u8; SECRET_BYTES]>,
@@ -62,6 +70,7 @@ enum Order {
     /// The connection with this number has ended.
     Ended(u64),
     Wake,
+    Redial,
     Quit,
 }
 
@@ -78,12 +87,25 @@ impl Phone {
         own: Known,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
+        Self::start_through(identity, target, own, Arc::new(|_| None), notify)
+    }
+
+    /// Like `start`, with the proxies that lead to the relays.
+    pub fn start_through(
+        identity: Identity,
+        target: Target,
+        own: Known,
+        proxies: Proxies,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
         let (orders, inbox) = mpsc::channel();
         let (sender, events) = mpsc::channel();
         let line = Line {
             identity,
+            addresses: Arc::new(Mutex::new(target.addresses.clone())),
             target,
             own,
+            proxies,
             inbox,
             orders: orders.clone(),
             events: sender,
@@ -104,6 +126,11 @@ impl Phone {
         let _ = self.orders.send(Order::Wake);
     }
 
+    /// Makes a connection through a relay again. A direct one stays.
+    pub fn redial(&self) {
+        let _ = self.orders.send(Order::Redial);
+    }
+
     pub fn event(&self) -> Option<ClientEvent> {
         self.events.try_recv().ok()
     }
@@ -118,7 +145,10 @@ impl Drop for Phone {
 struct Line {
     identity: Identity,
     target: Target,
+    /// Where the computer was last said to be.
+    addresses: Arc<Mutex<Vec<String>>>,
     own: Known,
+    proxies: Proxies,
     inbox: Receiver<Order>,
     orders: Sender<Order>,
     events: Sender<ClientEvent>,
@@ -166,7 +196,7 @@ impl Line {
                 let left = until.saturating_duration_since(Instant::now());
                 match self.inbox.recv_timeout(left) {
                     Ok(Order::Send(_) | Order::Ended(_)) => {}
-                    Ok(Order::Wake) | Err(RecvTimeoutError::Timeout) => break,
+                    Ok(Order::Wake | Order::Redial) | Err(RecvTimeoutError::Timeout) => break,
                     Ok(Order::Quit) | Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
@@ -176,45 +206,42 @@ impl Line {
 
     /// Tries every address at the same time and takes the first that turns out to be the computer.
     fn connect(&self) -> io::Result<(Cipher, Input, Output)> {
-        let (sender, streams) = mpsc::channel();
-        for address in self.target.addresses.clone() {
-            let sender = sender.clone();
+        let (sender, found) = mpsc::channel();
+        let late = Late(Arc::default());
+        let addresses = self.addresses.lock();
+        let addresses = addresses.unwrap_or_else(PoisonError::into_inner).clone();
+        // Only the relay knows whether it was the computer that has hung up.
+        let relayed = addresses.iter().any(|a| is_relay(a));
+        for address in addresses {
+            let (sender, late) = (sender.clone(), late.0.clone());
+            let (own, target) = (self.identity.clone(), self.target.clone());
+            let proxies = self.proxies.clone();
             thread::Builder::new().spawn(move || {
-                for to in address.to_socket_addrs().into_iter().flatten() {
-                    if let Ok(stream) = TcpStream::connect_timeout(&to, REACH) {
-                        let _ = sender.send(stream);
-                        return;
-                    }
-                }
+                let greeted = reach(&address, &target, &proxies, &late)
+                    .and_then(|(input, output)| greet(&own, &target, input, output));
+                let _ = sender.send((is_relay(&address), greeted));
             })?;
         }
         drop(sender);
         let mut last = ErrorKind::HostUnreachable.into();
-        // The name of the computer can take longer to look up than the connection.
-        let until = Instant::now() + REACH * 2;
-        while let Ok(stream) = streams.recv_timeout(until.saturating_duration_since(Instant::now()))
+        let until = Instant::now() + PATIENCE;
+        while let Ok((by_relay, greeted)) =
+            found.recv_timeout(until.saturating_duration_since(Instant::now()))
         {
-            match self.greet(stream) {
-                Ok(line) => return Ok(line),
-                Err(e) => last = e,
+            match greeted {
+                Ok(greeted) => return self.enter(greeted),
+                // The relay says so when the computer itself has hung up.
+                Err(e) if by_relay && e.kind() == ErrorKind::PermissionDenied => return Err(e),
+                Err(e) if !relayed => last = e,
+                Err(_) => {}
             }
         }
         Err(last)
     }
 
-    fn greet(&self, mut stream: TcpStream) -> io::Result<(Cipher, Input, Output)> {
-        stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(SILENCE))?;
-        stream.set_write_timeout(Some(SILENCE))?;
-        stream.write_all(MAGIC)?;
-        let (mut input, mut output) = halves(stream, false, vec![])?;
-        let secret = self.target.secret.as_ref().map(Invitation::mixed);
-        let mut handshake =
-            Handshake::phone(&self.identity, &self.target.computer, secret.as_ref())?;
-        let mut first = vec![secret.is_some().into()];
-        first.extend(handshake.write()?);
-        output.packet(&first)?;
-        handshake.read(&input.packet()?)?;
+    /// Ends the handshake with the computer that was chosen.
+    fn enter(&self, greeted: Greeted) -> io::Result<(Cipher, Input, Output)> {
+        let (mut handshake, input, mut output) = greeted;
         output.packet(&handshake.write()?)?;
         let cipher = handshake.finish()?;
         let hello = Request::Hello {
@@ -238,9 +265,16 @@ impl Line {
         let heard = Arc::new(std::sync::atomic::AtomicU64::new(clock()));
         let (open, events, notify) = (cipher.clone(), self.events.clone(), self.notify.clone());
         let (orders, last) = (self.orders.clone(), heard.clone());
+        let known = self.addresses.clone();
         thread::Builder::new().spawn(move || {
             while let Ok(update) = message(&open, &mut input) {
-                last.store(clock(), std::sync::atomic::Ordering::Relaxed);
+                last.store(clock(), Ordering::Relaxed);
+                if let Update::Welcome { addresses, .. } = &update
+                    && !addresses.is_empty()
+                {
+                    let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+                    known.clone_from(addresses)
+                }
                 if update != Update::Pong {
                     let _ = events.send(ClientEvent::Update(update.into()));
                     notify()
@@ -252,10 +286,11 @@ impl Line {
             match self.inbox.recv_timeout(SIGN_OF_LIFE) {
                 Ok(Order::Send(request)) => send(&cipher, &mut output, &request)?,
                 Ok(Order::Ended(ended)) if ended == number => break,
-                Ok(Order::Ended(_)) => {}
+                Ok(Order::Redial) if output.is_relayed() => break,
+                Ok(Order::Ended(_) | Order::Redial) => {}
                 Ok(Order::Wake) => {
                     // The clock of the threads stands still while the phone sleeps.
-                    let last = heard.load(std::sync::atomic::Ordering::Relaxed);
+                    let last = heard.load(Ordering::Relaxed);
                     if clock().saturating_sub(last) > SILENCE.as_millis() as u64 {
                         break;
                     }
@@ -268,6 +303,64 @@ impl Line {
         drop(closer);
         Ok(End::Lost)
     }
+}
+
+/// Tells the ways that have not begun yet that one is found.
+struct Late(Arc<AtomicBool>);
+impl Drop for Late {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed)
+    }
+}
+
+type Greeted = (Handshake, Input, Output);
+
+/// Opens a connection to an address, which can still be one of another computer.
+fn reach(
+    address: &str,
+    target: &Target,
+    proxies: &Proxies,
+    late: &AtomicBool,
+) -> io::Result<(Input, Output)> {
+    if is_relay(address) {
+        thread::sleep(HEAD_START);
+        if late.load(Ordering::Relaxed) {
+            return Err(ErrorKind::Interrupted.into());
+        }
+        let path = format!("/link?to={}", to_hex(&target.computer));
+        return dial(address, &path, proxies);
+    }
+    let mut last = ErrorKind::HostUnreachable.into();
+    for to in address.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&to, REACH) {
+            Ok(mut stream) => {
+                stream.set_nodelay(true)?;
+                stream.write_all(MAGIC)?;
+                return halves(Stream::Open(stream.into()), Way::Plain, vec![]);
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// The first half of the handshake, after which the computer has proved who it is.
+fn greet(
+    own: &Identity,
+    target: &Target,
+    mut input: Input,
+    mut output: Output,
+) -> io::Result<Greeted> {
+    let stream = input.stream()?;
+    stream.set_read_timeout(Some(SILENCE))?;
+    stream.set_write_timeout(Some(SILENCE))?;
+    let secret = target.secret.as_ref().map(Invitation::mixed);
+    let mut handshake = Handshake::phone(own, &target.computer, secret.as_ref())?;
+    let mut first = vec![secret.is_some().into()];
+    first.extend(handshake.write()?);
+    output.packet(&first)?;
+    handshake.read(&input.packet()?)?;
+    Ok((handshake, input, output))
 }
 
 struct Closer(TcpStream);

@@ -5,6 +5,7 @@ use crate::{
 };
 use cpui::{IconName, Scrollbar, Ui};
 use nimbeam_link::{Action, Row, Status};
+use nimbeam_locale::{t, tr};
 use nimbeam_style::palettes::*;
 
 pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
@@ -27,7 +28,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                         let text = away(ui, s);
                         words(ui, l, text, SUB, SOFT).w_fill();
                     }
-                    press(ui, &format!("Computers, {}", s.computer)).clicked()
+                    press(ui, &t!("Computers, {computer}", computer = s.computer)).clicked()
                 })
             {
                 s.present(Panel::Computers)
@@ -36,7 +37,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             let search = ui
                 .row()
                 .disabled(!up)
-                .children(|ui| icon_button(ui, l, IconName::Search, "Search", tone));
+                .children(|ui| icon_button(ui, l, IconName::Search, t!("Search"), tone));
             if search.clicked() && up {
                 s.present(Panel::Search)
             }
@@ -50,7 +51,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             let usage = ui.row().size(TOUCH, TOUCH).disabled(!up);
             if usage.center().children(|ui| {
                 ring(ui, l, Some(used));
-                described(ui, "Usage", &format!("{used}%")).clicked()
+                described(ui, t!("Usage"), &format!("{used}%")).clicked()
             }) && up
             {
                 s.present(Panel::Usage)
@@ -81,7 +82,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             .scrollbar(Scrollbar::Never)
             .children(|ui| {
                 for name in std::iter::once("").chain(projects.iter().map(|n| n.as_str())) {
-                    let text = if name.is_empty() { "All" } else { name };
+                    let text = if name.is_empty() { t!("All") } else { name };
                     let (tone, ground) = if s.project == name {
                         (INK, HOVER)
                     } else {
@@ -92,7 +93,11 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                         chip.center().bg(l.color(ground)).children(|ui| {
                             words(ui, l, text, SUB, tone).font_medium();
                         });
-                        let state = if name == s.project { "Selected" } else { "" };
+                        let state = if name == s.project {
+                            t!("Selected")
+                        } else {
+                            ""
+                        };
                         if described(ui, text, state).clicked() {
                             s.project = name.to_owned()
                         }
@@ -107,10 +112,10 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
     let mut answer = None;
     s.leaving.retain(|(time, _, _)| card::folding(ui, *time));
     if s.rows.is_empty() && s.leaving.is_empty() || s.mismatch.is_some() {
-        let text = s.mismatch.unwrap_or(match s.line {
+        let text = s.mismatch.map(tr).unwrap_or(match s.line {
             Line::Joining | Line::Down => away(ui, s),
-            Line::Up if !s.listed => "Loading…",
-            Line::Up => "No threads yet",
+            Line::Up if !s.listed => t!("Loading…"),
+            Line::Up => t!("No threads yet"),
         });
         centre(ui, l, text)
     } else {
@@ -118,10 +123,10 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             let (_, start) = ui.row().w_fill().children_with_response(|_| {});
             let top = start.rect().y;
             let groups: [(&str, &[Status]); 4] = [
-                ("Needs you", &[Status::Asks]),
-                ("Running", &[Status::Working]),
-                ("Done", &[Status::Unread, Status::Failed]),
-                ("Earlier", &[Status::Idle]),
+                (t!("Needs you"), &[Status::Asks]),
+                (t!("Running"), &[Status::Working]),
+                (t!("Done"), &[Status::Unread, Status::Failed]),
+                (t!("Earlier"), &[Status::Idle]),
             ];
             let now = s.now_ms(ui.elapsed());
             for (title, kinds) in groups {
@@ -214,7 +219,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                 .bg(l.color(MIST))
                 .border(1, l.color(LINE))
                 .children(|ui| {
-                    words(ui, l, "New task", TEXT, FAINT).w_fill();
+                    words(ui, l, t!("New task"), TEXT, FAINT).w_fill();
                     ui.row()
                         .size(CHIP, CHIP)
                         .rounded(ROUND)
@@ -225,7 +230,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                                 .size(ICON)
                                 .text_color(l.color(if up { PAPER } else { SOFT }));
                         });
-                    press(ui, "New task").clicked()
+                    press(ui, t!("New task")).clicked()
                 });
             if go && up {
                 s.start()
@@ -235,16 +240,9 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
 }
 
 fn thread(ui: &mut Ui<'_>, l: &Look, r: &Row, now: u64, card: bool) -> bool {
-    let state = match r.status {
-        Status::Working => "running",
-        Status::Asks => "waits for you",
-        Status::Failed => "failed",
-        Status::Unread => "unread",
-        Status::Idle => "earlier",
-    };
     let info = match r.status {
         Status::Working if !r.note.is_empty() => r.note.clone(),
-        Status::Failed => format!("Failed · {}", r.project),
+        Status::Failed => format!("{} · {}", t!("Failed"), r.project),
         _ => r.project.clone(),
     };
     let large = ui.theme().text_scale > 1.;
@@ -281,17 +279,24 @@ fn thread(ui: &mut Ui<'_>, l: &Look, r: &Row, now: u64, card: bool) -> bool {
             );
         } else {
             let time = match now.saturating_sub(r.at_ms) / 60000 {
-                0 => "<1m".into(),
-                m @ 1..60 => format!("{m}m"),
-                m @ 60..1440 => format!("{}h", m / 60),
-                m => format!("{}d", m / 1440),
+                0 => t!("<1m").into(),
+                m @ 1..60 => t!("{minutes}m", minutes = m),
+                m @ 60..1440 => t!("{hours}h", hours = m / 60),
+                m => t!("{days}d", days = m / 1440),
             };
             words(ui, l, &time, SUB, SOFT).tabular_nums(true);
             if r.status == Status::Working {
                 ring(ui, l, None)
             }
         }
-        let mut label = format!("{}, {} {state}", r.title, r.project);
+        let (title, project) = (&r.title, &r.project);
+        let mut label = match r.status {
+            Status::Working => t!("{title}, {project} running", title, project),
+            Status::Asks => t!("{title}, {project} waits for you", title, project),
+            Status::Failed => t!("{title}, {project} failed", title, project),
+            Status::Unread => t!("{title}, {project} unread", title, project),
+            Status::Idle => t!("{title}, {project} earlier", title, project),
+        };
         if !r.note.is_empty() {
             label.push_str(", ");
             label.push_str(&r.note)

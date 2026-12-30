@@ -8,9 +8,10 @@ use crate::view::{
 use crate::*;
 use cpui::{Color, Sizing, Ui};
 use nimbeam_link::{
-    Card, Filled, Item, Reply,
-    session::{Session, Way, filled, pieces},
+    Block, Card, Filled, Item, Kind, Reply,
+    session::{Piece, Session, Way, filled, pieces, plain_block},
 };
+use nimbeam_locale::t;
 use std::time::Duration;
 
 /// Shows the request that waits in the open thread. Returns the height of its card.
@@ -43,13 +44,19 @@ pub fn card(
                 let room = (ui.window_size().1 * 0.35).clamp(64., 320.);
                 let body = ui.scroll().w_fill().h(Sizing::Fit).max_h(room);
                 body.px(12).py(10).gap(12).children(|ui| {
+                    let note = [Block::line(Kind::Text, t!("Answer this on the computer."))];
                     for part in pieces(&card.detail) {
-                        ui.key(("detail", part.start()), |ui| {
+                        let at = part.start();
+                        let (blocks, part) = match plain_block(&card.detail[at]).as_str() {
+                            "Answer this on the computer." => (&note[..], Piece::One(0)),
+                            _ => (&card.detail[..], part),
+                        };
+                        ui.key(("detail", at), |ui| {
                             piece(
                                 ui,
                                 s,
                                 look,
-                                &card.detail,
+                                blocks,
                                 part,
                                 pick,
                                 super::blocks::Source::Request,
@@ -81,7 +88,7 @@ fn head(ui: &mut Ui<'_>, look: &Look, card: &Card) {
         caption(ui, look, &card.title, 13., Face::Medium, INK);
         halo(ui, look, WAIT);
         if card.changed {
-            caption(ui, look, "Changed", 12., Face::Medium, WAIT);
+            caption(ui, look, t!("Changed"), 12., Face::Medium, WAIT);
         }
     });
     rule(ui, look)
@@ -99,9 +106,9 @@ fn foot(
     foot.justify_end().flex_wrap().children(|ui| {
         if let Some(way) = sent {
             let text = match way {
-                Way::Going => "Sending",
-                Way::Open => "Checking",
-                Way::Done => "Received",
+                Way::Going => t!("Sending"),
+                Way::Open => t!("Checking"),
+                Way::Done => t!("Received"),
             };
             caption(ui, look, text, 12., Face::Regular, SOFT);
             return None;
@@ -178,9 +185,9 @@ fn question(ui: &mut Ui<'_>, look: &Look, item: &Item, fill: &mut Filled, locked
         }
         if item.custom || item.options.is_empty() {
             let hint = match item.kind.as_str() {
-                "integer" => "Whole number",
-                "number" => "Number",
-                _ => "Your answer",
+                "integer" => t!("Whole number"),
+                "number" => t!("Number"),
+                _ => t!("Your answer"),
             };
             let mut new = None;
             text_box(ui, look, hint, &fill.own, 1, |text| new = Some(text));

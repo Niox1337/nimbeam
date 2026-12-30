@@ -50,14 +50,31 @@ fn agent(s: &State, m: Member) -> Agent {
 
 pub(in crate::runtime) fn folders(s: &State) -> impl Iterator<Item = &str> {
     let mut known = HashSet::new();
-    s.settings
-        .projects
-        .iter()
-        .map(|p| p.folder.as_str())
-        .chain([s.settings.prefs.folder.as_str()])
+    let chosen = s.phones.folders.iter();
+    chosen
+        .filter(|_| s.settings.prefs.phones_choose)
+        .map(|(_, folder)| folder)
+        .chain(s.settings.projects.iter().map(|p| &p.folder))
+        .map(String::as_str)
+        .chain([&*s.settings.prefs.folder, &*s.page.last_folder])
         .chain(s.stage.threads.iter().map(Thread::home))
         .filter(move |f| !f.is_empty() && known.insert(*f))
         .take(RECENT)
+}
+
+/// The agents that could run if the user wanted them.
+pub(super) fn spare(s: &State) -> impl Iterator<Item = nimbeam_core::Agent> {
+    let all = s.settings.ensemble().into_iter();
+    all.filter(|&a| {
+        let mut members = s.settings.members(a).into_iter();
+        s.usable(a)
+            && !s.settings.uses(a)
+            && members.any(|m| s.stage.signed.get(&m.key()) != Some(&false))
+    })
+}
+
+pub(super) fn spare_id(agent: nimbeam_core::Agent) -> String {
+    Member { agent, account: 0 }.key().to_string()
 }
 
 pub(in crate::runtime) fn workflows(s: &State) -> impl Iterator<Item = &str> {
@@ -148,6 +165,10 @@ pub(super) struct Catalogue {
 }
 
 impl Catalogue {
+    pub fn hurry(&mut self) {
+        self.due = 0
+    }
+
     pub fn refresh(&mut self, s: &mut State, now: u64, notify: &Notify) -> u64 {
         if let Some(worker) = &self.reading
             && let Some(result) = finished(worker)
@@ -221,6 +242,17 @@ impl Catalogue {
             agents,
             projects,
             workflows: workflows(s).map(String::from).collect(),
+            spare: s.settings.prefs.phones_choose.then(|| {
+                spare(s)
+                    .map(|a| Agent {
+                        id: spare_id(a),
+                        name: a.label().into(),
+                        logo: logo(a),
+                        ..Agent::default()
+                    })
+                    .collect()
+            }),
+            language: nimbeam_locale::stamp(),
         };
         if *self.offer != next {
             self.offer = Arc::new(next)
@@ -236,7 +268,7 @@ pub(super) fn validate(
     existing: Option<&Thread>,
     copy: bool,
 ) -> Result<nimbeam_core::Setup, Outcome> {
-    let invalid = || refused("Choose an available setup.");
+    let invalid = || refused(mark!("Choose an available setup."));
     let Some(project) = offer.projects.iter().find(|p| p.folder == input.folder) else {
         return Err(invalid());
     };

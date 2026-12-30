@@ -1,6 +1,7 @@
 use super::parts::*;
 use crate::app::{Ask, Remote};
 use cpui::{Align, Key, Ui, accesskit::Role};
+use nimbeam_locale::t;
 use nimbeam_style::palettes::*;
 
 /// Shown until the phone has a computer.
@@ -23,40 +24,44 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                 let title = words(ui, look, "Nimbeam", NAME, INK).font_semibold();
                 title.aria_role(Role::Heading);
                 if let Some(offer) = &app.offer {
-                    let host = offer.addresses[0].rsplit_once(':').map_or("", |a| a.0);
-                    let text = format!("Connect this phone to the computer at {host}?");
+                    let first = &offer.addresses[0];
+                    let host = match first.split_once("://") {
+                        Some((_, relay)) => relay,
+                        None => first.rsplit_once(':').map_or("", |a| a.0),
+                    };
+                    let text = t!("Connect this phone to the computer at {host}?", host);
                     instruction(ui, look, &text);
-                    if button(ui, "Connect", true, true).clicked() {
+                    if button(ui, t!("Connect"), true, true).clicked() {
                         ask = Some(Ask::Accept)
                     }
-                    if button(ui, "Cancel", false, true).clicked() {
+                    if button(ui, t!("Cancel"), false, true).clicked() {
                         ask = Some(Ask::Cancel)
                     }
                 } else if app.pairing() {
                     ui.row().gap(GAP).items_center().children(|ui| {
                         ring(ui, look, None);
-                        words(ui, look, "Connecting…", TEXT, SOFT);
+                        words(ui, look, t!("Connecting…"), TEXT, SOFT);
                     });
 
-                    if button(ui, "Cancel", false, true).clicked() {
+                    if button(ui, t!("Cancel"), false, true).clicked() {
                         ask = Some(Ask::Cancel)
                     }
                 } else {
-                    let text = "Scan the code in Settings → Devices on your computer.";
+                    let text = t!("Scan the code in Settings → Devices on your computer.");
                     instruction(ui, look, text);
                     let field = ui
                         .text_input(&mut app.link)
-                        .placeholder("Or paste the link");
-                    let field = field.w_fill().large().aria_label("Link").response();
+                        .placeholder(t!("Or paste the link"));
+                    let field = field.w_fill().large().aria_label(t!("Link")).response();
                     if look.shorter && field.focused() {
                         ui.scroll_into_view(&field)
                     }
                     let ready = !app.link.trim().is_empty();
-                    let go = button(ui, "Connect", true, ready).clicked();
+                    let go = button(ui, t!("Connect"), true, ready).clicked();
                     if go || ready && ui.key_pressed_on(&field, Key::Enter) {
                         ask = Some(Ask::Pair(app.link.clone()))
                     }
-                    if app.adding && button(ui, "Cancel", false, true).clicked() {
+                    if app.adding && button(ui, t!("Cancel"), false, true).clicked() {
                         ask = Some(Ask::Cancel)
                     }
                 }

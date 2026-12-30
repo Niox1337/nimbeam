@@ -89,7 +89,7 @@ impl Uploads {
                 .iter()
                 .any(|f| !unique.insert(f) || !self.pictures.get(f).is_some_and(|p| p.complete))
         {
-            return Err(refused("Upload the pictures again."));
+            return Err(refused(mark!("Upload the pictures again.")));
         }
         Ok(files
             .iter()

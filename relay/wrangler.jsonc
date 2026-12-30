@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "nimbeam-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist" },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "4782", "simple": { "limit": 120, "period": 60 } },
+    { "name": "GUESTS", "namespace_id": "4783", "simple": { "limit": 600, "period": 60 } }
+  ],
+  "routes": [{ "pattern": "link.nimbeam.niox.lol", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

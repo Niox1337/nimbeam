@@ -1,7 +1,7 @@
 use crate::{
     Identity, Invitation, KEY_BYTES, Request, SECRET_BYTES, Update,
     noise::{Cipher, Handshake},
-    socket::{Input, MAGIC, Output, browser, halves},
+    socket::{Input, MAGIC, Output, Stream, Way, browser, halves},
 };
 use std::{
     collections::HashSet,
@@ -250,10 +250,14 @@ fn receive(door: &Arc<Door>, mut stream: TcpStream, id: u64) -> io::Result<()> {
     let mut magic = [0; 4];
     stream.read_exact(&mut magic)?;
     let (mut input, mut output) = if &magic == MAGIC {
-        halves(stream.try_clone()?, false, vec![])?
+        halves(Stream::Open(stream.try_clone()?.into()), Way::Plain, vec![])?
     } else if &magic == b"GET " {
         match browser(&mut stream, door.page.0, door.page.1)? {
-            Some(early) => halves(stream.try_clone()?, true, early)?,
+            Some(early) => halves(
+                Stream::Open(stream.try_clone()?.into()),
+                Way::Browser,
+                early,
+            )?,
             None => return Ok(()),
         }
     } else {

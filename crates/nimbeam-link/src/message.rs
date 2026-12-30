@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const VERSION: u32 = 2;
 /// The port the computer listens on unless another program has it.
@@ -76,6 +77,14 @@ pub enum Action {
         /// Whether it works in a copy of the repository.
         copy: bool,
     },
+    /// Offers a folder of the computer for new threads.
+    Open {
+        folder: String,
+    },
+    /// Offers one of the spare agents for new threads.
+    Use {
+        agent: String,
+    },
     /// Changes what the next prompts of a thread run with.
     Choose {
         thread: u64,
@@ -148,6 +157,10 @@ pub enum Query {
         seen: String,
         path: String,
     },
+    /// The folders in a folder of the computer, or in that of its user when it has no name.
+    Folders(String),
+    /// The texts of the interface in the language of the computer.
+    Texts,
 }
 
 /// What a thread runs with. Every name in it comes from an `Offer`.
@@ -315,6 +328,13 @@ pub struct Offer {
     /// The agents with their accounts, the usual one first.
     pub agents: Vec<Agent>,
     pub workflows: Vec<String>,
+    /// The agents that are installed and not in use, without what they can do. A computer that
+    /// does not list any cannot be asked for its folders either.
+    #[serde(default)]
+    pub spare: Option<Vec<Agent>>,
+    /// Names the language of the computer and its texts. Nothing stands for English.
+    #[serde(default)]
+    pub language: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -399,8 +419,21 @@ pub enum Found {
     Threads(Vec<Hit>),
     Step(Vec<Block>),
     File(Vec<Place>),
+    Folders(Folders),
+    /// Each English text with its translation.
+    Texts(BTreeMap<String, String>),
     /// Why there is no answer.
     Nothing(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Folders {
+    /// The folder they are in, or nothing above the disks.
+    pub path: String,
+    /// The folder around it.
+    pub up: Option<String>,
+    /// Each with its whole path.
+    pub list: Vec<Named>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
