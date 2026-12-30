@@ -29,7 +29,7 @@ for arch in x86_64 aarch64; do
 #!/bin/sh
 for a do
     shift
-    case \$a in --target=*) ;; *) set -- "\$@" "\$a" ;; esac
+    case \$a in --target=* | -Wl,--fix-cortex-a53-843419) ;; *) set -- "\$@" "\$a" ;; esac
 done
 exec zig cc -target $arch-linux-gnu.2.17 "\$@"
 EOF
