@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the tools
+        run: |
+          brew install zig zstd
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
+          rustup default "$RUST_VERSION"
+      - name: Build
+        run: |
+          sh scripts/bundle.sh
+          cargo build --release --locked -p nimbeam -p nimbeam-server --target x86_64-apple-darwin
+      - name: Pack
+        run: |
+          built=target/x86_64-apple-darwin/release
+          servers=Contents/Resources/servers
+          mkdir -p out dist/arm64 dist/x64
+          mv dist/Nimbeam.app dist/arm64/
+          zstd -19 -q "$built/nimbeam-server" -o "dist/arm64/Nimbeam.app/$servers/Darwin-x86_64.zst"
+          ls dist/arm64/Nimbeam.app/$servers
+          test "$(ls dist/arm64/Nimbeam.app/$servers | wc -l)" -eq 5
+          ditto dist/arm64/Nimbeam.app dist/x64/Nimbeam.app
+          cp "$built/nimbeam" dist/x64/Nimbeam.app/Contents/MacOS/Nimbeam
+          cp -R "dist/arm64/Nimbeam.app/$servers" servers
+          for arch in arm64 x64; do
+            codesign --force --sign - "dist/$arch/Nimbeam.app"
+            codesign --verify --strict "dist/$arch/Nimbeam.app"
+            ln -s /Applications "dist/$arch/Applications"
+            hdiutil create -quiet -volname Nimbeam -srcfolder "dist/$arch" -format UDZO "out/Nimbeam-macos-$arch.dmg"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: servers
+          path: servers
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-macos
+          path: out
+
+  windows:
+    needs: macos
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST_VERSION"
+          cargo build --release --locked -p nimbeam --target ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: servers
+          path: Nimbeam/servers
+      - name: Pack
+        run: |
+          mkdir out
+          cp target/${{ matrix.target }}/release/nimbeam.exe Nimbeam/Nimbeam.exe
+          7z a -bso0 out/Nimbeam-windows-${{ matrix.arch }}.zip Nimbeam
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-windows-${{ matrix.arch }}
+          path: out
+
+  linux:
+    needs: macos
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev libxcursor-dev libxrandr-dev libfontconfig-dev libdbus-1-dev
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo build --release --locked -p nimbeam
+      - uses: actions/download-artifact@v8
+        with:
+          name: servers
+          path: nimbeam/servers
+      - name: Pack
+        run: |
+          mkdir out
+          install -m 755 target/release/nimbeam nimbeam/nimbeam
+          cp crates/nimbeam/assets/icon.svg nimbeam/nimbeam.svg
+          tar -czf out/nimbeam-linux-${{ matrix.arch }}.tar.gz nimbeam
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: out
+
+  release:
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: out
+          merge-multiple: true
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "Nimbeam ${GITHUB_REF_NAME#v}" --notes ""
