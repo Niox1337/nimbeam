@@ -36,6 +36,7 @@ void nimbeam_reveal(void) {
 // An empty unified toolbar centers the window buttons in the header row. Full screen has no buttons.
 void nimbeam_title_bar(void) {
     for (NSWindow *window in NSApp.windows) {
+        if (!(window.styleMask & NSWindowStyleMaskTitled)) continue;
         if ([window isKindOfClass:NSPanel.class] || !(window.styleMask & NSWindowStyleMaskFullSizeContentView)) continue;
         BOOL full = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
         if (full == !window.toolbar) continue;
