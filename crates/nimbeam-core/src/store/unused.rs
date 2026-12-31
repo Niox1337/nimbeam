@@ -38,7 +38,7 @@ pub(super) fn names_in(text: &[u8]) -> impl Iterator<Item = &str> {
 }
 
 pub(super) fn is_pasted(name: &str) -> bool {
-    named(name, u8::is_ascii_digit) && name.ends_with(".png")
+    named(name, u8::is_ascii_digit) && (name.ends_with(".png") || name.ends_with(".jpg"))
 }
 
 pub(super) fn is_media(name: &str) -> bool {
@@ -105,6 +105,8 @@ fn only_old_files_that_nothing_names_go() -> io::Result<()> {
         ("attachments/2.png", true),
         ("attachments/3.png", true),
         ("attachments/mine.png", true),
+        ("attachments/6.jpg", true),
+        ("attachments/7.jpg", false),
         ("attachments/5-0-a b.txt", false),
         ("media/0123456789abcdef.mp4", true),
         ("media/fedcba9876543210.png", false),
@@ -116,9 +118,16 @@ fn only_old_files_that_nothing_names_go() -> io::Result<()> {
     fs::write(data.join("attachments/4.png"), "")?;
     fs::write(data.join("drafts.json"), r#"["C:\\d\\attachments\\2.png"]"#)?;
     fs::write(data.join("timeline/1.json"), "x")?;
-    let archived = "![a](</d/media/0123456789abcdef.mp4>) /d/attachments/3.png";
+    let archived =
+        "![a](</d/media/0123456789abcdef.mp4>) /d/attachments/3.png /d/attachments/6.jpg";
     let archived = zstd::encode_all(archived.as_bytes(), 0)?;
     fs::write(data.join("archive/2.json.zst"), archived)?;
+    // An index without the number of its names does not know the photo.
+    let mut index = serde_json::to_value(conversations(data).0)?;
+    let known = &mut index["archive/2.json.zst"];
+    known["names"] = 0.into();
+    known["files"] = serde_json::json!(["0123456789abcdef.mp4", "3.png"]);
+    fs::write(data.join("index.json"), index.to_string())?;
     remove_unused(&temp.0, &temp.0)?;
     remove_old_uploads(data);
     for (name, stays) in files {

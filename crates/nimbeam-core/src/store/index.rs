@@ -9,12 +9,16 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+/// Which names of files the index holds. Another number makes it read every conversation again.
+const NAMES: u8 = 1;
+
 /// What a saved conversation holds, as long as its file keeps its size and time.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Default)]
 #[serde(default)]
 pub(super) struct Known {
     pub bytes: u64,
     changed: u64,
+    names: u8,
     /// The title and folder of an archived thread.
     pub title: String,
     pub folder: String,
@@ -78,7 +82,9 @@ fn read_known(
     let meta = fs::metadata(path)?;
     let changed = meta.modified()?.duration_since(UNIX_EPOCH);
     let changed = changed.map_or(0, |at| at.as_nanos() as u64);
-    if let Some(known) = before.filter(|k| k.bytes == meta.len() && k.changed == changed) {
+    if let Some(known) =
+        before.filter(|k| k.bytes == meta.len() && k.changed == changed && k.names == NAMES)
+    {
         return Ok(known.clone());
     }
     read_stored(path, text)?;
@@ -86,6 +92,7 @@ fn read_known(
     let mut known = Known {
         bytes: meta.len(),
         changed,
+        names: NAMES,
         files: files.map(String::from).collect(),
         ..Default::default()
     };
