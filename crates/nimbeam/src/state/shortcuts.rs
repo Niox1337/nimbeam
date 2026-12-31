@@ -183,13 +183,13 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         } else {
             Theme::Dark
         })),
-        "toggle_terminal" => Msg::Terminal,
         "toggle_sidebar" => Msg::Timeline(TimelineMsg::Hide),
         "close_or_stop" => escape_action(s),
         "previous_thread" | "next_thread" => Msg::Timeline(TimelineMsg::Next(id == "next_thread")),
         "undo" if s.inbox.undo.is_some() && !s.timeline.editing => Msg::Inbox(InboxMsg::Undo),
-        "archive_thread" => Msg::Archive(s.current?),
         _ if s.in_settings => return None,
+        "toggle_terminal" => Msg::Terminal,
+        "archive_thread" => Msg::Archive(s.current?),
         "attach" => Msg::Compose(Writing::Attach),
         "model_menu"
             if s.sending.revision.is_none()

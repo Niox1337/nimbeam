@@ -193,26 +193,34 @@ pub fn attachments(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.scroll().w_fill().max_h(50).children(|ui| {
         ui.flow().w_fill().gap(4).children(|ui| {
             for path in files {
-                let r = ui.key(path, |ui| {
-                    ui.row()
+                ui.key(path, |ui| {
+                    let (_, chip) = ui
+                        .row()
                         .max_w(150)
                         .h(24)
-                        .px(8)
-                        .gap(4)
+                        .pl(8)
                         .items_center()
                         .rounded(look.radius(7.))
                         .bg(look.color(MIST))
-                        .hover(|s| s.bg(look.color(HOVER)))
-                        .active(|s| s.bg(look.color(look.chosen())))
-                        .children(|ui| {
+                        .children_with_response(|ui| {
                             caption(ui, look, folder_name(path), 12., Face::Regular, SOFT);
-                            symbol(ui, look, "xmark", 10., SOFT);
-                            action(ui, &t!("Remove attachment: {path}", path), false, 24.)
-                        })
+                            let r = ui
+                                .row()
+                                .size(22, 24)
+                                .center()
+                                .rounded(look.radius(7.))
+                                .hover(|s| s.bg(look.color(HOVER)))
+                                .active(|s| s.bg(look.color(look.chosen())))
+                                .children(|ui| {
+                                    symbol(ui, look, "xmark", 10., SOFT);
+                                    action(ui, &t!("Remove attachment: {path}", path), false, 24.)
+                                });
+                            on(s, r, || {
+                                Msg::Compose(Writing::Remove(Removal::File(path.clone())))
+                            })
+                        });
+                    hint_label(ui, look, &chip, path, "");
                 });
-                on(s, r, || {
-                    Msg::Compose(Writing::Remove(Removal::File(path.clone())))
-                })
             }
         })
     })

@@ -60,7 +60,7 @@ pub fn dot(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
 /// A dot with a pale ring that comes and goes.
 pub fn halo(ui: &mut Ui<'_>, look: &Look, c: Tone) {
     let mut ring = look.color(c);
-    ring.a *= 0.25 * swell(ui, look);
+    ring.a *= 0.25 * swell(ui, look, true);
     ui.stack().size(14, 14).children(|ui| {
         disc(ui, ring, 14.);
         ui.row()
@@ -70,9 +70,14 @@ pub fn halo(ui: &mut Ui<'_>, look: &Look, c: Tone) {
             .children(|ui| dot(ui, look, c, 6.));
     });
 }
-/// The strength of a mark that comes and goes.
-fn swell(ui: &mut Ui<'_>, look: &Look) -> f32 {
+/// The strength of a mark that comes and goes. One that waits for the user rests after a minute.
+fn swell(ui: &mut Ui<'_>, look: &Look, waits: bool) -> f32 {
     if look.reduced || ui.theme().motion == 0. {
+        return 1.;
+    }
+    let now = ui.elapsed();
+    let since = ui.local("swell", || now);
+    if waits && now.saturating_sub(since) > Duration::from_secs(60) {
         return 1.;
     }
     let phase = (beat(ui) % 12) as f32 / 12. * std::f32::consts::TAU;
@@ -88,7 +93,7 @@ pub fn beat(ui: &mut Ui<'_>) -> u64 {
 }
 pub fn pulse(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
     let mut color = look.color(c);
-    color.a *= swell(ui, look);
+    color.a *= swell(ui, look, c == WAIT);
     disc(ui, color, size);
 }
 pub(super) fn pixel(ui: &Ui<'_>, points: f32) -> f32 {

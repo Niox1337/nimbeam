@@ -352,6 +352,9 @@ fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                 review(ui, s, i, &scene.look, &mut scene.changes)
             } else {
                 scene.changes = DiffPick::default();
+                if s.reading.search.open {
+                    ui.row().size(1, find_height(&scene.look)).children(|_| {});
+                }
                 feed(ui, s, i, scene)
             }
             status(ui, s, i, &scene.look)
@@ -590,6 +593,11 @@ fn notice(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     ink(ui, look, &s.notice, 13., Face::Regular, INK, false);
                 })
         });
+}
+
+/// The height that the search in the open thread takes above the text.
+fn find_height(look: &Look) -> f32 {
+    look.spacing(8.) + 40.
 }
 
 /// The search in the open thread, and the way back to its end.

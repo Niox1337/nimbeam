@@ -189,11 +189,7 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
         File,
         "file_toolbar",
         mark!("Focus file toolbar"),
-        if cfg!(target_os = "macos") {
-            "ctrl+tab"
-        } else {
-            "cmd+tab"
-        },
+        "ctrl+tab",
     );
     add(
         FIND,

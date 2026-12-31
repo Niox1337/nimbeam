@@ -159,7 +159,11 @@ impl State {
         {
             self.composer.dismiss()
         }
-        if switching {
+        let menus = matches!(
+            msg,
+            Preference(super::Preference::Show(_)) | Timeline(TimelineMsg::Search)
+        );
+        if switching || menus {
             self.pull.dismiss()
         }
         if reset {
@@ -177,7 +181,16 @@ impl State {
                 self.focus(Focus::Composer)
             }
         }
-        if switching || matches!(msg, Dismiss | Ensemble | Accounts(_) | Archive(_)) {
+        if switching
+            || matches!(
+                msg,
+                Dismiss
+                    | Ensemble
+                    | Accounts(_)
+                    | Archive(_)
+                    | Preference(super::Preference::Show(_))
+            )
+        {
             self.timeline.close()
         }
         if matches!(msg, Dismiss | Changes | Settings(_) | Ensemble) {
@@ -198,10 +211,6 @@ impl State {
             }
         }
         let close = switching || matches!(msg, Dismiss | Archive(_) | Send | Ensemble);
-        let menus = matches!(
-            msg,
-            Preference(super::Preference::Show(_)) | Timeline(TimelineMsg::Search)
-        );
         if self.cue.open
             && (close || menus || matches!(msg, Model(_) | Meter(_) | Read(super::Read::Find)))
         {

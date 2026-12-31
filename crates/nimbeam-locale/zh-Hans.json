@@ -741,6 +741,7 @@
     "Once": "仅一次",
     "Only read, grep, find and ls. MCP is off.": "只能使用 read、grep、find 和 ls，MCP 已关闭。",
     "Opacity": "不透明度",
+    "Open @pull": "开放中",
     "Open @state": "待处理",
     "Open Usage on claude.ai": "在 claude.ai 查看用量",
     "Open folder over SSH": "通过 SSH 打开文件夹",

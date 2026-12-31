@@ -94,6 +94,9 @@ fn handle_keyboard(
     let had_tab = ui.take_key(Key::Tab);
 
     if terminals.pending_paste.is_some() {
+        if ui.take_key(Key::Enter) {
+            terminals.confirm_paste(true)
+        }
         return;
     }
 

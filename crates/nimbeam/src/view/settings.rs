@@ -379,7 +379,9 @@ fn orchestra_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             caption(ui, look, &text, 12., Face::Regular, SOFT).w_fill();
         });
     } else if s.ranks.loading.is_some() || s.models.searching {
-        pulse(ui, look, FAINT, 16.)
+        setting_row(ui, look, t!("Choice of models"), |ui| {
+            pulse(ui, look, FAINT, 16.)
+        })
     } else {
         let names: Vec<_> = agents.iter().map(|agent| agent.label()).collect();
         meter_note(

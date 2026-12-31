@@ -462,9 +462,11 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
     }
     if let Some(i) = select_idx {
         terminals.select_tab(conversation, i);
+        terminals.take_focus = true;
     }
     if let Some(i) = close_idx {
         terminals.close_tab(conversation, i);
+        terminals.take_focus = true;
     }
     if create_tab {
         let folder = terminals
@@ -589,6 +591,7 @@ fn draw_find_bar(
     }
     if close {
         terminals.close_find();
+        terminals.take_focus = true;
     }
 }
 
@@ -635,6 +638,7 @@ fn draw_paste_confirm(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, a
 
     if let Some(accept) = decision {
         terminals.confirm_paste(accept);
+        terminals.take_focus = true;
     }
 }
 

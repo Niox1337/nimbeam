@@ -24,7 +24,7 @@ pub fn pull_status(ui: &mut Ui<'_>, s: &State, look: &Look) {
         return;
     };
     let (phase, tone) = match pull.phase {
-        PullPhase::Open => (t!("Open" @ "state"), DONE),
+        PullPhase::Open => (t!("Open" @ "pull"), DONE),
         PullPhase::Draft => (t!("Draft"), FAINT),
         PullPhase::Merged => (t!("Merged"), ACCENT),
         PullPhase::Closed => (t!("Closed"), FAULT),
