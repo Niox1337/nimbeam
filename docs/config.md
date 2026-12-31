@@ -175,6 +175,8 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `phones_choose` | boolean | `false` | Let paired phones look through the folders of this computer for a new task and turn on installed agents. |
 | `delete_after` | integer | `0` | Permanently delete threads so many days after they were compressed in the archive. It only works together with `archive_after`. `0` keeps them. |
 
+| `orchestra` | string | `"balanced"` | Choose the models for the parts of Orchestra by their scores. `balanced` also weighs price and age. `best`, `balanced`. |
+| `orchestra_auto` | boolean | `false` | Start a score as soon as the conductor has written it. |
 Older files may use `prefs.edits` instead of `prefs.mode`. The boolean values `true` and `false` select `ask` and `readonly` respectively.
 
 ## Languages
