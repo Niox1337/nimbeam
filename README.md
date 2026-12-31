@@ -1,5 +1,7 @@
 <div align="center">
 
+English · [简体中文](docs/README.zh-CN.md)
+
 <img src="crates/nimbeam/assets/icon.svg" width="112" alt="">
 
 # Nimbeam
@@ -41,8 +43,10 @@ Install an agent, sign in to it, then turn it on with the plus below the prompt.
 
 No account, no telemetry. Conversations stay on your computer. [Read more](docs/privacy.md)
 
+Prefer a lightweight editor? Try [Winc](https://winc.si).
+
 ## License
 
-[AGPL-3.0](LICENSE). Parts come from [Winc](https://github.com/DEEIX-AI/Winc) and [Plinth](https://github.com/DEEIX-AI/plinth) under GPL-3.0.
+[AGPL-3.0](LICENSE)
 
 </div>
