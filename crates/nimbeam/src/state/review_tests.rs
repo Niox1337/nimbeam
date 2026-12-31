@@ -123,3 +123,61 @@ fn every_character_of_a_line_with_tabs_is_in_a_row_that_fits() {
     assert_eq!(rows.concat(), raw);
     assert_eq!(rows[..2], ["+\t\tretu", "rn fmt.Error"]);
 }
+
+#[test]
+fn a_folder_of_repositories_shows_the_one_with_changes_and_forgets_marks_of_changed_files() -> Result
+{
+    let temp = TempDir::new()?;
+    let folder = temp.0.clone();
+    let git = |name: &str, args: &[&str]| {
+        let own = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        let mut git = std::process::Command::new("git");
+        let out = git
+            .args(own)
+            .args(args)
+            .current_dir(format!("{folder}/{name}"));
+        assert!(
+            out.output().is_ok_and(|out| out.status.success()),
+            "{args:?}"
+        )
+    };
+    let write = |name: &str, text: &str| fs::write(format!("{folder}/{name}"), text);
+    for name in ["api", "web"] {
+        fs::create_dir(format!("{folder}/{name}"))?;
+        git(name, &["init", "-q"]);
+        write(&format!("{name}/a.txt"), "one\n")?;
+        git(name, &["add", "."]);
+        git(name, &["commit", "-qm", "one"])
+    }
+    write("web/a.txt", "two\n")?;
+    let mut s = sample();
+    s.stage.threads[0].folder = folder.clone();
+    s.review.open = true;
+    let mut scans = None;
+    let notify: Notify = std::sync::Arc::new(|| {});
+    let mut read = |s: &mut State| {
+        look(s, &mut scans, &notify);
+        while scans.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            look(s, &mut scans, &notify)
+        }
+    };
+    s.review.wanted = true;
+    read(&mut s);
+    assert_eq!((&*s.review.repo, s.review.repos.len()), ("web", 2));
+    assert_eq!(s.listed_path(&s.review.report.changes[0].path), "web/a.txt");
+    s.mark_file("a.txt");
+    read(&mut s);
+    assert!(s.review.seen.contains("a.txt"));
+    s.review.wanted = true;
+    read(&mut s);
+    assert!(s.review.seen.contains("a.txt"));
+    write("web/a.txt", "new\n")?;
+    s.review.wanted = true;
+    read(&mut s);
+    assert!(s.review.seen.is_empty() && s.review.report.changes.len() == 1);
+    s.update(Msg::Inspect(Inspect::Repository("api".into())));
+    read(&mut s);
+    assert!(s.review.repo == "api" && s.review.report.changes.is_empty());
+    Ok(())
+}

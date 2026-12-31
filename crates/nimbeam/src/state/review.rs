@@ -1,5 +1,7 @@
 use crate::*;
-use nimbeam_core::{Report, Scope};
+use nimbeam_core::{Change, Report, Scope};
+use nimbeam_locale::t;
+use std::collections::HashSet;
 pub struct Review {
     pub open: bool,
     pub scope: Scope,
@@ -19,7 +21,14 @@ pub struct Review {
     pub offset: f32,
     pub height: f32,
     pub reveal: Option<f32>,
+    /// The paths below the folder of the thread that are not committed.
     pub excluded: Vec<String>,
+    /// The files whose changes the user has reviewed.
+    pub seen: HashSet<String>,
+    /// The files whose review marks change once they are read.
+    pub marking: Vec<String>,
+    /// Whether the next report opens at the first file that was not reviewed.
+    pub resume: bool,
     pub message: String,
     pub open_file: Option<String>,
     pub undo: Option<String>,
@@ -30,6 +39,7 @@ pub struct Patch {
     pub text: String,
     pub reverse: bool,
     pub thread: u64,
+    pub repo: String,
 }
 pub fn untracked() -> Report {
     Report {
@@ -49,6 +59,8 @@ impl Default for Review {
             scanning: false,
             failed: false,
             report: untracked(),
+            repo: String::new(),
+            repos: Vec::new(),
             loading: false,
             load: None,
             selected: None,
@@ -58,6 +70,9 @@ impl Default for Review {
             height: 0.,
             reveal: None,
             excluded: Vec::new(),
+            seen: HashSet::new(),
+            marking: Vec::new(),
+            resume: false,
             message: String::new(),
             open_file: None,
             undo: None,
@@ -70,6 +85,8 @@ impl Review {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.wanted = self.open;
+        self.resume = self.open;
+        self.marking.clear();
         if !self.open {
             self.menu = false;
             self.writing = None;
@@ -114,8 +131,128 @@ impl Review {
             self.select_file(Some(k))
         }
     }
+    /// Opens the next file after `from` that was not reviewed, or folds the open one.
+    pub fn next_unseen(&mut self, from: usize) {
+        let files = &self.report.changes;
+        let mut order = (from..files.len()).chain(0..from.min(files.len()));
+        let next = order.find(|&k| !files[k].large && !self.seen.contains(&files[k].path));
+        self.reveal = next.map(|k| k as f32 * FILE_STEP).or(self.reveal);
+        self.select_file(next)
+    }
+    /// The name under which the mark of a file or a change is kept.
+    pub fn mark_of(&self, id: &str) -> String {
+        own_mark(&self.repo, id)
+    }
+}
+pub fn listed_path(repo: &str, path: &str) -> String {
+    match repo {
+        "" => path.into(),
+        repo => format!("{repo}/{path}"),
+    }
+}
+pub fn own_mark(repo: &str, id: &str) -> String {
+    match repo {
+        "" => id.into(),
+        repo => format!("{repo} {id}"),
+    }
 }
 impl State {
+    /// The folder of the repository whose changes are shown.
+    pub fn review_folder(&self, i: usize) -> String {
+        nimbeam_core::below(&self.stage.threads[i].folder, &self.review.repo)
+    }
+    /// The path of a changed file below the folder of the thread.
+    pub fn listed_path(&self, path: &str) -> String {
+        listed_path(&self.review.repo, path)
+    }
+    /// Whether a changed file goes into the next commit.
+    pub fn included(&self, path: &str) -> bool {
+        !self.review.excluded.contains(&self.listed_path(path))
+    }
+    /// Marks a file as reviewed, or takes the mark back. A file that is not open is read first.
+    pub fn mark_file(&mut self, path: &str) {
+        let r = &mut self.review;
+        let Some(k) = r.report.changes.iter().position(|c| c.path == path) else {
+            return;
+        };
+        if r.selected == Some(k) && r.report.changes[k].loaded() {
+            let change = r.report.changes[k].clone();
+            self.file_marked(k, &change)
+        } else if let Some(k) = r.marking.iter().position(|p| p == path) {
+            r.marking.remove(k);
+        } else {
+            r.marking.push(path.into());
+            r.scanning = true
+        }
+    }
+    pub fn file_marked(&mut self, k: usize, change: &Change) {
+        let Some(i) = self.at() else { return };
+        let r = &mut self.review;
+        let Some(listed) = r.report.changes.get_mut(k) else {
+            return;
+        };
+        let same = |c: &Change| (c.path.clone(), c.added, c.removed);
+        if change.mark().is_empty() {
+            listed.large = change.large;
+            self.notice = t!("This file is too large to be marked.").into();
+            return;
+        }
+        if same(listed) != same(change) {
+            r.wanted = true;
+            return;
+        }
+        if r.selected != Some(k) {
+            *listed = change.clone();
+            listed.fold()
+        }
+        let seen = r.seen.contains(&change.path);
+        let t = &mut self.stage.threads[i];
+        let marks = change.hunks.iter().map(|h| h.id.as_str());
+        let marks = marks.chain([change.mark()]).filter(|m| !m.is_empty());
+        let marks: HashSet<_> = marks.map(|m| own_mark(&r.repo, m)).collect();
+        t.accepted.retain(|x| !marks.contains(x));
+        if !seen {
+            t.accepted.extend(marks)
+        }
+        self.stage.saves.push(t.id);
+        if seen {
+            r.seen.remove(&change.path);
+        } else {
+            r.seen.insert(change.path.clone());
+            if r.selected == Some(k) {
+                r.next_unseen(k + 1)
+            }
+        }
+    }
+    /// Keeps the mark of a file in step with those of its changes.
+    pub fn count_hunks(&mut self, k: usize) {
+        let Some(i) = self.at() else { return };
+        let r = &mut self.review;
+        let Some(change) = r.report.changes.get(k) else {
+            return;
+        };
+        if change.hunks.is_empty() || change.hunks.iter().any(|h| h.id.is_empty()) {
+            return;
+        }
+        let t = &mut self.stage.threads[i];
+        let known: HashSet<_> = t.accepted.iter().map(String::as_str).collect();
+        let all = change
+            .hunks
+            .iter()
+            .all(|h| known.contains(&*r.mark_of(&h.id)));
+        if all == r.seen.contains(&change.path) {
+            return;
+        }
+        let mark = r.mark_of(change.mark());
+        t.accepted.retain(|x| *x != mark);
+        if all {
+            t.accepted.push(mark);
+            r.seen.insert(change.path.clone());
+        } else {
+            r.seen.remove(&change.path);
+        }
+        self.stage.saves.push(t.id)
+    }
     pub fn can_apply(&self) -> bool {
         !self.review.ignore && self.git_ready()
     }
@@ -139,7 +276,14 @@ impl State {
         r.grid.clear();
         r.loading = false;
         r.failed = false;
-        if let Some(path) = r.open_file.take() {
+        let open = r.open_file.take();
+        let resumed = std::mem::take(&mut r.resume) && !r.seen.is_empty();
+        let left = |path: &String| {
+            !r.seen.contains(path) && r.report.changes.iter().any(|c| c.path == *path)
+        };
+        if resumed && !open.as_ref().is_some_and(left) {
+            r.next_unseen(0)
+        } else if let Some(path) = open {
             r.unfold(&path)
         }
         if let Some(k) = r.selected
@@ -251,6 +395,7 @@ pub fn inspect(s: &mut State, action: Inspect) {
         }
     }
     r.wanted = true;
+    r.marking.clear();
     r.reveal = Some(0.);
     r.report = untracked();
     r.find.restart();

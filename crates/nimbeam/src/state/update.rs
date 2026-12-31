@@ -73,6 +73,10 @@ pub enum Msg {
     Review(ReviewMsg),
     Inspect(Inspect),
     OpenFile(String),
+    /// Marks a changed file as reviewed or takes the mark back.
+    MarkFile(String),
+    /// Opens the next changed file that was not reviewed.
+    NextFile,
     Hunk {
         file: usize,
         hunk: usize,
@@ -471,6 +475,7 @@ impl State {
                     && let Some(thread) = self.current
                 {
                     self.review.pending = Some(Patch {
+                        repo: self.review.repo.clone(),
                         text: text.clone(),
                         reverse: false,
                         thread,

@@ -24,6 +24,8 @@ fn the_first_prompt_waits_for_its_copy_and_survives_a_failed_attempt() {
         path: "/copies/repo-fix-spacing".into(),
         branch: "nimbeam/fix-spacing".into(),
         base: "refs/heads/main".into(),
+        inside: String::new(),
+        repos: vec![],
     };
     git_finished(&mut s, GitReply::Created(copy.clone()));
     assert!(
@@ -124,6 +126,8 @@ fn review_writes_cannot_race_a_nested_thread_or_strand_a_fork() {
         origin: "/source".into(),
         base: "refs/heads/base".into(),
         branch: "nimbeam/test".into(),
+        inside: String::new(),
+        repos: vec![],
     });
     s.show_report(report(
         "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n",

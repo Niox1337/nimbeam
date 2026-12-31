@@ -204,8 +204,13 @@ impl Change {
     pub fn patch(&self, h: &Hunk) -> String {
         format!("{}{}", self.header, h.text)
     }
+    /// Names the file with what has changed in it, or nothing while that is not known.
+    pub fn mark(&self) -> &str {
+        &self.fingerprint
+    }
+    /// Whether its lines have been read and are still here.
     pub fn loaded(&self) -> bool {
-        !self.fingerprint.is_empty() || self.large
+        !self.header.is_empty() || self.large
     }
     pub fn summary(&self) -> Change {
         Change {

@@ -172,8 +172,8 @@ fn file_card(
     pick: &mut DiffPick,
 ) {
     let change = &s.review.report.changes[k];
-    let included = !s.review.excluded.contains(&change.path);
-    let accepted = &s.stage.threads[i].accepted;
+    let included = s.included(&change.path);
+    let seen = s.review.seen.contains(&change.path);
     ui.key(change.path.as_str(), |ui| {
         ui.column()
             .w_fill()
@@ -197,6 +197,7 @@ fn file_card(
                         .px(8)
                         .gap(8)
                         .items_center()
+                        .opacity(if seen && !open { 0.5 } else { 1. })
                         .hover(|st| st.bg(look.color(MIST)))
                         .active(|st| st.bg(look.color(HOVER)))
                         .children(|ui| {
@@ -231,15 +232,6 @@ fn file_card(
                                     pick.export_file = Some((k, action == 1));
                                 }
                             }
-                            if s.review.scope == Scope::Working
-                                && !change.hunks.is_empty()
-                                && change
-                                    .hunks
-                                    .iter()
-                                    .all(|h| accepted.iter().any(|x| x == &h.id))
-                            {
-                                symbol(ui, look, "checkmark", 11., DONE);
-                            }
                             if change.added > 0 {
                                 caption(
                                     ui,
@@ -269,17 +261,29 @@ fn file_card(
                     on(s, head, || Msg::OpenFile(change.path.clone()));
                     if let Some(name) = change.path.strip_prefix(&s.review.report.comparison.prefix)
                     {
+                        let name = s.listed_path(name);
                         let r =
                             text_button(ui, look, "square.and.arrow.up", t!("Open in default app"));
                         on(s, r, || {
-                            Msg::Read(Read::Open(Destination::DefaultApp(name.into())))
+                            Msg::Read(Read::Open(Destination::DefaultApp(name.clone())))
                         });
                         let r =
                             text_button(ui, look, "doc", &t!("Open {name}", name = change.path));
-                        on(s, r, || {
-                            Msg::Read(Read::Open(Destination::Link(name.into())))
-                        });
+                        on(s, r, || Msg::Read(Read::Open(Destination::Link(name))));
                     }
+                    if change.large {
+                        return;
+                    }
+                    let label = if seen {
+                        t!("Review {path} again", path = change.path)
+                    } else {
+                        t!("Mark {path} reviewed", path = change.path)
+                    };
+                    let tone = if seen { DONE } else { FAINT };
+                    let r = square(ui, look, &label, seen, |ui| {
+                        symbol(ui, look, "checkmark", 12., tone)
+                    });
+                    on(s, r, || Msg::MarkFile(change.path.clone()))
                 });
                 if open {
                     file_lines(ui, s, i, k, look, pick);
@@ -421,7 +425,7 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
                         reject: true,
                     });
                 }
-                let seen = accepted.iter().any(|x| x == &h.id);
+                let seen = accepted.contains(&s.review.mark_of(&h.id));
                 let label = if seen {
                     t!("Review again")
                 } else {

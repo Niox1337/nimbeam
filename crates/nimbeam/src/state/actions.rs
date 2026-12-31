@@ -36,11 +36,7 @@ pub fn actions(s: &State) -> Vec<Action> {
         )
     }
     if !s.in_settings && s.current.is_none() {
-        add(
-            mark!("Open folder over SSH"),
-            "server",
-            Msg::Host(HostMsg::Open),
-        )
+        add(FAR_FOLDER, "server", Msg::Host(HostMsg::Open))
     }
     if !s.in_settings {
         if !s.composer.field.trim().is_empty() {

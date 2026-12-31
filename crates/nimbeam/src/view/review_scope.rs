@@ -94,6 +94,33 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) -> bool {
     copy
 }
 
+/// How many files were reviewed. A click opens the next one that was not.
+fn review_progress(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let files = s.review.report.changes.iter().filter(|c| !c.large);
+    let (seen, total) = (s.review.seen.len(), files.count());
+    if seen == 0 || total == 0 {
+        return;
+    }
+    let label = t!("{seen} of {total} files reviewed", seen, total);
+    let tone = if seen < total { SOFT } else { DONE };
+    let r = menu_item(ui, look, false, 8.).h(26).gap(5).children(|ui| {
+        symbol(ui, look, "checkmark", 11., tone);
+        digits(
+            ui,
+            look,
+            &format!("{seen}/{total}"),
+            12.,
+            Face::Medium,
+            tone,
+        );
+        action(ui, &label, false, 26.)
+    });
+    hint_label(ui, look, &r, &label, "");
+    if seen < total {
+        on(s, r, || Msg::NextFile)
+    }
+}
+
 fn find_changes(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let f = &s.review.find;
     let r = ui
