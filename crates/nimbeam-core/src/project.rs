@@ -1,4 +1,4 @@
-use crate::{Agent, Mode, Settings};
+use crate::{Agent, Member, Mode, Settings};
 use serde::{Deserialize, Serialize};
 
 /// What the user has set up for one folder.
@@ -14,6 +14,8 @@ pub struct Project {
     pub setup: String,
     /// What new threads start with. Nothing leaves the usual choice.
     pub agent: Option<Agent>,
+    /// The only account of that agent for this folder. Nothing leaves the usual choice.
+    pub account: Option<u64>,
     pub mode: Option<Mode>,
 }
 
@@ -48,6 +50,12 @@ pub struct Server {
 }
 
 impl Project {
+    /// The agent with the only account that works in this folder.
+    pub fn member(&self) -> Option<Member> {
+        let (agent, account) = (self.agent?, self.account?);
+        Some(Member { agent, account })
+    }
+
     /// Whether nothing but the folder is set.
     pub fn is_empty(&self) -> bool {
         *self
@@ -61,6 +69,11 @@ impl Project {
 impl Settings {
     pub fn project(&self, folder: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.folder == folder)
+    }
+
+    /// Whether the folder has only this account for its agent.
+    pub fn pinned(&self, folder: &str, m: Member) -> bool {
+        self.project(folder).and_then(Project::member) == Some(m)
     }
 
     /// Replaces the project of the same folder. An empty one is removed.

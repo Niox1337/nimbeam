@@ -258,8 +258,10 @@ pub fn prompt_hint(s: &State) -> String {
         t!("Run {name}", name = s.setup.workflow)
     } else if s.setup.orchestra {
         t!("Describe the piece").into()
-    } else if s.stage.available.contains(&s.setup.lead()) {
+    } else if s.lead_offered() {
         t!("Ask {name}", name = s.settings.label(s.setup.lead()))
+    } else if s.pinned() {
+        t!("The account of this project is not available").into()
     } else if !s.stage.available.is_empty() {
         t!("Choose another agent").into()
     } else {

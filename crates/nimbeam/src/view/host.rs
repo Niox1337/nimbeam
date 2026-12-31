@@ -138,8 +138,12 @@ fn rows(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
 fn row(ui: &mut Ui<'_>, s: &State, look: &Look, k: usize, moved: bool) {
     let chosen = s.host.selected == k;
     let hover = look.color(look.chosen());
+    let name = match &s.host.rows[k] {
+        HostRow::Host(target) => target.display_name(),
+        _ => Default::default(),
+    };
     let (icon, label) = match &s.host.rows[k] {
-        HostRow::Host(target) => ("server", target.as_str()),
+        HostRow::Host(_) => ("server", &*name),
         HostRow::Use => ("checkmark", t!("Use this folder")),
         HostRow::Up => ("arrow.up", t!("Parent folder")),
         HostRow::Folder(name) => ("folder", name.as_str()),

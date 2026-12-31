@@ -571,6 +571,22 @@ impl Session {
                 self.retire()
             }
             Update::Offer(o) => {
+                for p in o.projects.iter().filter(|p| p.pinned) {
+                    let mut before = self.offer.projects.iter();
+                    let Some(old) = before.find(|old| old.folder == p.folder) else {
+                        continue;
+                    };
+                    let known = self.choices.get_mut(&p.folder);
+                    let open = [&mut self.task.setup, &mut self.editing];
+                    let open = open.into_iter().filter(|s| s.folder == p.folder);
+                    for setup in known.map(|t| &mut t.setup).into_iter().chain(open) {
+                        if old.setup.agent != p.setup.agent && setup.agent == old.setup.agent {
+                            setup.agent.clone_from(&p.setup.agent);
+                            setup.model.clone_from(&p.setup.model);
+                            setup.effort.clone_from(&p.setup.effort)
+                        }
+                    }
+                }
                 self.offer = o;
                 self.settle()
             }

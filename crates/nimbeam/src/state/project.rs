@@ -19,6 +19,7 @@ pub enum ProjectMsg {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProjectMenu {
     Agent,
+    Account,
     Mode,
     Commands,
 }
@@ -114,7 +115,7 @@ impl State {
         let Some(p) = self.settings.project(&self.setup.folder) else {
             return;
         };
-        let (agent, mode) = (p.agent, p.mode);
+        let (agent, own, mode) = (p.agent, p.account, p.mode);
         if let Some(mode) = mode
             && !self.project.mode_chosen
         {
@@ -122,7 +123,7 @@ impl State {
         }
         if let Some(agent) = agent
             && !self.project.chosen
-            && let Some(account) = self.stage.account_of(agent, self.setup.account)
+            && let Some(account) = own.or_else(|| self.stage.account_of(agent, self.setup.account))
         {
             self.setup.choose(Member { agent, account });
             default_model(self)
@@ -142,7 +143,17 @@ impl State {
                 self.lead_with_most_used()
             }
         }
-        self.project_defaults()
+        self.project_defaults();
+        self.keep_own_account()
+    }
+
+    /// Gives the agent of the new thread the account its project has set for it.
+    pub fn keep_own_account(&mut self) {
+        let project = self.settings.project(&self.setup.folder);
+        let own = project.and_then(Project::member);
+        if let Some(m) = own.filter(|m| m.agent == self.setup.conductor) {
+            self.setup.account = m.account
+        }
     }
 
     /// Takes a project for the new thread. Its mode replaces a chosen one that allows more.

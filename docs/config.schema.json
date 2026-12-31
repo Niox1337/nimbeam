@@ -814,6 +814,15 @@
           "default": null,
           "description": "Agent for new threads."
         },
+        "account": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "default": null,
+          "description": "Account of the agent, 0 for the first one. No other account is used instead. Null uses the usual one."
+        },
         "mode": {
           "anyOf": [
             {

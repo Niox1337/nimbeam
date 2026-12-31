@@ -184,6 +184,9 @@ impl Stage {
         if agent == t.conductor {
             return t.lead();
         }
+        if let Some(&m) = self.pins.get(t.home()).filter(|m| m.agent == agent) {
+            return m;
+        }
         let own = self.available.iter().filter(|m| m.agent == agent);
         // Of accounts with the same number of prompts, the first one counts.
         own.rev()

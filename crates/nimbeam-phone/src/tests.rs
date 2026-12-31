@@ -512,6 +512,7 @@ fn catalogue() -> Offer {
         language: String::new(),
         colors: Colors::default(),
         projects: vec![Project {
+            pinned: false,
             folder: setup.folder.clone(),
             name: "nimbeam".into(),
             copies: true,

@@ -360,6 +360,9 @@ pub struct Project {
     pub copies: bool,
     /// What new threads in it start with.
     pub setup: Setup,
+    /// Whether its account is set for good.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

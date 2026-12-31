@@ -1075,6 +1075,7 @@
     "Text": "内容",
     "The GitHub CLI could not be started.": "无法启动 GitHub CLI。",
     "The GitHub CLI could not finish.": "GitHub CLI 未能完成操作。",
+    "The account of this project is not available": "此项目指定的账号不可用",
     "The agent did not say how long this lasts": "智能体未说明此授权的有效期",
     "The agent has ended without a connection.": "智能体已在连接断开期间结束。",
     "The agent is unavailable.": "智能体不可用。",

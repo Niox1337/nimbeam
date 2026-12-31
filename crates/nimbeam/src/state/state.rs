@@ -63,6 +63,9 @@ impl State {
         let told = folders.chain([""]);
         let told = told.map(|folder| (folder.to_owned(), settings.instructions_for(folder)));
         self.stage.instructions = told.collect();
+        let pins = settings.projects.iter();
+        let pins = pins.filter_map(|p| Some((p.folder.clone(), p.member()?)));
+        self.stage.pins = pins.collect();
         self.stage.servers.clone_from(&settings.servers);
         self.stage.workflows.clone_from(&settings.workflows)
     }
@@ -91,23 +94,31 @@ impl State {
             self.take_only_agent();
             return;
         }
-        if let Some(account) = self
-            .stage
-            .account_of(self.setup.conductor, self.setup.account)
-        {
-            self.setup.account = account
-        } else if self.current.is_none() {
-            self.lead_with_most_used()
+        if !self.pinned() {
+            let Member { agent, account } = self.setup.lead();
+            if let Some(account) = self.stage.account_of(agent, account) {
+                self.setup.account = account
+            } else if self.current.is_none() {
+                self.lead_with_most_used()
+            }
         }
         if self.current.is_none() {
             self.project_defaults()
         }
+    }
+    /// Whether the chosen account is the only one for this project.
+    pub fn pinned(&self) -> bool {
+        let folder = self
+            .at()
+            .map_or(&*self.setup.folder, |i| self.stage.threads[i].home());
+        self.settings.pinned(folder, self.setup.lead())
     }
     /// Chooses the only agent that is on when the chosen one is not.
     pub fn take_only_agent(&mut self) {
         let all = &self.stage.available;
         if let Some(&first) = all.first()
             && first.agent != self.setup.conductor
+            && !self.pinned()
             && all.iter().all(|m| m.agent == first.agent)
         {
             self.setup.choose(first);
@@ -115,7 +126,18 @@ impl State {
             self.composer.drafts.dirty = true
         }
     }
+    /// Chooses the agent with the most prompts, or the last one on a host without a connection.
     pub fn lead_with_most_used(&mut self) {
+        if is_cut_off(&self.setup.folder) {
+            let host = host_of(&self.setup.folder);
+            let there = self.stage.threads.iter();
+            let there = there.filter(|t| host_of(t.home()) == host);
+            if let Some(lead) = there.max_by_key(|t| t.id).map(|t| t.setup().lead()) {
+                self.setup.choose(lead);
+                default_model(self)
+            }
+            return;
+        }
         let mut most = 0;
         for &m in &self.stage.available {
             let n = prompts_to(&self.stage.threads, m);
@@ -140,7 +162,11 @@ impl State {
     pub fn ready(&self) -> bool {
         (!self.composer.text().trim().is_empty() || !self.composer.files.is_empty())
             && !self.setup.folder.is_empty()
-            && self.stage.available.contains(&self.setup.lead())
+            && self.lead_offered()
+    }
+    /// Whether the chosen agent can be asked. The agents of a host are known once it is connected.
+    pub fn lead_offered(&self) -> bool {
+        self.stage.available.contains(&self.setup.lead()) || is_cut_off(&self.setup.folder)
     }
 }
 
@@ -209,6 +235,7 @@ pub struct State {
     pub ranks: Ranks,
     pub composer: Composer,
     pub sending: Sending,
+    pub sides: SideNotes,
     pub setup: Setup,
     pub choose_folder: bool,
     pub copy: Option<String>,
@@ -297,6 +324,7 @@ impl Default for State {
             ranks: Default::default(),
             composer: Default::default(),
             sending: Default::default(),
+            sides: Default::default(),
             setup: Default::default(),
             choose_folder: Default::default(),
             copy: Default::default(),

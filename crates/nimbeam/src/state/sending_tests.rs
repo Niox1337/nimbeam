@@ -216,6 +216,7 @@ fn a_failed_save_is_tried_again() -> Result {
 fn a_prompt_whose_files_were_copied_goes_out_as_it_was_sent() {
     let mut s = sample();
     let copying = || Copying {
+        store: None,
         folder: "/work".into(),
         thread: Some(7),
         background: false,

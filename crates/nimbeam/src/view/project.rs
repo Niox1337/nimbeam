@@ -1,6 +1,6 @@
 use super::{
     menus::{CHOICE_W as MENU_W, mode_label, mode_symbol, option},
-    settings_sections::setting_row,
+    settings_sections::{long_hint, setting_row},
     theme::{Face, caption, ink},
     widgets::*,
 };
@@ -108,6 +108,7 @@ fn fields(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
     section(ui, look, t!("New threads"), |ui| {
         ui.column().w_fill().children(|ui| {
             agent_row(ui, s, look, p);
+            account_row(ui, s, look, p);
             mode_row(ui, s, look, p)
         })
     })
@@ -153,7 +154,7 @@ fn choice(
     open: bool,
     lead: impl FnOnce(&mut Ui<'_>),
 ) -> Response {
-    setting_row(ui, look, label, |ui| {
+    let r = setting_row(ui, look, label, |ui| {
         menu_item(ui, look, open, 8.)
             .size(176, MENU_H)
             .gap(6)
@@ -163,7 +164,9 @@ fn choice(
                 symbol(ui, look, "chevron.down", 10., FAINT);
                 action(ui, &format!("{label}, {value}"), open, MENU_H)
             })
-    })
+    });
+    long_hint(ui, look, &r, value, open);
+    r
 }
 
 fn choice_menu(
@@ -191,7 +194,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
     });
     choice_menu(ui, s, look, r, ProjectMenu::Agent, |ui| {
         if option(ui, look, t!("Usual"), p.agent.is_none(), |_| {}).clicked() {
-            p.agent = None;
+            (p.agent, p.account) = (None, None);
             s.send(Msg::Dismiss)
         }
         for m in s.stage.available.iter().filter(|m| m.account == 0) {
@@ -203,7 +206,44 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
                 })
             });
             if r.clicked() {
-                p.agent = Some(m.agent);
+                if !chosen {
+                    (p.agent, p.account) = (Some(m.agent), None)
+                }
+                s.send(Msg::Dismiss)
+            }
+        }
+    })
+}
+
+/// The account of the chosen agent when it has several.
+fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
+    // Only the first account works on a host.
+    let far = nimbeam_core::is_remote(&p.folder);
+    let Some(agent) = p
+        .agent
+        .filter(|&a| s.settings.several(a) && !far || p.account.is_some())
+    else {
+        return;
+    };
+    let mut members = s.settings.members(agent);
+    members.retain(|m| !far || m.account == 0);
+    let own = p.member();
+    let value = match own {
+        Some(m) if members.contains(&m) => s.settings.label(m),
+        Some(_) => t!("Unavailable"),
+        None => t!("Usual"),
+    };
+    let open = s.project.menu == Some(ProjectMenu::Account);
+    let r = choice(ui, look, t!("Account"), value, open, |_| {});
+    choice_menu(ui, s, look, r, ProjectMenu::Account, |ui| {
+        for m in [None].into_iter().chain(members.into_iter().map(Some)) {
+            let label = m.map_or(t!("Usual"), |m| s.settings.label(m));
+            let account = m.map(|m| m.account);
+            let r = ui.key(account.map_or(0, |id| id + 1), |ui| {
+                option(ui, look, label, own == m, |_| {})
+            });
+            if r.clicked() {
+                p.account = account;
                 s.send(Msg::Dismiss)
             }
         }

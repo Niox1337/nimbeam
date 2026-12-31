@@ -97,6 +97,7 @@
       ],
       "setup": "cp .env",
       "agent": "codex",
+      "account": 0,
       "mode": "auto"
     }
   ],

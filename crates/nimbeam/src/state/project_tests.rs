@@ -32,6 +32,8 @@ fn a_failed_setup_keeps_the_first_prompt_until_the_user_sends_it() -> Result {
         path: "/copies/work-fix-spacing".into(),
         base: "refs/heads/main".into(),
         branch: "nimbeam/fix-spacing".into(),
+        inside: String::new(),
+        repos: vec![],
     };
     git_finished(&mut s, GitReply::Created(copy.clone()));
     let id = s.current.ok_or("no thread")?;
@@ -94,6 +96,8 @@ fn a_cue_keeps_its_time_while_its_copy_is_prepared_or_the_window_closes() -> Res
         path: "/copies/work-later".into(),
         base: "refs/heads/main".into(),
         branch: "nimbeam/later".into(),
+        inside: String::new(),
+        repos: vec![],
     };
     let (requests, _sent) = std::sync::mpsc::channel();
     let (tx, replies) = std::sync::mpsc::channel();
@@ -147,4 +151,50 @@ fn a_read_only_project_limits_the_mode_until_the_user_changes_it_there() {
     assert_eq!(s.setup.mode, Mode::Ask);
     s.choose_draft("/careful");
     assert_eq!(s.setup.mode, Mode::ReadOnly);
+}
+#[test]
+fn a_project_never_changes_to_another_account() {
+    let mut s = sample();
+    let agent = Agent::Claude;
+    let own = Member { agent, account: 5 };
+    s.installed = vec![agent];
+    s.settings.turn(agent, true);
+    s.settings.accounts.push(nimbeam_core::Account {
+        id: 5,
+        agent,
+        name: "Work".into(),
+    });
+    let mut work = project("/work", "");
+    (work.agent, work.account) = (Some(agent), Some(5));
+    s.settings.set_project(work);
+    s.offer();
+    s.update(Msg::New);
+    s.update(Msg::Mode(ModeMsg::Next));
+    s.choose_draft("/work");
+    s.composer.show("Check");
+    assert!(s.setup.lead() == own && s.ready());
+    for account in [0, 5] {
+        s.update(Msg::Project(ProjectMsg::Open("/work".into())));
+        let draft = s.project.draft.as_mut().expect("project settings");
+        draft.account = Some(account);
+        s.update(Msg::Project(ProjectMsg::Save));
+        assert_eq!(s.setup.account, account);
+    }
+    s.brief();
+    s.settings.accounts.clear();
+    s.offer();
+    assert!(s.setup.lead() == own && !s.ready());
+    s.composer.clear();
+    s.offer();
+    assert!(s.setup.lead() == own && !s.ready());
+    let t = Thread::new(
+        9,
+        "Part",
+        Setup {
+            folder: "/work".into(),
+            conductor: Agent::Codex,
+            ..Setup::default()
+        },
+    );
+    assert_eq!(s.stage.member_for(&t, agent), own);
 }

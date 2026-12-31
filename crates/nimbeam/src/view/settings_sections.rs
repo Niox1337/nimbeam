@@ -113,15 +113,15 @@ pub fn value_row(ui: &mut Ui<'_>, look: &Look, label: &str, value: &str, open: b
                 action(ui, &format!("{label}, {value}"), open, MENU_H)
             })
     });
-    if !open
-        && ui
-            .font_system()
-            .measure(look.font(13., Face::Regular, false), value)
-            > 128.
-    {
-        hint_label(ui, look, &r, value, "");
-    }
+    long_hint(ui, look, &r, value, open);
     r
+}
+/// Shows a value that is cut off in its control.
+pub fn long_hint(ui: &mut Ui<'_>, look: &Look, r: &Response, value: &str, open: bool) {
+    let font = look.font(13., Face::Regular, false);
+    if !open && ui.font_system().measure(font, value) > 128. {
+        hint_label(ui, look, r, value, "");
+    }
 }
 pub fn option_row(ui: &mut Ui<'_>, look: &Look, label: &str, on: bool) -> Response {
     menu_row(ui, look, false).children(|ui| {

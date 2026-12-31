@@ -109,11 +109,20 @@ pub(super) fn setup(s: &State, t: &Thread) -> Setup {
 
 fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) -> Setup {
     let project = s.settings.project(folder);
+    let mode = project
+        .and_then(|p| p.mode)
+        .unwrap_or(s.settings.prefs.mode)
+        .allowed(false);
     let mut setup = Setup {
         folder: folder.into(),
+        mode: permission(mode),
         ..Setup::default()
     };
-    let Some(m) = project
+    let own = project.and_then(nimbeam_core::Project::member);
+    if own.is_some_and(|m| !s.stage.can_run(m)) {
+        return setup;
+    }
+    let Some(m) = own.or(project
         .and_then(|p| p.agent)
         .and_then(|a| {
             usual.filter(|m| m.agent == a).or_else(|| {
@@ -124,15 +133,12 @@ fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) ->
                     .find(|&m| m.agent == a && s.stage.can_run(m))
             })
         })
-        .or(usual)
+        .or(usual))
     else {
         return setup;
     };
     setup.agent = m.key().to_string();
-    let mode = project
-        .and_then(|p| p.mode)
-        .unwrap_or(s.settings.prefs.mode);
-    setup.mode = permission(s.stage.effective_mode(mode.allowed(false), m.agent));
+    setup.mode = permission(s.stage.effective_mode(mode, m.agent));
     let choice = s.stage.default_choice(m.agent);
     if let Some(a) = agents.iter().find(|a| a.id == setup.agent) {
         if a.models.iter().any(|model| model.id == choice.model) {
@@ -219,6 +225,7 @@ impl Catalogue {
                     name: project_name(&s.settings, folder).into(),
                     copies,
                     setup: defaults(s, folder, members.first().copied(), &agents),
+                    pinned: s.stage.pins.contains_key(folder),
                 }
             })
             .collect();

@@ -114,12 +114,21 @@ fn plan(s: &State, own: &Thread, mode: Mode, new: &NewThread) -> Result<Setup, S
         }
         setup.folder.clone_from(&new.folder)
     }
+    let pin = s.stage.pins.get(&setup.folder);
     if let Some(agent) = new.agent.filter(|&a| a != setup.conductor) {
-        let account = s.stage.account_of(agent, 0);
+        let own = pin.filter(|m| m.agent == agent).map(|m| m.account);
+        let account = own.or_else(|| s.stage.account_of(agent, 0));
         let account = account.ok_or_else(|| format!("{} is not in use.", agent.label()))?;
         let choice = s.stage.default_choice(agent);
         setup.choose(Member { agent, account });
         (setup.model, setup.effort) = (choice.model, choice.effort)
+    }
+    if let Some(m) = pin.filter(|m| m.agent == setup.conductor) {
+        setup.account = m.account
+    }
+    if !s.stage.available.contains(&setup.lead()) && s.settings.pinned(&setup.folder, setup.lead())
+    {
+        return Err("The account of this project is not available.".into());
     }
     let offer = s.stage.offers.iter().find(|o| o.agent == setup.conductor);
     if !new.model.is_empty() {

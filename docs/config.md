@@ -80,6 +80,7 @@ Agent names are `claude`, `codex`, `antigravity`, `opencode`, `gemini`, `copilot
 | `projects[].commands` | object[] | `[]` | Commands with `name` and `command` for the play button. They run in your shell. |
 | `projects[].setup` | string | `""` | Command line for new copies of the repository. It runs before the first prompt is sent. |
 | `projects[].agent` | string or null | `null` | Agent for new threads. |
+| `projects[].account` | integer or null | `null` | Account of that agent, `0` for the first one. No other account is used instead. `null` uses the usual one. |
 | `projects[].mode` | string or null | `null` | Permission mode for new threads. `readonly`, `ask`, `auto`. |
 | `templates[].name` | string | Required | Name to type after a slash. |
 | `templates[].text` | string | Required | Text of the prompt. `{input}` marks where the caret goes. |
