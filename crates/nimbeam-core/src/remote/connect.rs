@@ -99,6 +99,7 @@ fn connect(
         return Err(t!("This copy of Nimbeam holds no program for hosts.").into());
     }
     let deploy = Deploy {
+        compression: false,
         dir: FOLDER.into(),
         programs,
     };
@@ -112,7 +113,7 @@ fn connect(
     let report = |stage| {
         send(DialEvent::Stage(match stage {
             Stage::Fetching | Stage::Uploading => mark!("Copying the Nimbeam program"),
-            Stage::Starting => mark!("Starting"),
+            Stage::Checking | Stage::Starting => mark!("Starting"),
         }))
     };
     let mut connection = Connection::deploy_reporting(command, &deploy, abort, &report);

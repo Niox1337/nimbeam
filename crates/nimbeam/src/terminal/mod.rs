@@ -114,7 +114,7 @@ pub struct Terminals {
     pub(crate) pending_paste: Option<PendingPaste>,
     copied_text: Option<String>,
     resize_due: Option<Instant>,
-    last_size: Size,
+    pub(crate) last_size: Size,
     revision: u64,
     pub(crate) last_mouse_cell: Option<(u16, u16)>,
     focus_sent: bool,
@@ -528,6 +528,7 @@ impl Terminals {
                     banner: Vec::new(),
                     replay: Vec::new(),
                     record: None,
+                    keep: None,
                 });
             }
             let mut tab = TermTab::new(id, size);
@@ -632,6 +633,9 @@ impl Terminals {
                     }
                     Event::Clipboard(_)
                     | Event::Open { .. }
+                    | Event::OpenUrl(_)
+                    | Event::OpenStdin(_)
+                    | Event::OpenWait { .. }
                     | Event::Bell
                     | Event::Notify { .. }
                     | Event::Status(_)
@@ -697,7 +701,9 @@ impl Terminals {
                 }
                 true
             }
-            FromHelper::Blocks { .. } | FromHelper::Remote { .. } => false,
+            FromHelper::Blocks { .. } | FromHelper::Remote { .. } | FromHelper::Kept { .. } => {
+                false
+            }
         }
     }
 

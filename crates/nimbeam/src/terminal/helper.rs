@@ -421,7 +421,10 @@ impl Helper {
                     tab.term.set_theme(Some(theme));
                 }
             }
-            ToHelper::Record { .. } | ToHelper::SpawnRemote { .. } | ToHelper::Remote { .. } => {}
+            ToHelper::Record { .. }
+            | ToHelper::SpawnRemote { .. }
+            | ToHelper::Remote { .. }
+            | ToHelper::Keep { .. } => {}
         }
     }
 

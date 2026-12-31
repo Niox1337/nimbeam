@@ -437,7 +437,7 @@ fn steps_score_and_faults_are_drawn() {
     );
     let id = t.id;
     s.stage.tools.insert(id, log);
-    let mut h = window_of(s, 1080., 900.);
+    let mut h = window_of(s, 1080., 1100.);
     h.click(
         cpui_test::Role::Button,
         "Expand 3 steps, 3 succeeded, 0 failed",
@@ -1262,8 +1262,10 @@ fn motion_shots() {
         capture(&mut h, "terminal-opening");
         let grid = h.get(Role::Terminal, "Terminal");
         assert_eq!(h.focused().unwrap().id, grid.id);
+        let size = |h: &Harness<Nimbeam>| h.app.scene.terminals.as_ref().unwrap().last_size;
+        let opening = size(&h);
         h.settle();
-        assert_eq!(h.get(Role::Terminal, "Terminal").rect().h, grid.rect().h);
+        assert_eq!(size(&h), opening);
         shot(&mut h, &format!("terminal-open-{name}"));
         h.app.s.update(Msg::Terminal);
         capture(&mut h, "terminal-closing");

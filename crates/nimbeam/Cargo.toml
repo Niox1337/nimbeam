@@ -11,6 +11,7 @@ nimbeam-link.workspace = true
 nimbeam-style.workspace = true
 qrcodegen = "1.8"
 cpui.workspace = true
+cpui-desktop.workspace = true
 cpui-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true

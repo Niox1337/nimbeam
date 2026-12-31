@@ -155,6 +155,7 @@ fn closing_a_tab_also_ends_a_foreground_job_that_ignores_hangup() {
         banner: Vec::new(),
         replay: Vec::new(),
         record: None,
+        keep: None,
     });
 
     let mut screen = vec![Line::default(); 6];

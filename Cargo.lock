@@ -714,9 +714,9 @@ dependencies = [
 
 [[package]]
 name = "cpui"
-version = "0.4.3"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b3466031864764c2d591821e232f716909dae43a9414613b539726e42946acc"
+checksum = "b0a645f17282ff28dcaed9b23f9ed1ae43d1d9c2de7aae25468d0b28a1b1ca2c"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -746,16 +746,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "cpui-icons"
-version = "0.4.3"
+name = "cpui-desktop"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d51f0c7bf121307a9761bd66107007fc58ffd8332cd782adc6ea844f892b99c"
+checksum = "b2b18c7f878c781bc770f19a8fe62ec5cd7a83a529059b72aa05c2e1320efbff"
+dependencies = [
+ "async-channel",
+ "cpui",
+ "futures-lite",
+ "libc",
+ "objc2 0.6.5",
+ "windows",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "cpui-icons"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0106dcb72a9e76626f2311afea8c0c87900371e1bbfb5317661c38d9e8d1bf6a"
 
 [[package]]
 name = "cpui-render"
-version = "0.4.3"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "522fc3fc1aad4958923f488980df9aeb12c99b725cd1add91ab55faf0629104d"
+checksum = "5891e64ef429becf48aef97e26aa7ba28f3aff24f43b7123f6e5f7e08a13b0bd"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -789,9 +805,9 @@ dependencies = [
 
 [[package]]
 name = "cpui-test"
-version = "0.4.3"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca60bb157952e1cbd8d5ded2316cf0b29e495f03a2bf13cc1f379cd4eb5e32be"
+checksum = "af30b279d023d67b95c089a0057de4c7dedfdc016c35ab2ca678277bea2a3848"
 dependencies = [
  "cpui",
  "cpui-render",
@@ -1778,6 +1794,7 @@ dependencies = [
  "async-channel",
  "cc",
  "cpui",
+ "cpui-desktop",
  "cpui-render",
  "cpui-test",
  "futures-lite",
@@ -1792,6 +1809,7 @@ dependencies = [
  "ropey",
  "serde",
  "serde_json",
+ "sha2",
  "unicode-segmentation",
  "winc-core",
  "winc-emoji",
@@ -3665,18 +3683,20 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 [[package]]
 name = "winc-backend"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
  "libc",
+ "miniz_oxide 0.8.9",
  "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "winc-core"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
  "ropey",
+ "unicode-bidi",
  "unicode-segmentation",
  "unicode-width",
  "winc-emoji",
@@ -3685,12 +3705,12 @@ dependencies = [
 [[package]]
 name = "winc-emoji"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 
 [[package]]
 name = "winc-i18n"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
  "fluent-bundle",
  "miniz_oxide 0.8.9",
@@ -3701,7 +3721,7 @@ dependencies = [
 [[package]]
 name = "winc-preview"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -3726,7 +3746,7 @@ dependencies = [
 [[package]]
 name = "winc-pty"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
  "libc",
  "unicode-width",
@@ -3739,7 +3759,7 @@ dependencies = [
 [[package]]
 name = "winc-syntax"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
  "limn-hl",
  "memchr",
@@ -3751,8 +3771,9 @@ dependencies = [
 [[package]]
 name = "winc-typeset"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 dependencies = [
+ "cpui-icons",
  "cpui-render",
  "icu_segmenter",
  "objc2-core-foundation",
@@ -3766,7 +3787,7 @@ dependencies = [
 [[package]]
 name = "winc-version"
 version = "0.0.0"
-source = "git+https://github.com/DEEIX-AI/Winc?rev=4e925d2d3b485be9db0362f7020f90342d1a25d0#4e925d2d3b485be9db0362f7020f90342d1a25d0"
+source = "git+https://github.com/DEEIX-AI/Winc?rev=098e37a1018b528480f22280a82d9b244c92e19e#098e37a1018b528480f22280a82d9b244c92e19e"
 
 [[package]]
 name = "windows"

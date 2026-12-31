@@ -412,7 +412,7 @@ pub fn launch() -> Result<(), cpui::Error> {
     let options = Options::new(NAME)
         .size(size.0, size.1)
         .min_size(760, 460)
-        .integrated_title_bar(true)
+        .integrated_title_bar(cfg!(target_os = "macos"))
         .app_id("dev.nimbeam.app")
         .fonts(app.scene.look.fonts.clone())
         .theme(app.scene.look.theme());
