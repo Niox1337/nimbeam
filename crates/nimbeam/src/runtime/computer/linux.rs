@@ -19,14 +19,14 @@ use std::{
 pub const PACKAGE: Package = if cfg!(target_arch = "aarch64") {
     (
         "linux-arm64-cli.tar.gz",
-        13_596_385,
-        "86dc3a772dca51d40403e8b61b61e80a03b055044d41722f522d9594c25ba96e",
+        14_046_924,
+        "ce1697df122337e3e30a037f575ba750907378b02d1b75e1f0a0cb8c0e8d9452",
     )
 } else {
     (
         "linux-x86_64-cli.tar.gz",
-        14_374_842,
-        "95e9edf0fd2f2b64948d401a5ceb032f47c3ee0ebc5c81380613972507275cf7",
+        14_836_183,
+        "d8f641a64a6dd994ff082c91c992f7a00a8517d1ef0d34e5d2ffe0378c71c81e",
     )
 };
 pub const PROGRAM: &str = "cua-driver";

@@ -65,7 +65,7 @@ pub enum Reach {
 
 /// The start of the bundle identifiers of applications agents never reach: Nimbeam and its driver,
 /// terminals, password managers and the prompts of the system.
-const CLOSED: [&str; 41] = [
+const CLOSED: [&str; 43] = [
     "microsoft.windowsterminal",
     "microsoft.sechealthui",
     "microsoft.windows.sechealthui",
@@ -106,6 +106,8 @@ const CLOSED: [&str; 41] = [
     "com.apple.localauthentication",
     "com.apple.loginwindow",
     "com.apple.coreservices.uiagent",
+    "com.apple.accessibility.universalaccessauthwarn",
+    "com.apple.corelocationagent",
     "com.apple.screensharing",
 ];
 
@@ -132,7 +134,7 @@ const EDITORS: [&str; 17] = [
 
 /// The same for the names of programs, by which Windows and Linux know applications. They also
 /// have programs that start others, and tools of administrators.
-const CLOSED_PROGRAMS: [&str; 74] = [
+const CLOSED_PROGRAMS: [&str; 76] = [
     "nimbeam",
     "cua-driver",
     "openconsole",
@@ -207,10 +209,12 @@ const CLOSED_PROGRAMS: [&str; 74] = [
     "krdc",
     "seahorse",
     "secrets",
+    "ksecretd",
+    "soteria",
 ];
 
 /// Parts of the names of such programs that come in many versions.
-const CLOSED_PARTS: [&str; 17] = [
+const CLOSED_PARTS: [&str; 20] = [
     "terminal",
     "1password",
     "bitwarden",
@@ -226,7 +230,10 @@ const CLOSED_PARTS: [&str; 17] = [
     "keyring",
     "pinentry",
     "polkit",
+    "policykit",
+    "askpass",
     "gcr-prompter",
+    "gcr4-prompter",
     "vncviewer",
 ];
 
@@ -421,6 +428,9 @@ mod tests {
             ("org.gnome.Terminal", "gnome-terminal-server"),
             ("/usr/bin/pinentry-gtk-2", "pinentry-gtk-2"),
             ("me.proton.Pass", "proton pass"),
+            ("com.apple.CoreLocationAgent", ""),
+            ("com.apple.accessibility.universalAccessAuthWarn", ""),
+            ("/usr/bin/ksshaskpass", "ksshaskpass"),
         ] {
             assert_eq!(reach(id, program, false, Reach::Full), Reach::Nothing);
         }

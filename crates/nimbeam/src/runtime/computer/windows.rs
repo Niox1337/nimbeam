@@ -24,14 +24,14 @@ use windows_sys::Win32::{
 pub const PACKAGE: Package = if cfg!(target_arch = "aarch64") {
     (
         "windows-arm64-cli.zip",
-        16_852_768,
-        "6f031a999c4018067c6db029703893c90412f57aab0d4530a9b5fafea7bd8a43",
+        17_726_735,
+        "8104c1c92404e11c334744e3c7a8104bb2dc695cf00e7cb964d5cf97d53805ad",
     )
 } else {
     (
         "windows-x86_64-cli.zip",
-        17_853_681,
-        "dbb712638e5512342bdb3af19245c4cf9ad84c451383a37d87df609606222708",
+        18_729_984,
+        "3368d5f854095cd20d80d01f2a84acd0ef89e9dacf85c63d15f0563ca287b234",
     )
 };
 pub const PROGRAM: &str = "cua-driver.exe";

@@ -16,14 +16,14 @@ use std::{
 pub const PACKAGE: Package = if cfg!(target_arch = "aarch64") {
     (
         "darwin-arm64-cli.tar.gz",
-        11_259_690,
-        "50b4fda80fc4195ecb3ed1b58d29d737edee61519d67956c51f75bf1da91c7ff",
+        11_692_697,
+        "d4883304525f52c88004ff75c900b687dd32fea55a570285c52da6aba5d9c53e",
     )
 } else {
     (
         "darwin-x86_64-cli.tar.gz",
-        12_328_068,
-        "3c5f0b4f6b3592513b5042c0a2ece47eb8fe8a1f464711c47c6268c39d56e58e",
+        12_794_515,
+        "887fa9c1f1866f2818e52838d18e544b82eaad59723c12532689e3dc5ceba17f",
     )
 };
 pub const PROGRAM: &str = "CuaDriver.app";

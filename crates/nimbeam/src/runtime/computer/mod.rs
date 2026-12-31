@@ -27,9 +27,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const VERSION: &str = "0.88.2";
+const VERSION: &str = "0.91.0";
 const SOURCE: &str =
-    "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.2/cua-driver-rs-0.88.2-";
+    "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.91.0/cua-driver-rs-0.91.0-";
 /// The end of the name, the size and the checksum of the download.
 type Package = (&'static str, u64, &'static str);
 /// Applications that show the files of the user, and those with the settings of the system.
@@ -698,6 +698,10 @@ impl Hand {
                 let mut found = self.driver.call("list_windows", &of, None)?;
                 let mut windows = vec![];
                 for window in found["windows"].as_array_mut().into_iter().flatten() {
+                    // Overlays and splash screens of Windows have no title.
+                    if cfg!(windows) && untitled(window) {
+                        continue;
+                    }
                     if let Some(place) = places.iter().find(|place| place.holds(window)) {
                         check(app, &place.program, &job.act.deed, job.browsers)?;
                         windows.push(window.take())
@@ -708,7 +712,7 @@ impl Hand {
                     let browser = app.is_browser();
                     windows.sort_by_key(|w| {
                         let hidden = w["is_on_screen"] != true;
-                        let popup = browser && w["title"].as_str().is_none_or(str::is_empty);
+                        let popup = browser && untitled(w);
                         (hidden, popup, Reverse(w["z_index"].as_i64()))
                     });
                     return Ok((windows, opened));
@@ -865,6 +869,7 @@ fn plain(why: &str) -> String {
         .filter(|(start, _)| start.chars().all(code))
         .map_or(why, |(_, rest)| rest);
     let why = why.split("Retry with delivery_mode").next().unwrap_or(why);
+    let why = why.split("To dismiss it, press").next().unwrap_or(why);
     why.trim().replace("get_window_state", "look")
 }
 
@@ -882,6 +887,10 @@ fn is_secret(row: &Value) -> bool {
     row["subrole"] == "AXSecureTextField"
         || row["is_password"] == true
         || role.to_ascii_lowercase().contains("password")
+}
+
+fn untitled(window: &Value) -> bool {
+    window["title"].as_str().is_none_or(str::is_empty)
 }
 
 fn title(window: &Value) -> String {
