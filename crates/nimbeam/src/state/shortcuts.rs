@@ -105,6 +105,14 @@ pub fn shortcut(s: &State, title: &str) -> String {
         .map(|r| key_label(&r.keys[0]))
         .unwrap_or_default()
 }
+fn prompt_menu(s: &State) -> bool {
+    s.flow.menu == Some(FlowMenu::Prompt)
+        || s.choosing
+        || s.models.open
+        || s.permissions.open
+        || s.meters.open.is_some()
+        || s.cue.open
+}
 pub fn escape_action(s: &State) -> Msg {
     if s.composer.voice.is_some() {
         return Msg::Compose(Writing::Speak);
@@ -256,6 +264,7 @@ pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
             || s.page.confirm.is_some()
             || s.page.menu.is_some()
             || s.popup.is_some()
+            || prompt_menu(s)
             || s.pictures.edit.is_some()
             || s.servers.edit.is_some()
             || s.custom.edit.is_some()
@@ -286,6 +295,14 @@ pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
                 key.key, key.mods,
             ))))
         });
+    }
+    if s.in_settings && s.page.section == Section::Workflows && s.page.confirm.is_none() {
+        let canvas = s.flow.step.is_none() && s.flow.held.is_none();
+        match edit_key(key.key, key.mods) {
+            EditKey::Undo => return canvas.then_some(Msg::Flow(FlowMsg::Undo)),
+            EditKey::Redo => return canvas.then_some(Msg::Flow(FlowMsg::Redo)),
+            _ => {}
+        }
     }
     bind_commands(s, key).filter(|msg| s.remote().is_none() || reaches_remote(msg))
 }
@@ -453,6 +470,9 @@ pub fn prompt_key(s: &State, key: KeyCode, mods: Mods) -> Option<Msg> {
     use KeyCode::Named;
     if s.composer.composing {
         return None;
+    }
+    if key == Named(Key::Escape) && mods == Mods::default() && prompt_menu(s) {
+        return Some(Msg::Dismiss);
     }
     if s.mentioning() && mods == Mods::default() {
         match key {

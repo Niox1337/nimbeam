@@ -470,3 +470,25 @@ fn an_agent_without_scores_leads_to_the_agents_in_the_settings() {
     h.click(Button, "Add");
     assert!(h.app.s.in_settings && h.app.s.page.section == Section::Agents)
 }
+
+#[test]
+fn undo_restores_a_removed_step_with_its_links_and_instructions() {
+    use cpui::Shortcut;
+    use cpui_test::Role::Button;
+    let mut h = window_of(flow_sample(Theme::Light), 1080., 720.);
+    let before = h.app.s.workflow().unwrap().clone();
+    h.click(Button, "Edit Review");
+    h.frame();
+    h.click(Button, "Remove step");
+    h.frame();
+    let removed = h.app.s.workflow().unwrap().clone();
+    assert!(removed.steps.len() < before.steps.len() && removed.links.len() < before.links.len());
+    h.app.s.save_settings = false;
+    h.shortcut(Shortcut::command('z'));
+    h.frame();
+    assert_eq!(h.app.s.workflow(), Some(&before));
+    assert!(h.app.s.save_settings);
+    h.shortcut(Shortcut::command('z').shift());
+    h.frame();
+    assert_eq!(h.app.s.workflow(), Some(&removed))
+}

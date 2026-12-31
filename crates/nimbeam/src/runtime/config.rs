@@ -97,11 +97,15 @@ pub fn adopt(s: &mut State, settings: &Settings) {
     let choice = s.stage.default_choice(s.setup.conductor);
     let open = s.workflow().map(|w| w.name.clone());
     s.find |= s.settings.custom_agents != settings.custom_agents;
+    if s.settings.workflows != settings.workflows {
+        s.flow
+            .retain_history(&s.settings.workflows, &settings.workflows)
+    }
     s.settings.clone_from(settings);
     if let Some(name) = open.filter(|name| s.workflow().is_none_or(|w| w.name != *name)) {
         match s.settings.workflows.iter().position(|w| w.name == name) {
             Some(at) => s.flow.at = at,
-            None => s.flow = FlowState::default(),
+            None => s.flow.select(0),
         }
     }
     s.design.refresh = true;

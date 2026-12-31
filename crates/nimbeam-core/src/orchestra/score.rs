@@ -151,7 +151,8 @@ pub fn finale_prompt(score: &[Part]) -> String {
     );
     for (i, p) in score.iter().enumerate() {
         out.push_str(&format!(
-            "\n\nPart {i}, \"{}\", by {}:\n",
+            "\n\nPart {}, \"{}\", by {}:\n",
+            i + 1,
             p.title,
             p.agent.label()
         ));

@@ -4,7 +4,7 @@ use nimbeam_locale::t;
 
 pub const STEP_W: f32 = 196.;
 pub const STEP_H: f32 = 60.;
-const GRID: f32 = 8.;
+pub(crate) const GRID: f32 = 8.;
 
 pub enum FlowMsg {
     /// Opens the workflow at this place.
@@ -28,6 +28,8 @@ pub enum FlowMsg {
     /// Joins the step whose wire is held to this one.
     Join(u64),
     Nudge(u64, i64, i64),
+    Undo,
+    Redo,
     AddStep,
     /// Adds a step with this agent, model and effort.
     AddRanked(Choice),
@@ -52,7 +54,7 @@ pub enum FlowMsg {
     Allow(bool),
     /// The most subagents of that step.
     Subagents(String),
-    SaveLink,
+    EndField,
     RemoveLink(u64, u64),
     /// Opens the workflows in the prompt box.
     Choose,
@@ -101,11 +103,27 @@ pub enum Held {
 pub struct LinkEdit {
     pub link: Link,
     pub back: bool,
+    replaced: bool,
     pub rounds: String,
     pub subagents: String,
 }
 
+#[derive(Default)]
+struct FlowHistory {
+    undo: VecDeque<Workflow>,
+    redo: Vec<Workflow>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LinkField {
+    Rounds,
+    Subagents,
+    Instructions,
+}
+
 pub struct FlowState {
+    history: HashMap<String, FlowHistory>,
+    typing: Option<LinkField>,
     pub at: usize,
     pub pan: (f32, f32),
     pub zoom: f32,
@@ -126,6 +144,8 @@ pub struct FlowState {
 impl Default for FlowState {
     fn default() -> Self {
         Self {
+            history: HashMap::new(),
+            typing: None,
             at: 0,
             pan: (0., 0.),
             zoom: 1.,
@@ -143,12 +163,38 @@ impl Default for FlowState {
 }
 
 impl FlowState {
+    pub fn can_undo(&self, w: &Workflow) -> bool {
+        self.history
+            .get(&w.name)
+            .is_some_and(|h| !h.undo.is_empty())
+    }
+
+    pub fn select(&mut self, at: usize) {
+        *self = Self {
+            at,
+            history: take(&mut self.history),
+            ..Default::default()
+        }
+    }
+
+    pub fn retain_history(&mut self, old: &[Workflow], new: &[Workflow]) {
+        if old.get(self.at).is_some_and(|w| !new.contains(w)) {
+            self.typing = None
+        }
+        self.history.retain(|name, _| {
+            old.iter()
+                .find(|w| w.name == *name)
+                .is_some_and(|w| new.contains(w))
+        })
+    }
+
     /// Closes every menu and popup.
     pub fn dismiss(&mut self) {
         self.held = None;
         self.menu = None;
         self.step = None;
         self.link = None;
+        self.typing = None;
         self.typed.clear()
     }
 
@@ -186,7 +232,7 @@ impl FlowState {
             return;
         }
         let (wide, high) = (right - left + STEP_W, bottom - top + STEP_H);
-        self.zoom = ((w - 64.) / wide).min((h - 64.) / high).clamp(0.4, 1.);
+        self.zoom = ((w - 64.) / wide).min((h - 64.) / high).clamp(0.25, 1.);
         self.pan = (
             ((w - wide * self.zoom) / 2. - left * self.zoom).round(),
             ((h - high * self.zoom) / 2. - top * self.zoom).round(),
@@ -245,9 +291,9 @@ pub fn remove_workflow(s: &mut State, w: &Workflow) {
     if w.name == s.setup.workflow {
         s.setup.workflow.clear()
     }
-    s.flow = FlowState::default();
-    s.save_settings = true;
-    s.brief()
+    s.flow.history.remove(&w.name);
+    s.flow.select(0);
+    save_flow(s)
 }
 
 /// Gives the prompts that wait for a workflow its new name.
@@ -285,17 +331,59 @@ fn rename_choices(s: &mut State, old: &str, name: &str) {
     }
 }
 
-/// Changes the open workflow and stores it.
-fn change(s: &mut State, f: impl FnOnce(&mut Workflow)) {
-    if let Some(w) = s.settings.workflows.get_mut(s.flow.at) {
-        f(w);
-        w.tidy();
-        s.save_settings = true;
-        s.brief()
-    }
+fn save_flow(s: &mut State) {
+    s.save_settings = true;
+    s.brief()
 }
 
-fn add_step(s: &mut State, x: f32, y: f32) -> Option<u64> {
+fn restore_flow(s: &mut State, redo: bool) {
+    let Some(w) = s.settings.workflows.get_mut(s.flow.at) else {
+        return;
+    };
+    let Some(h) = s.flow.history.get_mut(&w.name) else {
+        return;
+    };
+    if redo {
+        let Some(next) = h.redo.pop() else { return };
+        h.undo.push_back(std::mem::replace(w, next))
+    } else {
+        let Some(previous) = h.undo.pop_back() else {
+            return;
+        };
+        h.redo.push(std::mem::replace(w, previous))
+    }
+    s.flow.dismiss();
+    save_flow(s)
+}
+
+/// Consecutive changes in one text field share a snapshot.
+fn change(s: &mut State, field: Option<LinkField>, f: impl FnOnce(&mut Workflow)) {
+    let Some(w) = s.settings.workflows.get_mut(s.flow.at) else {
+        return;
+    };
+    let continuing = field.is_some() && field == s.flow.typing;
+    let before = (!continuing).then(|| w.clone());
+    f(w);
+    w.tidy();
+    if before.as_ref() == Some(w) {
+        return;
+    }
+    let h = s.flow.history.entry(w.name.clone()).or_default();
+    h.redo.clear();
+    s.flow.typing = field;
+    if let Some(before) = before {
+        if h.undo.len() == 64 {
+            h.undo.pop_front();
+        }
+        h.undo.push_back(before)
+    } else if h.undo.back() == Some(w) {
+        h.undo.pop_back();
+        s.flow.typing = None
+    }
+    save_flow(s)
+}
+
+fn new_step(s: &State, x: f32, y: f32) -> Option<Step> {
     let lead = s.setup.lead();
     let agent = if s.stage.available.contains(&lead) {
         lead.agent
@@ -310,20 +398,15 @@ fn add_step(s: &mut State, x: f32, y: f32) -> Option<u64> {
         .max()
         .unwrap_or_default()
         .checked_add(1)?;
-    let (mut x, y) = (snap(x), snap(y));
-    while w.steps.iter().any(|s| s.x == x && s.y == y) {
-        x += STEP_W as i64 + 44
-    }
-    let step = Step {
+    let (x, y) = crate::view::settings::free_place(w, snap(x), snap(y), &s.flow);
+    Some(Step {
         id,
         agent,
         name: t!("Step {id}", id),
         x,
         y,
         ..Default::default()
-    };
-    change(s, |w| w.steps.push(step));
-    Some(id)
+    })
 }
 
 /// Joins two steps. A link that closes a loop first asks for the number of rounds.
@@ -340,13 +423,14 @@ fn join(s: &mut State, from: u64, to: u64) {
                 ..Default::default()
             },
             back: true,
+            replaced: false,
             subagents: String::new(),
             rounds: String::new(),
         });
         s.focus(Focus::Menu("rounds"));
         return;
     }
-    change(s, |w| {
+    change(s, None, |w| {
         w.links.push(Link {
             from,
             to,
@@ -356,13 +440,14 @@ fn join(s: &mut State, from: u64, to: u64) {
 }
 
 /// Stores the open link, unless it closes a loop and still has no rounds.
-fn store_link(s: &mut State) {
+fn store_link(s: &mut State, field: Option<LinkField>) {
     let Some(edit) = &s.flow.link else { return };
     let (link, back) = (edit.link.clone(), edit.back);
     if back && link.rounds == 0 {
         return;
     }
-    change(s, |w| {
+    let mut replaced = false;
+    change(s, field, |w| {
         let loops = w.loops();
         let mut loops = loops.iter();
         w.links.retain_mut(|l| {
@@ -372,19 +457,27 @@ fn store_link(s: &mut State) {
                 l.session &= !link.session
             }
             // A step has one way back.
-            same || !(back && other && l.from == link.from)
+            let replace = !same && back && other && l.from == link.from;
+            replaced |= replace;
+            !replace
         });
         let same = |l: &&mut Link| l.from == link.from && l.to == link.to;
         match w.links.iter_mut().find(same) {
             Some(l) => *l = link,
             None => w.links.push(link),
         }
-    })
+    });
+    if let Some(edit) = &mut s.flow.link {
+        edit.replaced |= replaced;
+        if edit.replaced {
+            s.notice = t!("Previous return link replaced.").into()
+        }
+    }
 }
 
 fn release(s: &mut State) {
     match s.flow.held.take() {
-        Some(Held::Step { id, dx, dy, .. }) if dx.hypot(dy) >= 3. => change(s, |w| {
+        Some(Held::Step { id, dx, dy, .. }) if dx.hypot(dy) >= 3. => change(s, None, |w| {
             if let Some(step) = w.steps.iter_mut().find(|s| s.id == id) {
                 step.x = snap(step.x as f32 + dx);
                 step.y = snap(step.y as f32 + dy)
@@ -400,12 +493,17 @@ fn release(s: &mut State) {
                 (left - 14. ..left + STEP_W).contains(&x) && (top..top + STEP_H).contains(&y)
             };
             let target = s.workflow().and_then(|w| w.steps.iter().rfind(hit));
-            let to = match target {
-                Some(step) => Some(step.id),
-                None => add_step(s, x, y - STEP_H / 2.),
-            };
-            if let Some(to) = to {
-                join(s, from, to)
+            if let Some(step) = target {
+                join(s, from, step.id)
+            } else if let Some(step) = new_step(s, x, y - STEP_H / 2.) {
+                change(s, None, |w| {
+                    w.links.push(Link {
+                        from,
+                        to: step.id,
+                        ..Default::default()
+                    });
+                    w.steps.push(step)
+                })
             }
         }
         _ => {}
@@ -415,10 +513,7 @@ fn release(s: &mut State) {
 pub fn update_flow(s: &mut State, msg: FlowMsg) {
     match msg {
         FlowMsg::Show(at) => {
-            s.flow = FlowState {
-                at,
-                ..Default::default()
-            };
+            s.flow.select(at);
             if !s.in_settings || s.page.section != Section::Workflows {
                 s.show_section(Section::Workflows)
             }
@@ -432,7 +527,10 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
             });
             let at = list.len() - 1;
             update_flow(s, FlowMsg::Show(at));
-            add_step(s, 0., 0.);
+            if let Some(step) = new_step(s, 0., 0.) {
+                s.settings.workflows[at].steps.push(step);
+                save_flow(s)
+            }
         }
         FlowMsg::Menu(menu) => {
             s.flow.typed = match (menu, &s.flow.step) {
@@ -470,9 +568,18 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
                 && !old.is_empty()
                 && old != name
             {
-                rename_choices(s, &old, &name)
+                rename_choices(s, &old, &name);
             }
-            change(s, |w| w.name = name);
+            if let Some(w) = s.settings.workflows.get_mut(at) {
+                if let Some(mut h) = s.flow.history.remove(&w.name) {
+                    for snapshot in h.undo.iter_mut().chain(&mut h.redo) {
+                        snapshot.name.clone_from(&name)
+                    }
+                    s.flow.history.insert(name.clone(), h);
+                }
+                w.name = name;
+                save_flow(s)
+            }
             s.flow.dismiss()
         }
         FlowMsg::Remove => {
@@ -539,15 +646,19 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
                 join(s, from, to)
             }
         }
-        FlowMsg::Nudge(id, x, y) => change(s, |w| {
+        FlowMsg::Nudge(id, x, y) => change(s, None, |w| {
             if let Some(step) = w.steps.iter_mut().find(|s| s.id == id) {
                 step.x += x * GRID as i64;
                 step.y += y * GRID as i64
             }
         }),
+        FlowMsg::Undo => restore_flow(s, false),
+        FlowMsg::Redo => restore_flow(s, true),
         FlowMsg::AddStep => {
             let (x, y) = s.flow.inside(s.flow.size.0 / 2., s.flow.size.1 / 2.);
-            add_step(s, x - STEP_W / 2., y - STEP_H / 2.);
+            if let Some(step) = new_step(s, x - STEP_W / 2., y - STEP_H / 2.) {
+                change(s, None, |w| w.steps.push(step))
+            }
         }
         FlowMsg::AddRanked(choice) => {
             s.flow.dismiss();
@@ -555,16 +666,14 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
                 .workflow()
                 .and_then(|w| w.steps.iter().max_by_key(|s| s.x));
             let (x, y) = last.map_or((0., 0.), |s| (s.x as f32 + STEP_W + 68., s.y as f32));
-            if add_step(s, x, y).is_none() {
+            let Some(mut step) = new_step(s, x, y) else {
                 return;
-            }
-            change(s, |w| {
-                if let Some(step) = w.steps.last_mut() {
-                    step.agent = choice.agent;
-                    step.model = choice.model;
-                    step.effort = choice.effort
-                }
-            });
+            };
+            step.agent = choice.agent;
+            step.model = choice.model;
+            step.effort = choice.effort;
+            let x = step.x as f32;
+            change(s, None, |w| w.steps.push(step));
             update_flow(s, FlowMsg::Fit);
             let shown = s.flow.size.0 - 32. - (x + STEP_W) * s.flow.zoom;
             s.flow.pan.0 = s.flow.pan.0.min(shown.round())
@@ -604,7 +713,7 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
         }
         FlowMsg::SaveStep => {
             if let Some(new) = s.flow.step.take() {
-                change(s, |w| {
+                change(s, None, |w| {
                     if let Some(step) = w.steps.iter_mut().find(|s| s.id == new.id) {
                         *step = new
                     }
@@ -614,7 +723,7 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
         }
         FlowMsg::RemoveStep => {
             if let Some(gone) = s.flow.step.take() {
-                change(s, |w| w.steps.retain(|s| s.id != gone.id))
+                change(s, None, |w| w.steps.retain(|s| s.id != gone.id))
             }
             s.flow.dismiss()
         }
@@ -635,60 +744,58 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
                 subagents: link.subagents.to_string(),
                 link,
                 back,
+                replaced: false,
             });
             s.focus(Focus::Menu("rounds"))
         }
         FlowMsg::Rounds(text) => {
             if let Some(edit) = &mut s.flow.link {
-                edit.rounds = text
+                edit.rounds = text;
+                if let Some(rounds) = edit.count() {
+                    edit.link.rounds = rounds;
+                    store_link(s, Some(LinkField::Rounds))
+                }
             }
         }
         FlowMsg::Exact(on) => {
             if let Some(edit) = &mut s.flow.link {
                 edit.link.exact = on
             }
-            store_link(s)
+            store_link(s, None)
         }
         FlowMsg::Share(on) => {
             if let Some(edit) = &mut s.flow.link {
                 edit.link.session = on
             }
-            store_link(s)
+            store_link(s, None)
         }
         FlowMsg::Tell(text) => {
             if let Some(edit) = &mut s.flow.link {
                 edit.link.instructions = text
             }
-            store_link(s)
+            store_link(s, Some(LinkField::Instructions))
         }
         FlowMsg::Allow(on) => {
             if let Some(edit) = &mut s.flow.link {
                 edit.link.subagents = if on { 3 } else { 0 };
                 edit.subagents = edit.link.subagents.to_string()
             }
-            store_link(s)
+            store_link(s, None)
         }
         FlowMsg::Subagents(text) => {
             if let Some(edit) = &mut s.flow.link {
                 edit.subagents = text;
                 if let Some(most) = edit.most_subagents() {
                     edit.link.subagents = most;
-                    store_link(s)
+                    store_link(s, Some(LinkField::Subagents))
                 }
             }
         }
-        FlowMsg::SaveLink => {
-            let Some(rounds) = s.flow.link.as_ref().and_then(LinkEdit::count) else {
-                return;
-            };
-            if let Some(edit) = &mut s.flow.link {
-                edit.link.rounds = rounds
-            }
-            store_link(s);
-            s.flow.dismiss()
-        }
+        FlowMsg::EndField => s.flow.typing = None,
         FlowMsg::RemoveLink(from, to) => {
-            change(s, |w| w.links.retain(|l| l.from != from || l.to != to));
+            change(s, None, |w| {
+                w.links.retain(|l| l.from != from || l.to != to)
+            });
             s.flow.dismiss()
         }
         FlowMsg::Choose => s.flow.menu = Some(FlowMenu::Prompt),

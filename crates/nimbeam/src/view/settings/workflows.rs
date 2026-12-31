@@ -112,10 +112,21 @@ fn bar(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) -> Rect {
             }
         });
         ui.row().w(Sizing::FILL).pl(8).children(|ui| {
-            if let Some(problem) = w.problem() {
+            if !w.steps.is_empty()
+                && let Some(problem) = w.problem()
+            {
                 caption(ui, look, tr(problem), 12., Face::Regular, FAULT).w_fill();
             }
         });
+        if s.flow.can_undo(w) {
+            ui.key("undo", |ui| {
+                let alpha = arriving(ui);
+                ui.row().opacity(alpha).children(|ui| {
+                    let r = icon_button(ui, look, "arrow.uturn.backward", t!("Undo"));
+                    on(s, r, || Msg::Flow(FlowMsg::Undo))
+                })
+            })
+        }
         let r = icon_button(
             ui,
             look,
@@ -173,21 +184,25 @@ impl Wire {
 
     /// The curve, with its points moved by `at`.
     fn path(&self, at: impl Fn(f32, f32) -> (f32, f32)) -> Path {
-        let from = self.from;
-        let to = (self.to.0 - ARROW + 1., self.to.1);
         let mut path = Path::new();
-        let (x, y) = at(from.0, from.1);
+        let (x, y) = at(self.from.0, self.from.1);
         path.move_to(x, y);
-        let mut curve = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+        self.curves(|a, b, c| {
             let (a, b, c) = (at(a.0, a.1), at(b.0, b.1), at(c.0, c.1));
             path.cubic_to(a.0, a.1, b.0, b.1, c.0, c.1);
-        };
+        });
+        path
+    }
+
+    fn curves(&self, mut curve: impl FnMut((f32, f32), (f32, f32), (f32, f32))) {
+        let from = self.from;
+        let to = (self.to.0 - ARROW + 1., self.to.1);
         let Some(low) = self.low else {
             let pull = self.pull();
             // The middle of the curve lies between the steps, although it ends at the arrow.
             let near = self.to.0 - pull + (ARROW - 1.) / 3.;
             curve((from.0 + pull, from.1), (near, to.1), to);
-            return path;
+            return;
         };
         let (right, left) = (from.0 + ASIDE, self.to.0 - ASIDE);
         let round = 20.;
@@ -205,7 +220,6 @@ impl Wire {
         let side = (left, to.1 + up);
         curve(side, side, side);
         curve((left, to.1), (left, to.1), to);
-        path
     }
 
     fn middle(&self) -> (f32, f32) {
@@ -235,21 +249,21 @@ fn meet(a: Rect, b: Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
-fn canvas(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) {
-    let flow = &s.flow;
-    let back = w.loops();
-    let zoom = flow.zoom;
-    let places: HashMap<_, _> = w.steps.iter().map(|s| (s.id, flow.place(s))).collect();
+fn wires<'a>(
+    w: &'a Workflow,
+    flow: &'a FlowState,
+    places: &HashMap<u64, (f32, f32)>,
+) -> Vec<(&'a Link, bool, Wire)> {
     let end = |id| places.get(&id).map(|(x, y)| (x + STEP_W, y + STEP_H / 2.));
     let start = |id| places.get(&id).map(|(x, y)| (*x, y + STEP_H / 2.));
     let mut wires: Vec<_> = w
         .links
         .iter()
-        .zip(back)
+        .zip(w.loops())
         .filter_map(|(link, back)| {
             let (from, to) = (end(link.from)?, start(link.to)?);
-            let wire = if back {
-                Wire::back(from, to, &places)
+            let wire = if back || to.0 <= from.0 {
+                Wire::back(from, to, places)
             } else {
                 Wire::new(from, to)
             };
@@ -263,8 +277,96 @@ fn canvas(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) {
             .any(|l| l.from == edit.link.from && l.to == edit.link.to)
         && let (Some(from), Some(to)) = (end(edit.link.from), start(edit.link.to))
     {
-        wires.push((&edit.link, true, Wire::back(from, to, &places)))
+        wires.push((&edit.link, true, Wire::back(from, to, places)))
     }
+    wires
+}
+
+/// Split long diagonals so the space beside the curve stays available.
+fn curve_boxes(out: &mut Vec<Rect>, points: [(f32, f32); 4], depth: u8) {
+    let [a, b, c, d] = points;
+    let span = |v: [f32; 4]| {
+        let min = v.into_iter().fold(f32::MAX, f32::min);
+        (min, v.into_iter().fold(f32::MIN, f32::max) - min)
+    };
+    let (left, w) = span([a.0, b.0, c.0, d.0]);
+    let (top, h) = span([a.1, b.1, c.1, d.1]);
+    if depth == 0 || w <= ASIDE || h <= ASIDE {
+        out.push(Rect::new(left, top, w, h));
+        return;
+    }
+    let half = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
+    let (ab, bc, cd) = (half(a, b), half(b, c), half(c, d));
+    let (abc, bcd) = (half(ab, bc), half(bc, cd));
+    let mid = half(abc, bcd);
+    curve_boxes(out, [a, ab, abc, mid], depth - 1);
+    curve_boxes(out, [mid, bcd, cd, d], depth - 1)
+}
+
+/// The nearest free grid position lies at the centre or beside an occupied edge.
+pub(crate) fn free_place(w: &Workflow, x: i64, y: i64, flow: &FlowState) -> (i64, i64) {
+    let places: HashMap<_, _> = w.steps.iter().map(|s| (s.id, flow.place(s))).collect();
+    let mut occupied = Vec::new();
+    for &(left, top) in places.values() {
+        occupied.push(Rect::new(left, top, STEP_W, STEP_H).inset(-18., 0.))
+    }
+    for (link, back, wire) in wires(w, flow, &places) {
+        let mut start = wire.from;
+        wire.curves(|a, b, c| {
+            curve_boxes(&mut occupied, [start, a, b, c], 6);
+            start = c
+        });
+        let count = usize::from(link.session && !back)
+            + usize::from(link.subagents > 0)
+            + usize::from(!link.instructions.trim().is_empty());
+        occupied.push(mark_rect(wire.middle(), flow.zoom < 0.7, back, count).0)
+    }
+    let floor = |v: f32| ((v / GRID).floor() * GRID) as i64;
+    let mut rows = vec![y];
+    for r in &mut occupied {
+        *r = r.inset(-ASIDE, -GRID);
+        rows.extend([floor(r.y - STEP_H), -floor(-r.bottom())]);
+    }
+    rows.sort_unstable_by_key(|b| (b.abs_diff(y), *b));
+    rows.dedup();
+    occupied.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+    let mut best = (x, y);
+    let mut distance = f32::INFINITY;
+    for b in rows {
+        let dy = b.abs_diff(y) as f32;
+        if dy >= distance {
+            break;
+        }
+        let across = |r: &&Rect| r.y < b as f32 + STEP_H && r.bottom() > b as f32;
+        let mut right = x;
+        for r in occupied.iter().filter(across) {
+            if (right as f32) < r.right() && right as f32 + STEP_W > r.x {
+                right = -floor(-r.right())
+            }
+        }
+        let mut left = x;
+        for r in occupied.iter().rev().filter(across) {
+            if (left as f32) < r.right() && left as f32 + STEP_W > r.x {
+                left = floor(r.x - STEP_W)
+            }
+        }
+        for a in [left, right] {
+            let d = (a.abs_diff(x) as f32).hypot(dy);
+            if d < distance {
+                best = (a, b);
+                distance = d
+            }
+        }
+    }
+    best
+}
+
+fn canvas(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) {
+    let flow = &s.flow;
+    let zoom = flow.zoom;
+    let places: HashMap<_, _> = w.steps.iter().map(|s| (s.id, flow.place(s))).collect();
+    let wires = wires(w, flow, &places);
+    let end = |id| places.get(&id).map(|(x, y)| (x + STEP_W, y + STEP_H / 2.));
     let loose = match flow.held {
         Some(Held::Wire { from, x, y, .. }) => {
             end(from).map(|from| Wire::new(from, flow.inside(x, y)))
@@ -352,6 +454,19 @@ fn canvas(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow) {
                     }
                 }
             });
+        if w.steps.is_empty()
+            && let Some(problem) = w.problem()
+        {
+            let alpha = arriving(ui);
+            ui.row()
+                .absolute()
+                .inset(0)
+                .center()
+                .opacity(alpha)
+                .children(|ui| {
+                    caption(ui, look, tr(problem), 13., Face::Regular, FAULT);
+                });
+        }
         hands(ui, s, &ground)
     })
 }
@@ -406,6 +521,25 @@ fn hands(ui: &mut Ui<'_>, s: &State, ground: &Response) {
     }
 }
 
+fn mark_rect((x, y): (f32, f32), compact: bool, back: bool, count: usize) -> (Rect, f32) {
+    let count = count as f32;
+    let size = if compact { 19. } else { 12. };
+    let icon = symbol_box("doc", size);
+    let high: f32 = if compact { 36. } else { 24. };
+    let gap = 3.;
+    let wide = if back {
+        (if compact { 80. } else { 54. }) + (icon + gap) * count
+    } else {
+        high.max(8. + (icon + gap) * count)
+    };
+    let y = if !back && count > 1. {
+        y - high * 0.78
+    } else {
+        y
+    };
+    (Rect::new(x - wide / 2., y - high / 2., wide, high), size)
+}
+
 /// The handle in the middle of a link, which opens it. That of a loop shows its rounds.
 fn link_mark(
     ui: &mut Ui<'_>,
@@ -442,23 +576,10 @@ fn link_mark(
         marks.retain(|m| *m != "link")
     }
     let compact = s.flow.zoom < 0.7;
-    let count = marks.len() as f32;
-    let size = if compact { 19. } else { 12. };
-    let icon = symbol_box("doc", size);
-    let high: f32 = if compact { 36. } else { 24. };
-    let gap = 3.;
-    let wide = if back {
-        (if compact { 80. } else { 54. }) + (icon + gap) * count
-    } else {
-        high.max(8. + (icon + gap) * count)
-    };
-    let y = if !back && count > 1. {
-        y - high * 0.78
-    } else {
-        y
-    };
-    let spot = ui.row().absolute().left(x - wide / 2.).top(y - high / 2.);
-    let spot = spot.size(wide, high).center().gap(gap);
+    let (rect, size) = mark_rect((x, y), compact, back, marks.len());
+    let high = rect.h;
+    let spot = ui.row().absolute().left(rect.x).top(rect.y);
+    let spot = spot.size(rect.w, high).center().gap(3);
     let spot = spot
         .rounded(look.radius(high / 2.))
         .focus_within(|st| st.ring(2, look.color(ACCENT)));
@@ -538,33 +659,37 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow, edit: &Link
                 on(s, r, || Msg::Flow(FlowMsg::RemoveLink(from, to)));
             });
         if edit.back {
-            ui.row().w_fill().p(8).gap(4).items_center().children(|ui| {
-                ui.row().w(Sizing::FILL).children(|ui| {
-                    let name = if edit.link.exact {
-                        t!("Rounds of the loop")
-                    } else {
-                        t!("Most rounds of the loop")
-                    };
-                    let r = named_box(
-                        ui,
-                        look,
-                        name,
-                        t!("Rounds, 1 to 99"),
-                        &edit.rounds,
-                        1,
-                        |text| s.send(Msg::Flow(FlowMsg::Rounds(text))),
-                    );
-                    claim(ui, s, &r, Focus::Menu("rounds"));
-                    if r.submitted() {
-                        s.send(Msg::Flow(FlowMsg::SaveLink))
-                    }
-                });
-                if edit.count().is_some() {
-                    let r = icon_button(ui, look, "checkmark", t!("Set rounds"));
-                    on(s, r, || Msg::Flow(FlowMsg::SaveLink))
-                }
+            let invalid = !edit.rounds.is_empty() && edit.count().is_none();
+            ui.row().w_fill().p(8).children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .rounded(look.radius(7.))
+                    .when(invalid, |row| row.ring(2, look.color(FAULT)))
+                    .children(|ui| {
+                        let name = if edit.link.exact {
+                            t!("Rounds of the loop")
+                        } else {
+                            t!("Most rounds of the loop")
+                        };
+                        let r = named_box(
+                            ui,
+                            look,
+                            name,
+                            t!("Rounds, 1 to 99"),
+                            &edit.rounds,
+                            1,
+                            |text| s.send(Msg::Flow(FlowMsg::Rounds(text))),
+                        );
+                        claim(ui, s, &r, Focus::Menu("rounds"));
+                        if r.lost_focus() {
+                            s.send(Msg::Flow(FlowMsg::EndField))
+                        }
+                        if r.submitted() && !invalid {
+                            s.send(Msg::Dismiss)
+                        }
+                    });
             });
-            if !edit.rounds.is_empty() && edit.count().is_none() {
+            if invalid {
                 ui.row().px(8).children(|ui| {
                     let text = t!("Use a number from 1 to 99");
                     caption(ui, look, text, 12., Face::Regular, FAULT);
@@ -599,9 +724,12 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow, edit: &Link
                 ui.row().w(48).children(|ui| {
                     let hint = t!("1 to 99");
                     let most = &edit.subagents;
-                    named_box(ui, look, t!("Most subagents"), hint, most, 1, |text| {
+                    let r = named_box(ui, look, t!("Most subagents"), hint, most, 1, |text| {
                         s.send(Msg::Flow(FlowMsg::Subagents(text)))
-                    })
+                    });
+                    if r.lost_focus() {
+                        s.send(Msg::Flow(FlowMsg::EndField))
+                    }
                 });
             }
             ui.key("switch", |ui| on_off(ui, look, t!("Subagents"), allowed))
@@ -625,9 +753,12 @@ fn link_popup(ui: &mut Ui<'_>, s: &State, look: &Look, w: &Workflow, edit: &Link
                 name = step.map_or("", Step::title)
             );
             let text = &edit.link.instructions;
-            named_box(ui, look, t!("Link instructions"), &hint, text, 2, |text| {
+            let r = named_box(ui, look, t!("Link instructions"), &hint, text, 2, |text| {
                 s.send(Msg::Flow(FlowMsg::Tell(text)))
-            })
+            });
+            if r.lost_focus() {
+                s.send(Msg::Flow(FlowMsg::EndField))
+            }
         });
     })
 }
@@ -857,6 +988,23 @@ fn choice_row(ui: &mut Ui<'_>, look: &Look, name: &str, chosen: bool) -> Respons
     })
 }
 
+pub(crate) fn effort_rows(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    levels: &[nimbeam_core::ModelItem],
+    effort: &str,
+    pick: impl Fn(&str) -> Msg,
+) {
+    let ids = levels
+        .iter()
+        .map(|l| (l.id.as_str(), effort_label(&l.name)));
+    for (id, name) in std::iter::once(("", t!("Default"))).chain(ids) {
+        let r = ui.key(id, |ui| choice_row(ui, look, name, effort == id));
+        on(s, r, || pick(id))
+    }
+}
+
 fn step_popup(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
     let (w, h) = ui.window_size();
     let accounts = step_accounts(s, step);
@@ -912,13 +1060,9 @@ fn step_popup(ui: &mut Ui<'_>, s: &State, look: &Look, step: &Step) {
                 let menu = FlowMenu::Effort;
                 if effort && let Some(at) = picker(ui, s, look, menu, (t!("Effort"), name), None) {
                     inner_menu(ui, s, look, at, 160., |ui| {
-                        let ids = levels
-                            .iter()
-                            .map(|l| (l.id.as_str(), effort_label(&l.name)));
-                        for (id, name) in std::iter::once(("", t!("Default"))).chain(ids) {
-                            let r = ui.key(id, |ui| choice_row(ui, look, name, step.effort == id));
-                            on(s, r, || change(&|step| step.effort = id.into()))
-                        }
+                        effort_rows(ui, s, look, &levels, &step.effort, |id| {
+                            change(&|step| step.effort = id.into())
+                        })
                     })
                 }
                 let open = s.flow.menu == Some(FlowMenu::Ranks);

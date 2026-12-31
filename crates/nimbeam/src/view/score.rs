@@ -2,7 +2,7 @@ use super::{
     feed::{Sheet, working},
     menus::{effort_label, segment, shown_model},
     reply::render_row,
-    settings::{BAR_W, RANKS_W, level_bar, ranked},
+    settings::{BAR_W, RANKS_W, effort_rows, level_bar, ranked},
     steps::step_words,
     theme::{Face, caption},
     widgets::*,
@@ -221,7 +221,7 @@ fn part_agent(
         let mark = ui.row().size(20, 20).center();
         mark.children(|ui| face(ui, s, look, part.agent, 14.));
         if !(part.model.is_empty() && part.effort.is_empty()) {
-            part_model(ui, s, look, part);
+            part_model(ui, s, look, part, true);
         }
         return;
     }
@@ -231,7 +231,7 @@ fn part_agent(
         n = p + 1
     );
     let open = s.guard.part == Some(p);
-    let chosen = open && !s.guard.model;
+    let chosen = open && s.guard.menu == PartMenu::Agent;
     let r = ui.row().size(20, 20).center().children(|ui| {
         face(ui, s, look, part.agent, 14.);
         action(ui, &label, chosen, 20.)
@@ -239,9 +239,10 @@ fn part_agent(
     hint_label(ui, look, &r, &label, "");
     claim(ui, s, &r, Focus::Part(t.id, p));
     on(s, r, || Msg::Guard(GuardMsg::Choose(p)));
-    let compared = open && s.guard.model;
+    let levels = models_of(s, part.agent).levels(&part.model);
+    let compared = open && s.guard.menu == PartMenu::Model;
     let r = ui.row().h(18).children(|ui| {
-        part_model(ui, s, look, part);
+        part_model(ui, s, look, part, levels.is_empty());
         let label = t!("Change the model of part {n}", n = p + 1);
         action(ui, &label, compared, 18.)
     });
@@ -264,6 +265,35 @@ fn part_agent(
                 Msg::Guard(GuardMsg::Pick(choice))
             })
         })
+    }
+    if !levels.is_empty() {
+        let active = open && s.guard.menu == PartMenu::Effort;
+        let label = t!("Change the effort of part {n}", n = p + 1);
+        let r = ui.row().h(18).items_center().gap(2).children(|ui| {
+            if part.effort.is_empty() {
+                symbol(ui, look, "slider.horizontal.3", 11., FAINT)
+            } else {
+                caption(
+                    ui,
+                    look,
+                    effort_label(&part.effort),
+                    12.,
+                    Face::Regular,
+                    FAINT,
+                );
+                symbol(ui, look, "chevron.down", 8., FAINT)
+            }
+            action(ui, &label, active, 18.)
+        });
+        hint_label(ui, look, &r, &label, "");
+        on(s, r, || Msg::Guard(GuardMsg::Efforts(p)));
+        if active {
+            menu_at(ui, s, look, r.rect(), 160., |ui| {
+                effort_rows(ui, s, look, &levels, &part.effort, |id| {
+                    Msg::Guard(GuardMsg::Effort(id.into()))
+                })
+            })
+        }
     }
     if !chosen {
         return;
@@ -319,13 +349,18 @@ fn part_score(ui: &mut Ui<'_>, look: &Look, part: &Part, rank: &nimbeam_core::Ra
     });
 }
 /// The model and effort of a part.
-fn part_model(ui: &mut Ui<'_>, s: &State, look: &Look, part: &Part) {
+fn part_model(ui: &mut Ui<'_>, s: &State, look: &Look, part: &Part, with_effort: bool) {
     let model = if part.model.is_empty() {
         t!("Default")
     } else {
         shown_model(s, part.agent, &part.model)
     };
-    let text = [model, effort_label(&part.effort)].join(" ");
+    let effort = if with_effort {
+        effort_label(&part.effort)
+    } else {
+        ""
+    };
+    let text = [model, effort].join(" ");
     caption(ui, look, text.trim(), 12., Face::Regular, FAINT);
 }
 /// A row of a menu that names an agent.

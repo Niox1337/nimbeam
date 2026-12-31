@@ -280,7 +280,12 @@ fn orchestra_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     };
     let tone = if used { ACCENT } else { FAINT };
     let r = square(ui, look, label, open || used, |ui| {
-        symbol(ui, look, "orchestra", 15., tone)
+        let mark = if workflow.is_empty() {
+            "orchestra"
+        } else {
+            Section::Workflows.icon()
+        };
+        symbol(ui, look, mark, 15., tone)
     });
     on(s, r, || Msg::Flow(FlowMsg::Choose));
     if !open {

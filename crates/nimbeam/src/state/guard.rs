@@ -2,16 +2,24 @@ use super::*;
 #[derive(Default)]
 pub struct Guard {
     pub part: Option<usize>,
-    /// The menu of the part shows its model.
-    pub model: bool,
+    pub menu: PartMenu,
     pub play: Option<u64>,
     pub expiry_ns: u64,
     pub checks: HashMap<u64, u64>,
+}
+#[derive(Default, PartialEq)]
+pub enum PartMenu {
+    #[default]
+    Agent,
+    Model,
+    Effort,
 }
 pub enum GuardMsg {
     Choose(usize),
     Assign(Member),
     Compare(usize),
+    Efforts(usize),
+    Effort(String),
     Pick(Choice),
     Policy(Policy),
     Resume(u64),
@@ -32,7 +40,7 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
                 return;
             }
             s.guard.part = Some(p);
-            s.guard.model = false;
+            s.guard.menu = PartMenu::Agent;
             let target = s
                 .stage
                 .available
@@ -53,11 +61,33 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
                 return;
             }
             s.guard.part = Some(p);
-            s.guard.model = true;
+            s.guard.menu = PartMenu::Model;
             if let Some(kind) = t.score[p].kind {
                 s.ranks.aspect = kind
             }
             open_ranks(s)
+        }
+        GuardMsg::Efforts(p) => {
+            if t.score
+                .get(p)
+                .is_some_and(|part| part.status != PartStatus::Done)
+            {
+                s.guard.part = Some(p);
+                s.guard.menu = PartMenu::Effort
+            }
+        }
+        GuardMsg::Effort(effort) => {
+            let Some(p) = s.guard.part.take() else { return };
+            let thread = t.id;
+            let Some(part) = s.stage.threads[i].score.get_mut(p) else {
+                return;
+            };
+            if part.status != PartStatus::Done {
+                part.effort = effort;
+                part.named = true;
+                s.stage.saves.push(thread);
+                s.focus(Focus::Part(thread, p))
+            }
         }
         GuardMsg::Pick(choice) => {
             let part = s.guard.part.and_then(|p| t.score.get(p));

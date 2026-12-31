@@ -9,6 +9,7 @@ mod shortcuts;
 mod usage;
 mod workflows;
 pub use workflows::{BAR_W, RANKS_W, level_bar, ranked};
+pub(crate) use workflows::{effort_rows, free_place};
 
 use super::common::digits;
 use super::window::top_bar;
