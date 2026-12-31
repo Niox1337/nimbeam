@@ -29,7 +29,7 @@ targets:
       properties:
         CFBundleDisplayName: Nimbeam
         CFBundleLocalizations: [en, zh-Hans]
-        CFBundleShortVersionString: "0.0.1"
+        CFBundleShortVersionString: "0.0.2"
         CFBundleVersion: "1"
         CFBundleURLTypes:
           - CFBundleURLName: dev.nimbeam.phone
