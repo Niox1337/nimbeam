@@ -161,6 +161,12 @@ impl PhoneWork {
                 .saturating_mul(100)
                 .checked_div(context.size)
                 .map(|v| v.min(100) as u8),
+            suggestion: s
+                .stage
+                .suggestion(thread)
+                .filter(|_| s.settings.prefs.suggest)
+                .unwrap_or_default()
+                .into(),
             ask: asks.map(|q| Box::new(self.card(s, q))),
         };
         if page.sent.as_ref() == Some(&shown) {
@@ -177,6 +183,7 @@ impl PhoneWork {
             queue: shown.queue.clone(),
             setup: shown.setup.clone(),
             context: shown.context,
+            suggestion: shown.suggestion.clone(),
             ask: shown.ask.clone(),
         };
         page.sent = Some(shown);

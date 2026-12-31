@@ -455,6 +455,19 @@ fn end(ui: &mut Ui<'_>, l: &Look, draft: &Draft, run: &str, sending: bool) -> En
     })
 }
 
+/// What the agent suggests to say next. A tap puts it in the box.
+fn suggestion(ui: &mut Ui<'_>, l: &Look, text: &str, draft: &mut String) {
+    let row = ui.row().w_fill().min_h(TOUCH).px(PAD).py(SMALL);
+    let row = row.rounded(ICON).bg(l.color(HOVER));
+    row.center().children(|ui| {
+        let words = words(ui, l, text, TEXT, INK).font_medium();
+        words.w_fill().text_align(Align::Center);
+        if press(ui, text).clicked() {
+            *draft = text.into()
+        }
+    })
+}
+
 fn write(
     ui: &mut Ui<'_>,
     l: &Look,
@@ -490,6 +503,13 @@ fn write(
                 .bg(l.color(MIST))
                 .border(1, l.color(LINE))
                 .children(|ui| {
+                    if !o.suggestion.is_empty()
+                        && !sending
+                        && draft.text.is_empty()
+                        && draft.photos.is_empty()
+                    {
+                        suggestion(ui, l, &o.suggestion, &mut draft.text)
+                    }
                     ui.row().w_fill().items_center().children(|ui| {
                         let (field, target) = ui
                             .column()

@@ -345,6 +345,11 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     setting_value_row(ui, s, look, Setting::Folder, &folder);
     let send = shortcuts::send_value(s);
     setting_value_row(ui, s, look, Setting::Send, &send);
+    let r = switch_row(ui, look, t!("Suggest the next prompt"), p.suggest);
+    hint_label(ui, look, &r, t!("One short request after each turn"), "");
+    if r.changed() {
+        s.send(Msg::Preference(Preference::Suggest))
+    }
     group(ui, look, t!("Permissions"));
     let mode = mode_label(current_mode(s, true));
     setting_value_row(ui, s, look, Setting::Mode, mode);
@@ -461,13 +466,6 @@ fn computer_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             None => spinner(ui, look, 14., SOFT, t!("Checking")),
         });
     }
-}
-
-fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let a = &s.settings.appearance;
-    setting_value_row(
-        ui,
-        s,
     setting_switch(
         ui,
         s,
@@ -476,6 +474,13 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         s.settings.prefs.computer_browsers,
         || Preference::ComputerBrowsers,
     );
+}
+
+fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let a = &s.settings.appearance;
+    setting_value_row(
+        ui,
+        s,
         look,
         Setting::Theme,
         theme_label(s.settings.prefs.theme),

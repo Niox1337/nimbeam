@@ -265,6 +265,7 @@ label input { flex: none; width: 20px; height: 20px }
 .field { padding: 12px 16px; border-radius: 14px; background: var(--sidebar) }
 #compose { margin: 12px 20px 4px; border-radius: 26px; background: var(--sidebar); padding: 4px }
 #message { display: block; padding: 12px 16px; line-height: 1.375rem; max-height: calc(8.25rem + 24px); border-radius: 22px }
+#suggestion { width: 100%; min-height: 44px; padding: 8px 16px; border-radius: 22px; background: var(--hover); font-weight: 500; line-height: 1.375rem; overflow-wrap: anywhere }
 #tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px }
 #compose.slim { display: flex; align-items: center }
 #compose.slim #message { flex: 1; min-width: 0 }
@@ -418,6 +419,7 @@ dialog .notice { position: sticky; top: calc(44px + 1.375rem); z-index: 1 }
       <div id="ask"></div>
       <div id="compose">
         <div class="photos"></div>
+        <button id="suggestion" hidden></button>
         <textarea id="message" rows="1" placeholder="Message" aria-label="Message" data-t="Message"></textarea>
         <div id="tools">
           <button id="plus" class="icon" aria-label="Add photos" data-t="Add photos"></button>
@@ -2397,12 +2399,21 @@ function updateSend() {
   const d = draft(), send = $('send'), run = current()?.run
   const stop = !!run && !d.text.trim() && !d.photos.length
   $('message').readOnly = !!d.busy
+  const next = !d.busy && !d.text && !d.photos.length && page?.suggestion
+  $('suggestion').hidden = !next
+  if (next) $('suggestion').textContent = next
   $('plus').disabled = d.busy || d.reading
   $('model').disabled = $('access').disabled = !offer || !!pending('choose')
   send.disabled = !live() || d.busy || d.reading || (stop ? !!pending('stop') : !d.text.trim() && !d.photos.length)
   send.replaceChildren(d.busy || d.reading ? ring() : stop ? icon('stop') : el('span','round primary',icon('up')))
   label(send, stop ? T('Stop') : T('Send'))
   send.onclick = stop ? () => confirmAction(T('Stop this run?'), T('Stop'), () => act({do:'stop', thread, run})) : submit
+}
+$('suggestion').onclick = e => {
+  keep(thread, draft().text = $('message').value = page.suggestion)
+  growMessage()
+  updateSend()
+  if (!e.detail) $('message').focus()
 }
 function growMessage() {
   const field = $('message')

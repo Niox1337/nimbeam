@@ -80,6 +80,8 @@ pub struct Prefs {
     pub computer_browsers: bool,
     /// Whether Return only adds a line and Command with Return sends.
     pub send_with_cmd: bool,
+    /// Whether the agent suggests the next prompt after a turn.
+    pub suggest: bool,
     /// The application that opens files and folders. Without one the system chooses.
     pub editor: String,
     /// The name of the file of a language, or nothing for English.
@@ -124,9 +126,10 @@ impl Default for Prefs {
             mode: Default::default(),
             allow_bypass: Default::default(),
             computer: false,
-            send_with_cmd: Default::default(),
-            editor: Default::default(),
             computer_browsers: false,
+            send_with_cmd: Default::default(),
+            suggest: true,
+            editor: Default::default(),
             language: Default::default(),
             proxy: Default::default(),
             end_with_connection: false,

@@ -257,6 +257,7 @@ fn page(ask: Option<Card>, queue: &[&str]) -> Update {
             .collect(),
         setup: catalogue().projects.remove(0).setup,
         context: Some(42),
+        suggestion: String::new(),
         ask: ask.map(Box::new),
     }
 }
@@ -333,9 +334,9 @@ fn form() -> Card {
 /// as a picture into the folder `NIMBEAM_SHOTS`.
 fn picture(h: &Harness<Remote>, name: &str) {
     let width = if name.contains("wide") { 1024. } else { 390. };
-    for text in h.all(Role::Label) {
     // Elements report only what a scrolled page shows of them, and a tall window shows all.
     let tall = h.snapshot().height > 3000;
+    for text in h.all(Role::Label) {
         let r = text.rect();
         assert!(
             r.x > 0. && r.x + r.w < width,
@@ -425,8 +426,8 @@ fn every_page_fits() {
         ("tall", true, 6000),
     ] {
         let (mut h, _folder, _) = app(&format!("pages-{tag}"), dark, 2.);
-        hear(&mut h, threads());
         h.resize(390, height);
+        hear(&mut h, threads());
         picture(&h, &format!("list-{tag}"));
         h.app.session.show(Some(3));
         hear(&mut h, page(None, &["Then update the notes"]));
@@ -435,6 +436,19 @@ fn every_page_fits() {
         h.scroll_at((200., 400.), 0., -3000.);
         h.advance(Duration::from_millis(500));
         picture(&h, &format!("start-{tag}"));
+        let (mut next, text) = (
+            page(None, &[]),
+            "Yes, run all tests and then write the changelog",
+        );
+        if let Update::Page { suggestion, .. } = &mut next {
+            *suggestion = text.into()
+        }
+        hear(&mut h, next);
+        picture(&h, &format!("next-{tag}"));
+        h.click(Role::Button, text);
+        assert_eq!(h.app.session.drafts[&Some(3)].text, text);
+        assert!(h.app.session.acts.is_empty());
+        h.app.session.drafts.clear();
         hear(&mut h, page(Some(card()), &[]));
         h.advance(Duration::from_millis(600));
         picture(&h, &format!("ask-{tag}"));
@@ -636,6 +650,7 @@ fn chat() -> Update {
         ask: None,
         setup: catalogue().projects.remove(0).setup,
         context: Some(42),
+        suggestion: String::new(),
     }
 }
 

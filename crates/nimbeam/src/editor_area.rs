@@ -241,6 +241,8 @@ pub fn paint_file(s: &State, frame: &mut Frame<'_>, rect: Rect) {
 pub fn prompt_hint(s: &State) -> String {
     if s.sending.revision.is_some() {
         t!("Edit queued prompt").into()
+    } else if let Some(text) = s.suggestion() {
+        text.into()
     } else if s.current.is_none() && s.setup.folder.is_empty() {
         t!("Choose a folder first").into()
     } else if s.halting() {

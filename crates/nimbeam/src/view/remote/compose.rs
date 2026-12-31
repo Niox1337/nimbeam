@@ -2,14 +2,14 @@
 
 use super::logo;
 use crate::view::{
-    dock::{folder_choice, prompt_card, send_circle},
+    dock::{folder_choice, prompt_card, send_circle, suggestion_key},
     menus::{CHOICE_W, DETAIL_W, WIDE_W, mode_label, mode_symbol, option, segment},
     theme::{Face, caption, ink},
     usage_context::context_mark,
     widgets::*,
 };
 use crate::*;
-use cpui::{FileDialog, FileDialogOutcome, KeyCode, Shortcut, Sizing, Ui};
+use cpui::{FileDialog, FileDialogOutcome, Key, KeyCode, Shortcut, Sizing, Ui};
 use nimbeam_link::{
     Action, Change, Mode, Query, Setup,
     session::{Panel, Session, levels, model},
@@ -166,10 +166,23 @@ fn pictures(ui: &mut Ui<'_>, look: &Look, session: &mut Session) {
     }
 }
 
+/// The prompt the agent suggests for the empty field.
+fn suggestion(session: &Session) -> Option<String> {
+    let thread = session.thread();
+    let text = &session.open.as_ref()?.suggestion;
+    let draft = session.drafts.get(&thread);
+    let empty = draft.is_none_or(|d| d.text.is_empty()) && !session.sending(thread);
+    (empty && !text.is_empty()).then(|| text.clone())
+}
+
 /// The field for the prompt. Says whether it is to be sent.
 fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> bool {
     let mut send = false;
     let mut added = vec![];
+    let thread = session.thread();
+    let sending = session.sending(thread);
+    let suggested = suggestion(session);
+    let mut taken = false;
     if ui.local("writing", || false) && ui.input().preedit.is_empty() {
         for key in ui.input().shortcuts.clone() {
             if matches!(prompt_command(s, key.key, key.mods), Some(Msg::Send)) {
@@ -177,6 +190,9 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
                     ui.take_key(key);
                 }
                 send = true
+            } else if key == Shortcut::new(Key::Tab) && suggested.is_some() {
+                ui.take_key(Key::Tab);
+                taken = true
             } else if key == Shortcut::command('v')
                 && let Some(image) = ui.clipboard_image()
             {
@@ -194,10 +210,10 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
     {
         s.notice = problem.into()
     }
-    let thread = session.thread();
-    let sending = session.sending(thread);
     let setup = current(session);
-    let hint = if session.open.as_ref().is_some_and(|o| o.ask.is_some()) {
+    let hint = if let Some(text) = &suggested {
+        text.clone()
+    } else if session.open.as_ref().is_some_and(|o| o.ask.is_some()) {
         t!("Waiting for your answer").to_owned()
     } else if thread
         .and_then(|id| session.row(id))
@@ -219,16 +235,28 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
         font_size: font.size,
         ..ui.theme()
     };
-    let words = ui.row().w_fill().px(5).pt(4).pb(6);
-    let field = words.disabled(sending).children(|ui| {
-        let field = ui.with_theme(theme, |ui| {
-            let field = ui.textarea(&mut draft.text).multiline(1).max_rows(8);
-            let field = field.unframed().placeholder(&hint);
-            field.aria_label(t!("Prompt")).w_fill().response()
+    let field = ui.row().w_fill().items_end().children(|ui| {
+        let words = ui.row().w(Sizing::FILL).px(5).pt(4).pb(6);
+        let field = words.disabled(sending).children(|ui| {
+            let field = ui.with_theme(theme, |ui| {
+                let field = ui.textarea(&mut draft.text).multiline(1).max_rows(8);
+                let field = field.unframed().placeholder(&hint);
+                field.aria_label(t!("Prompt")).w_fill().response()
+            });
+            still(ui, &field);
+            field
         });
-        still(ui, &field);
+        if let Some(text) = &suggested {
+            taken |= suggestion_key(ui, look, text).clicked()
+        }
         field
     });
+    if taken && let Some(text) = suggested {
+        let end = text.len();
+        draft.text = text;
+        ui.select_text(&field, end..end);
+        ui.focus(&field)
+    }
     claim(ui, s, &field, Focus::Composer);
     ui.local_mut("writing", || false, |writing| *writing = field.focused());
     send

@@ -71,6 +71,7 @@ fn an_invitation_pairs_one_phone_and_a_removed_phone_stays_out() {
         ask: None,
         setup: Setup::default(),
         context: None,
+        suggestion: String::new(),
     };
     link.send(&page);
     let update = wait(|| match first.event()? {
@@ -191,6 +192,7 @@ fn a_phone_reaches_the_computer_through_a_relay_that_only_its_owner_can_hold() {
         ask: None,
         setup: Setup::default(),
         context: None,
+        suggestion: String::new(),
     });
     wait(|| match first.event()? {
         ClientEvent::Update(update) => match *update {

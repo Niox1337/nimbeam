@@ -239,6 +239,9 @@ pub enum Update {
         setup: Setup,
         /// How much of its memory the agent has used, in percent.
         context: Option<u8>,
+        /// What the user may want to say next.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        suggestion: String,
     },
     Usage {
         meters: Vec<Meter>,

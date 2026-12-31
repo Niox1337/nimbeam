@@ -156,6 +156,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `computer` | boolean | `false` | Let agents see and operate the apps you allow in a thread. Turn it on in Settings → Threads, which also installs the driver. |
 | `computer_browsers` | boolean | `false` | Let them also click and type in browsers. They can then act as you on every site you are signed in to. Turn it on in Settings → Threads. |
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
+| `suggest` | boolean | `true` | After a turn, let the agent of the open thread suggest the next prompt in the empty prompt box. Tab takes it. Each suggestion is a short request with the lowest effort of the model. |
 | `editor` | string | `""` | Name the app for opening files and folders. An empty string uses the system default. |
 | `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH use the same proxy. With an empty string, a proxy that the host has set itself comes first. |
 | `end_with_connection` | boolean | `false` | End an agent over SSH when the connection to its host is lost. Otherwise it goes on there for up to a day and Nimbeam picks it up again. It applies to agents that start after the change. |
@@ -174,9 +175,9 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `relay_address` | string | `""` | Address of your own relay, such as `https://relay.example.com`. An empty string uses the one of Nimbeam. |
 | `phones_choose` | boolean | `false` | Let paired phones look through the folders of this computer for a new task and turn on installed agents. |
 | `delete_after` | integer | `0` | Permanently delete threads so many days after they were compressed in the archive. It only works together with `archive_after`. `0` keeps them. |
-
 | `orchestra` | string | `"balanced"` | Choose the models for the parts of Orchestra by their scores. `balanced` also weighs price and age. `best`, `balanced`. |
 | `orchestra_auto` | boolean | `false` | Start a score as soon as the conductor has written it. |
+
 Older files may use `prefs.edits` instead of `prefs.mode`. The boolean values `true` and `false` select `ask` and `readonly` respectively.
 
 ## Languages

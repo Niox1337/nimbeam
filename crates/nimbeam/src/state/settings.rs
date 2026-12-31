@@ -227,6 +227,7 @@ pub enum Preference {
     Badge,
     Orchestra(Policy),
     OrchestraAuto,
+    Suggest,
     EndWithConnection,
     Reveal,
     OpenConfig,
@@ -377,8 +378,8 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::DisableBypass => allow_bypass(s, false),
         Preference::DisableComputer => prefs.computer = false,
-        Preference::Computer(work) => {
         Preference::ComputerBrowsers => prefs.computer_browsers = !prefs.computer_browsers,
+        Preference::Computer(work) => {
             s.computer.work = Some(work);
             return;
         }
@@ -430,6 +431,7 @@ pub fn preference(s: &mut State, action: Preference) {
             prefs.orchestra_auto = !prefs.orchestra_auto;
             s.stage.auto_play = prefs.orchestra_auto
         }
+        Preference::Suggest => prefs.suggest = !prefs.suggest,
         Preference::EndWithConnection => {
             prefs.end_with_connection = !prefs.end_with_connection;
             nimbeam_core::end_with_connection(prefs.end_with_connection)

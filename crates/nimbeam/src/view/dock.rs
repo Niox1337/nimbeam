@@ -129,6 +129,7 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
         }
     }
     let hint = prompt_hint(s);
+    let suggested = s.suggestion().map(String::from);
     let font = look.font(look.size, Face::Regular, true);
     let theme = cpui::Theme {
         font_size: font.size,
@@ -151,6 +152,10 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
             still(ui, &r);
             r
         });
+        if let Some(text) = &suggested {
+            let r = suggestion_key(ui, look, text);
+            on(s, r, || Msg::Compose(Writing::Suggested))
+        }
         if SPEECH && s.sending.revision.is_none() {
             // As wide as the send button below it, and level with the last line.
             ui.row().w(28).pb(2).children(|ui| {
@@ -182,6 +187,15 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
     for msg in messages {
         s.send(msg)
     }
+}
+
+/// The key that takes the suggested prompt, at the end of the field.
+pub fn suggestion_key(ui: &mut Ui<'_>, look: &Look, text: &str) -> Response {
+    ui.row().h(28).pb(2).items_center().children(|ui| {
+        let r = chip(ui, look, "Tab", |_| {});
+        hint_label(ui, look, &r, text, "");
+        r
+    })
 }
 
 fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {

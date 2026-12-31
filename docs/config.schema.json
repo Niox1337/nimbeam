@@ -93,6 +93,11 @@
           "default": false,
           "description": "Send with Command Return and use Return for a new line."
         },
+        "suggest": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let the agent suggest the next prompt after a turn."
+        },
         "editor": {
           "type": "string",
           "default": "",

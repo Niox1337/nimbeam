@@ -41,6 +41,7 @@
     "computer": true,
     "computer_browsers": true,
     "send_with_cmd": true,
+    "suggest": false,
     "editor": "Zed",
     "proxy": "http://127.0.0.1:7890",
     "folded": [

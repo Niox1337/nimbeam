@@ -464,6 +464,9 @@ pub fn prompt_key(s: &State, key: KeyCode, mods: Mods) -> Option<Msg> {
             _ => {}
         }
     }
+    if key == Named(Key::Tab) && mods == Mods::default() && s.suggestion().is_some() {
+        return Some(Msg::Compose(Writing::Suggested));
+    }
     (edit_key(key, mods) != EditKey::Paste)
         .then(|| prompt_command(s, key, mods))
         .flatten()

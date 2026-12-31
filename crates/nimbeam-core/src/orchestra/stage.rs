@@ -52,6 +52,9 @@ pub struct Stage {
     pub news: Vec<(u64, News)>,
     /// Threads with a finished turn whose title an agent may write.
     pub untitled: Vec<u64>,
+    /// Threads with a finished turn whose next prompt an agent may suggest.
+    pub unsuggested: HashSet<u64>,
+    pub suggestions: HashMap<u64, Suggestion>,
     /// Agent processes that wait for the next turn.
     pub resting: Vec<Resting>,
     pub services: Option<Services>,
@@ -565,6 +568,9 @@ impl Stage {
                 }
             }
         } else {
+            if done {
+                self.unsuggested.insert(id);
+            }
             finish_tools(self, i, outcome == Outcome::Failed);
             let t = &mut self.threads[i];
             t.close_reply();

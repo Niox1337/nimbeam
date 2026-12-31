@@ -129,6 +129,14 @@ impl State {
     pub fn at(&self) -> Option<usize> {
         self.stage.find(self.current?)
     }
+    /// The prompt an agent suggests for the empty prompt box.
+    pub fn suggestion(&self) -> Option<&str> {
+        let shown = self.settings.prefs.suggest
+            && self.composer.text().is_empty()
+            && self.sending.revision.is_none()
+            && !self.halting();
+        self.stage.suggestion(self.current.filter(|_| shown)?)
+    }
     pub fn ready(&self) -> bool {
         (!self.composer.text().trim().is_empty() || !self.composer.files.is_empty())
             && !self.setup.folder.is_empty()

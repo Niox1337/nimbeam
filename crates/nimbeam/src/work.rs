@@ -81,6 +81,7 @@ pub struct Work {
     look: Option<AppearanceWatch>,
     players: Vec<Player>,
     titles: Vec<nimbeam_core::Titling>,
+    suggesting: Option<nimbeam_core::Suggesting>,
     images: (Sender<Encoded>, Receiver<Encoded>),
     probes: Vec<Probe>,
     errands: Vec<Errand>,
@@ -147,6 +148,7 @@ impl Work {
             design: None,
             players: vec![],
             titles: vec![],
+            suggesting: None,
             images: mpsc::channel(),
             probes: vec![],
             errands: vec![],
@@ -220,11 +222,11 @@ impl Work {
         self.search_models(s, now);
         self.rankings(s);
         self.files(s);
-        let told = self.phones.tick(s, &self.dir, now, &self.notify);
-        let told = earlier(told, self.remotes.tick(s, now, &self.notify));
         if self.phones.login != self.path {
             self.phones.login.clone_from(&self.path)
         }
+        let told = self.phones.tick(s, &self.dir, now, &self.notify);
+        let told = earlier(told, self.remotes.tick(s, now, &self.notify));
         poll_keys(s, &mut self.keys, &self.notify);
         let mut due = earlier(self.play(s, now), told);
         s.meters.shown = window_visible();
@@ -232,9 +234,23 @@ impl Work {
         let path = path.as_deref();
         if !s.finding {
             let (titles, wake) = (&mut self.titles, &self.wake);
+            let mut open = Vec::new();
+            if s.settings.prefs.suggest {
+                open.extend(s.current.filter(|_| s.composer.text().is_empty()));
+                open.extend(&s.phones.watched)
+            }
+            let suggesting = &mut self.suggesting;
             due = earlier(
                 due,
                 with_path(path, || {
+                    let suggested = nimbeam_core::suggest(
+                        &mut s.stage,
+                        suggesting,
+                        &open,
+                        &s.models.cached,
+                        now,
+                        wake,
+                    );
                     let titled = nimbeam_core::write_titles(
                         &mut s.stage,
                         titles,
@@ -242,7 +258,8 @@ impl Work {
                         now,
                         wake,
                     );
-                    earlier(titled, translate_languages(s, now, wake))
+                    let asked = earlier(suggested, titled);
+                    earlier(asked, translate_languages(s, now, wake))
                 }),
             )
         }
@@ -783,7 +800,9 @@ impl Work {
         for p in self.players.drain(..) {
             quit(p)
         }
+        self.phones.finish(s, &self.dir);
         self.titles.clear();
+        self.suggesting = None;
         s.stage.resting.clear();
         self.errands.clear();
         self.setups.clear();
@@ -800,7 +819,6 @@ impl Work {
         hang_up_all();
         s.stage.saves.extend(&s.unsaved);
         keep(s, &self.dir);
-        self.phones.finish(s, &self.dir);
         finish_saves(&self.dir, None);
         if let Some(fault) = self.writing.take().and_then(Worker::finish).flatten() {
             let _ = nimbeam_core::keep_notice(fault);

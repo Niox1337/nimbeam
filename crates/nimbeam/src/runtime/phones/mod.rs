@@ -115,6 +115,7 @@ struct Shown {
     queue: Vec<nimbeam_link::Waiting>,
     setup: nimbeam_link::Setup,
     context: Option<u8>,
+    suggestion: String,
     ask: Option<Box<Card>>,
 }
 
@@ -134,9 +135,9 @@ pub struct PhoneWork {
     guests: Vec<Guest>,
     catalogue: offer::Catalogue,
     pending: Vec<actions::Pending>,
-    uploads: HashMap<String, files::Uploads>,
     /// Where the shell of the user looks for programs.
     pub login: Option<String>,
+    uploads: HashMap<String, files::Uploads>,
     changed: HashMap<u64, u64>,
     /// The actions of the phones that were carried out last.
     results: VecDeque<(String, String, Outcome)>,

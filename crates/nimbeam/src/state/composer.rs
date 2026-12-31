@@ -85,6 +85,8 @@ pub enum Writing {
     Attach,
     Speak,
     Paste,
+    /// Takes the suggested prompt.
+    Suggested,
     Take(u64),
     Remove(Removal),
     Move(bool),
@@ -111,6 +113,11 @@ pub fn compose(s: &mut State, action: Writing) {
         Writing::Paste => {
             s.composer.paste = true;
             return;
+        }
+        Writing::Suggested => {
+            if let Some(text) = s.suggestion().map(String::from) {
+                s.composer.insert(&text)
+            }
         }
         Writing::Take(ticket) => edit_queued(s, ticket),
         Writing::Remove(item) => remove_item(s, item),

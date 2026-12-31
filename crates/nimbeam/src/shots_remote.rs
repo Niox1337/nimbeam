@@ -176,6 +176,7 @@ fn page(ask: Option<Card>, queue: Vec<Waiting>) -> Update {
         ask: ask.map(Box::new),
         setup: offer().projects[0].setup.clone(),
         context: Some(42),
+        suggestion: String::new(),
     }
 }
 

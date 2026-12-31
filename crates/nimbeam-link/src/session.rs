@@ -95,6 +95,7 @@ pub struct Open {
     pub unfolded: HashSet<isize>,
     pub setup: Setup,
     pub context: Option<u8>,
+    pub suggestion: String,
     pub changes: Option<Changes>,
     pub files: HashMap<String, Found>,
 }
@@ -612,6 +613,7 @@ impl Session {
                 ask,
                 setup,
                 context,
+                suggestion,
             } => {
                 let Some(o) = self.open.as_mut().filter(|o| o.thread == thread) else {
                     return;
@@ -631,6 +633,7 @@ impl Session {
                 o.queue = queue;
                 o.setup = setup;
                 o.context = context;
+                o.suggestion = suggestion;
                 o.loaded = true;
                 let ask = ask.map(|c| *c);
                 if ask.is_some() {
@@ -953,6 +956,7 @@ mod tests {
             ask,
             setup: Setup::default(),
             context: None,
+            suggestion: String::new(),
         }))
     }
 

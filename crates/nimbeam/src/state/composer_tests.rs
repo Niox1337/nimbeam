@@ -56,3 +56,19 @@ fn file_completion_keeps_focus_and_only_command_return_sends_when_requested() {
     press(&mut s, "down");
     assert!(s.composer.text().is_empty());
 }
+#[test]
+fn tab_takes_the_suggested_prompt_and_sends_nothing() {
+    let mut s = sample();
+    s.update(Msg::Open(7));
+    let i = s.at().expect("thread");
+    s.stage.threads[i].push(EntryKind::Prompt, Agent::Claude, "Fix it");
+    s.stage.threads[i].push(EntryKind::Reply, Agent::Claude, "Done. Test it?");
+    let entries = s.stage.threads[i].entries.len();
+    let text = "Yes, run the tests".into();
+    let suggestion = nimbeam_core::Suggestion { text, entries };
+    s.stage.suggestions.insert(7, suggestion);
+    assert_eq!(crate::prompt_hint(&s), "Yes, run the tests");
+    press(&mut s, "tab");
+    assert_eq!(s.composer.text(), "Yes, run the tests");
+    assert!(s.stage.jobs.is_empty() && s.suggestion().is_none());
+}
