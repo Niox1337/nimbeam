@@ -115,7 +115,17 @@ impl Repository {
             .try_exists()
             .map_err(|_| GitError::access(real))?
         {
-            fs::copy(real, index).map_err(|_| GitError::access(real))?;
+            // Git reads files again that changed in the second its index was written.
+            fs::metadata(real)
+                .and_then(|m| m.modified())
+                .and_then(|time| {
+                    fs::copy(real, index)?;
+                    fs::File::options()
+                        .write(true)
+                        .open(index)?
+                        .set_modified(time)
+                })
+                .map_err(|_| GitError::access(real))?;
         } else {
             self.within(until, &["read-tree", "--empty"], index)?;
         }
