@@ -136,7 +136,10 @@ impl State {
     }
     pub fn start_draft(&mut self) {
         let given = self.page.launch.is_some();
-        if !given && self.current.is_none() && self.composer.has_prompt() {
+        if !given
+            && self.current.is_none()
+            && (self.composer.has_prompt() || !self.setup.folder.is_empty())
+        {
             return;
         }
         self.park();

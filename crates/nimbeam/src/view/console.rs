@@ -169,14 +169,8 @@ impl Step {
             stamp,
             ..Self::default()
         };
-        if super::super::steps::step_mark(&item.text) == "terminal"
-            && let Some((_, text)) = item.text.split_once("  ")
-        {
-            self.title = Some(shell(&plain_console(text), None));
-        } else if let Some(call) = call.filter(|c| !c.command.is_empty()) {
-            let first = call.command.lines().next().unwrap_or_default();
-            self.title = Some(shell(&plain_console(first), None));
-        }
+        self.title =
+            super::super::steps::command_title(&item.text, call).map(|text| shell(&text, None));
         let Some(call) = call else { return };
         if call.done {
             self.tests = summary(&call.output);
@@ -641,6 +635,13 @@ impl<'a> Sheet<'a, '_> {
             }
         }
         let body = body?;
+        let node = Node {
+            id: reply.id,
+            entry: at,
+            row,
+            cell: 0,
+            source: row,
+        };
         if matches!(reply.blocks[row].kind, Kind::Media(..)) {
             return self.media(ui, pick, at, row);
         }
@@ -655,7 +656,7 @@ impl<'a> Sheet<'a, '_> {
                     .pr(40)
                     .items_center()
                     .children_with_response(|ui| {
-                        caption(ui, look, &body.text, 12., Face::Mono, SOFT).w_fill();
+                        super::super::steps::marked_title(ui, look, pick, node, body, SOFT);
                         if corner(
                             ui,
                             look,
@@ -697,12 +698,6 @@ impl<'a> Sheet<'a, '_> {
         let command = row < status;
         let top = if command { 0 } else { status };
         let spot = (reply.id, top);
-        let node = Node {
-            id: reply.id,
-            entry: at,
-            row,
-            cell: 0,
-        };
         let (link, r) = ui
             .column()
             .w_fill()

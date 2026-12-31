@@ -11,17 +11,19 @@ use nimbeam_link::{Action, Mode, Offer, Query, Setup};
 use nimbeam_locale::t;
 use nimbeam_style::palettes::*;
 
-pub fn mode(mode: Mode) -> &'static str {
+pub fn mode(mode: Mode, auto_edit: bool) -> &'static str {
     match mode {
         Mode::ReadOnly => t!("Read only"),
+        Mode::Ask if auto_edit => t!("Auto-edit"),
         Mode::Ask => t!("Ask"),
         Mode::Auto => t!("Auto"),
         Mode::Bypass => t!("Bypass"),
     }
 }
-fn description(mode: Mode) -> &'static str {
+fn description(mode: Mode, auto_edit: bool) -> &'static str {
     match mode {
         Mode::ReadOnly => t!("Read files without making changes"),
+        Mode::Ask if auto_edit => t!("Accepts edits. Other tools may need approval."),
         Mode::Ask => t!("Ask before actions that need approval"),
         Mode::Auto => t!("Approve routine actions automatically"),
         Mode::Bypass => t!("Runs without approval"),
@@ -127,7 +129,7 @@ fn settings(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
                 ui,
                 l,
                 t!("Access"),
-                mode(setup.mode),
+                mode(setup.mode, s.offer.auto_edit(setup)),
                 IconName::Shield,
                 tone,
                 None,
@@ -528,14 +530,14 @@ fn access(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
             .children(|ui| {
                 shield(ui, l, bypass, tone, ICON);
                 ui.column().w_fill().children(|ui| {
-                    words(ui, l, mode(m), TEXT, tone).w_fill();
-                    words(ui, l, description(m), SUB, SOFT).w_fill();
+                    words(ui, l, mode(m, agent.auto_edit), TEXT, tone).w_fill();
+                    words(ui, l, description(m, agent.auto_edit), SUB, SOFT).w_fill();
                 });
                 if setup.mode == m {
                     tick(ui, l);
                 }
                 let state = if setup.mode == m { t!("Selected") } else { "" };
-                !bypass && described(ui, mode(m), state).clicked()
+                !bypass && described(ui, mode(m, agent.auto_edit), state).clicked()
             })
         {
             setup.mode = m;

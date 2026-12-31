@@ -289,7 +289,7 @@ impl State {
                 self.current = Some(id);
                 self.reading.refresh = true;
                 self.open_part = None;
-                self.to_end = true;
+                self.to_end = self.timeline.restore.is_none();
                 if let Some(i) = self.at() {
                     self.setup = self.stage.threads[i].setup()
                 }
@@ -431,7 +431,10 @@ impl State {
                 self.choose_folder = true;
                 self.composer.drafts.dirty = true
             }
-            OpenPart(ix) => self.open_part = (self.open_part != Some(ix)).then_some(ix),
+            OpenPart(ix) => {
+                self.open_part = (self.open_part != Some(ix)).then_some(ix);
+                self.reading.above |= self.open_part.is_some()
+            }
             ConfirmAlways(seat, id, on) => confirm_always(self, seat, &id, on),
             Answer { seat, id, answer } => {
                 if !too_soon(self) {

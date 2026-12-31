@@ -334,7 +334,7 @@ fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
         });
         sheet(ui, s, scene, |ui, s, scene| {
             welcome(ui, s, &scene.look);
-            dock(ui, s, scene);
+            dock(ui, s, scene, BAR_H + SHEET_GAP + 2. + 36.);
         });
         return;
     };
@@ -618,21 +618,8 @@ fn find_height(look: &Look) -> f32 {
     look.spacing(8.) + 40.
 }
 
-/// The search in the open thread, and the way back to its end.
+/// The search in the open thread.
 fn find_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    if s.reading.above {
-        ui.row()
-            .absolute()
-            .left(0)
-            .right(0)
-            .bottom(36)
-            .center()
-            .children(|ui| {
-                let r = panel(ui, look, 1.)
-                    .children(|ui| icon_button(ui, look, "arrow.down", t!("Jump to end")));
-                on(s, r, || Msg::Read(Read::End))
-            });
-    }
     let f = &s.reading.search;
     if !f.open {
         return;

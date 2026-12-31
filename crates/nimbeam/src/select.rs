@@ -1,7 +1,7 @@
 use crate::Shelf;
 use crate::view::{
     inline::{Run, spans},
-    markdown::Text,
+    markdown::{DiagramView, Kind, Text},
     palettes::{ACCENT, WAIT},
     theme::Look,
     widgets::{icon_button, panel},
@@ -17,6 +17,8 @@ pub struct Node {
     pub id: u64,
     pub row: usize,
     pub cell: usize,
+    /// The original row of the cell. Stacked labels sort before the value beside them.
+    pub source: usize,
 }
 impl Node {
     fn text<'a>(self, entries: &[Text<'a>]) -> Option<&'a str> {
@@ -24,7 +26,20 @@ impl Node {
         if e.id() != self.id {
             return None;
         }
-        Some(&e.reply().blocks.get(self.row)?.cells.get(self.cell)?.text)
+        Some(
+            &e.reply()
+                .blocks
+                .get(self.source)?
+                .cells
+                .get(self.cell)?
+                .text,
+        )
+    }
+    fn original(self) -> Self {
+        Self {
+            row: self.source,
+            ..self
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,10 +151,12 @@ pub struct Pick {
     pub copy: bool,
     pub hits: Vec<(Node, Range<usize>)>,
     pub current: usize,
+    pub current_line: Option<Rect>,
     pub(crate) export: Option<crate::Export>,
     pub(crate) hovered_code: Option<(u64, usize)>,
     pub(crate) next_code: Option<(u64, usize)>,
     nearest: Option<((f32, f32), Place)>,
+    formula: Option<(Node, Range<usize>)>,
     /// The first and the last text drawn, with the top of one and the bottom of the other.
     ends_at: Option<[(f32, Place); 2]>,
     last: Option<(Duration, f32, f32)>,
@@ -182,7 +199,9 @@ impl Pick {
         true
     }
     pub fn begin(&mut self, ui: &Ui<'_>) {
+        self.current_line = None;
         self.nearest = None;
+        self.formula = None;
         self.ends_at = None;
         self.next_code = None;
         self.tail = None;
@@ -213,7 +232,30 @@ impl Pick {
             self.drag(x, y)
         }
     }
-    pub fn observe(&mut self, fonts: &FontSystem, t: &Drawn<'_>, r: Rect) {
+    pub fn observe(&mut self, fonts: &FontSystem, t: &Drawn<'_>, mut r: Rect) {
+        if r.h > 0.
+            && self.current_line.is_none()
+            && self.hits.get(self.current).is_some_and(|(node, hit)| {
+                *node == t.node.original() && t.range.contains(&hit.start)
+            })
+        {
+            self.current_line = Some(r)
+        }
+        if self.held && (r.y..=r.bottom()).contains(&self.y) {
+            r.w = r.w.min(t.width(fonts));
+            if self.clicks == 2 && r.contains(self.x, self.y) && !t.runs.is_empty() {
+                let mut x = r.x;
+                for part in spans(t.runs, t.range.clone(), t.font) {
+                    x += part.width(fonts, t.text);
+                    if x > self.x {
+                        if part.formula.is_some() {
+                            self.formula = Some((t.node, part.range))
+                        }
+                        break;
+                    }
+                }
+            }
+        }
         if !t.row().is_empty() {
             let of = |at| Place { node: t.node, at };
             let ends = (of(t.range.start), of(t.range.end));
@@ -232,6 +274,9 @@ impl Pick {
     }
     /// Lets the selection start or end before or after a drawing with the source `text`.
     pub fn observe_drawing(&mut self, node: Node, text: &str, r: Rect) {
+        if r.h > 0. && self.hits.get(self.current).is_some_and(|(n, _)| *n == node) {
+            self.current_line = Some(r)
+        }
         let ends = (
             Place { node, at: 0 },
             Place {
@@ -279,16 +324,21 @@ impl Pick {
             self.from.get_or_insert(here);
             self.to = Some(here)
         } else if self.from.is_none() {
-            let range = if self.clicks == 2 {
-                text.split_word_bound_indices()
-                    .find_map(|(i, word)| {
-                        let end = i + word.len();
-                        (here.at < end || end == text.len()).then_some(i..end)
-                    })
-                    .unwrap_or_default()
-            } else {
-                0..text.len()
-            };
+            let block = &entries[here.node.entry].reply().blocks[here.node.row];
+            let drawing = matches!(&block.kind, Kind::Diagram(DiagramView {plain,..}) | Kind::Formula(plain) if !plain.get());
+            let range =
+                if let Some((_, range)) = self.formula.take().filter(|(n, _)| *n == here.node) {
+                    range
+                } else if self.clicks == 2 && !drawing {
+                    text.split_word_bound_indices()
+                        .find_map(|(i, word)| {
+                            let end = i + word.len();
+                            (here.at < end || end == text.len()).then_some(i..end)
+                        })
+                        .unwrap_or_default()
+                } else {
+                    0..text.len()
+                };
             self.from = Some(Place {
                 at: range.start,
                 ..here
@@ -326,7 +376,7 @@ impl Pick {
         b.node.text(entries)?;
         let mut out = String::new();
         let mut above: Option<Node> = None;
-        for (node, text) in drawn(entries, a.node.entry) {
+        for (node, text) in drawn(entries, a.node.entry, true) {
             if node > b.node {
                 break;
             }
@@ -338,7 +388,26 @@ impl Pick {
                         '\n'
                     });
                 }
+                let block = &entries[node.entry].reply().blocks[node.row];
+                if (node.cell == 0 || above.is_none())
+                    && part.start == 0
+                    && matches!(block.kind, Kind::List | Kind::Task(_))
+                {
+                    out.push_str(
+                        &"  ".repeat((block.inset / crate::view::markdown::STEP) as usize),
+                    );
+                }
+                let fenced = matches!(block.kind, Kind::Diagram(_)) && part == (0..text.len());
+                if fenced {
+                    out.push_str("```mermaid\n")
+                }
                 out.push_str(&text[part]);
+                if fenced {
+                    if !out.ends_with('\n') {
+                        out.push('\n')
+                    }
+                    out.push_str("```")
+                }
                 above = Some(node);
             }
         }
@@ -359,13 +428,14 @@ impl Pick {
     }
     pub fn marks(&self, ui: &mut Ui<'_>, look: &Look, t: &Drawn<'_>, height: f32) {
         let selected = self.part(t.node, t.text);
+        let original = t.node.original();
         let start = self.hits.partition_point(|(node, part)| {
-            *node < t.node || *node == t.node && part.end <= t.range.start
+            *node < original || *node == original && part.end <= t.range.start
         });
         let hits = self.hits[start..]
             .iter()
-            .take_while(|(node, part)| *node == t.node && part.start < t.range.end);
-        if selected.is_none() && self.hits.get(start).is_none_or(|(n, _)| *n != t.node) {
+            .take_while(|(node, part)| *node == original && part.start < t.range.end);
+        if selected.is_none() && self.hits.get(start).is_none_or(|(n, _)| *n != original) {
             return;
         }
         let mut boxes = Vec::new();
@@ -443,7 +513,13 @@ impl Pick {
         }
         if self.held {
             let view = ui.scroll_viewport(area).unwrap_or_else(|| area.rect());
-            if ui.input().pressed && (!view.contains(self.x, self.y) || self.nearest.is_none()) {
+            let margin = if self.clicks == 1 { 8. } else { 0. };
+            if ui.input().pressed
+                && (!view.contains(self.x, self.y)
+                    || self
+                        .nearest
+                        .is_none_or(|((dy, dx), _)| dy > margin || self.clicks > 1 && dx > 0.))
+            {
                 self.held = false;
                 self.last = None;
                 return;
@@ -473,25 +549,54 @@ impl Pick {
     }
 }
 /// The texts of the entries from `first` on.
-fn drawn<'a>(entries: &[Text<'a>], first: usize) -> impl Iterator<Item = (Node, &'a str)> {
+fn drawn<'a>(
+    entries: &[Text<'a>],
+    first: usize,
+    selection: bool,
+) -> impl Iterator<Item = (Node, &'a str)> {
     entries
         .iter()
         .enumerate()
         .skip(first)
-        .flat_map(|(entry, e)| {
+        .filter(move |(_, e)| !selection || e.id() & crate::view::feed::HEADING == 0)
+        .flat_map(move |(entry, e)| {
             let e = e.reply();
             e.blocks.iter().enumerate().flat_map(move |(row, b)| {
-                b.cells.iter().enumerate().map(move |(cell, t)| {
-                    (
-                        Node {
+                let header = match b.kind {
+                    Kind::Table { first, .. }
+                        if selection
+                            && matches!(&e.blocks[first].kind,
+                                Kind::Table {head: true, table: Some(table), ..}
+                                    if table.stacked()
+                            ) =>
+                    {
+                        Some(first)
+                    }
+                    _ => None,
+                };
+                b.cells
+                    .iter()
+                    .enumerate()
+                    .filter(move |(cell, _)| header != Some(row) || *cell == 0)
+                    .flat_map(move |(cell, t)| {
+                        let node = Node {
                             entry,
                             id: e.id,
                             row,
                             cell,
-                        },
-                        t.text.as_str(),
-                    )
-                })
+                            source: row,
+                        };
+                        let label = header.filter(|_| cell > 0).map(|first| {
+                            (
+                                Node {
+                                    source: first,
+                                    ..node
+                                },
+                                e.blocks[first].cells[cell].text.as_str(),
+                            )
+                        });
+                        label.into_iter().chain([(node, t.text.as_str())])
+                    })
             })
         })
 }
@@ -501,7 +606,7 @@ pub fn matches(entries: &[Text<'_>], query: &str) -> Vec<(Node, Range<usize>)> {
         return hits;
     }
     let needle = query.to_ascii_lowercase();
-    for (node, text) in drawn(entries, 0) {
+    for (node, text) in drawn(entries, 0, false) {
         for (at, _) in text.to_ascii_lowercase().match_indices(&needle) {
             hits.push((node, at..at + needle.len()))
         }
@@ -525,6 +630,7 @@ fn characters_are_found_in_wrapped_lines_without_core_text() {
                 id: 0,
                 row: i,
                 cell: 0,
+                source: i,
             },
             font,
             text,

@@ -246,7 +246,7 @@ pub fn revision_tools(ui: &mut Ui<'_>, s: &State, look: &Look, ticket: u64) {
             label += &setup.model
         }
         label += " · ";
-        label += super::menus::mode_label(setup.mode);
+        label += super::menus::mode_label(setup.mode, setup.conductor.auto_edit());
         ui.row().size(4, 1).children(|_| {});
         caption(ui, look, &label, 12., Face::Regular, SOFT).w_fill();
     } else {

@@ -91,6 +91,8 @@ pub fn bounded(path: &Path, limit: u64, nofollow: bool) -> Option<Vec<u8>> {
 #[derive(Serialize, Deserialize)]
 pub struct Disk {
     pub stamp: FileStamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
     pub text: String,
     pub readonly: bool,
     pub message: String,
@@ -98,6 +100,7 @@ pub struct Disk {
 fn read_disk(path: &str, stamp: FileStamp, limit: u64) -> Option<Disk> {
     let mut disk = Disk {
         stamp,
+        line: None,
         text: String::new(),
         readonly: false,
         message: String::new(),
@@ -117,7 +120,31 @@ fn read_disk(path: &str, stamp: FileStamp, limit: u64) -> Option<Disk> {
     }
     (file_stamp(path) == Some(stamp)).then_some(disk)
 }
+pub fn line_fragment(link: &str) -> Option<(&str, u64)> {
+    let (name, range) = link.rsplit_once('#')?;
+    let number = |s: &str| {
+        let digits = s.strip_prefix('L').unwrap_or(s);
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u64>().ok().filter(|&n| n > 0)
+    };
+    let first = if let Some((a, b)) = range.split_once('-') {
+        let first = number(a)?;
+        if number(b)? < first {
+            return None;
+        }
+        first
+    } else {
+        number(range)?
+    };
+    (!name.is_empty()).then_some((name, first))
+}
+
 pub fn local_file(folder: &str, link: &str) -> Option<String> {
+    resolve_file(folder, link).map(|(path, _)| path)
+}
+fn resolve_file(folder: &str, link: &str) -> Option<(String, Option<u64>)> {
     if folder.is_empty() || link.is_empty() || link.starts_with("//") {
         return None;
     }
@@ -138,12 +165,22 @@ pub fn local_file(folder: &str, link: &str) -> Option<String> {
         return None;
     }
     let root = fs::canonicalize(folder).ok()?;
-    let path = root.join(name).canonicalize().ok()?;
+    let mut line = None;
+    let literal = root.join(name);
+    let path = match literal.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && name == link => {
+            let (file, first) = line_fragment(name)?;
+            line = Some(first);
+            root.join(file).canonicalize().ok()?
+        }
+        Err(_) => return None,
+    };
     if path == root || !path.starts_with(&root) {
         return None;
     }
     let name = plain(path.to_str()?);
-    (path.is_file() || path.is_dir() && bundle(&name)).then(|| name.into())
+    (path.is_file() || path.is_dir() && bundle(&name)).then(|| (name.into(), line))
 }
 fn extension(path: &str) -> String {
     Path::new(path)
@@ -280,8 +317,9 @@ pub fn open_link(folder: &str, link: &str) -> Option<(String, Disk)> {
     if is_remote(folder) {
         return remote::open(folder, link);
     }
-    let path = local_file(folder, link)?;
-    let disk = read_disk(&path, file_stamp(&path)?, FILE_LIMIT)?;
+    let (path, line) = resolve_file(folder, link)?;
+    let mut disk = read_disk(&path, file_stamp(&path)?, FILE_LIMIT)?;
+    disk.line = line;
     Some((path, disk))
 }
 

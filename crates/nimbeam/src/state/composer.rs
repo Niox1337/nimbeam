@@ -1,7 +1,13 @@
 use super::*;
+pub struct PromptEdits {
+    pub before: String,
+    pub changes: Vec<(std::ops::Range<usize>, String)>,
+}
 #[derive(Default)]
 pub struct Composer {
     pub field: String,
+    pub pending: Option<PromptEdits>,
+    pub editing_cue: Option<(u64, u64)>,
     pub composing: bool,
     pub files: Vec<String>,
     pub drafts: Drafts,
@@ -35,6 +41,11 @@ impl Composer {
             return;
         }
         let at = range.start + text.len();
+        let edits = self.pending.get_or_insert_with(|| PromptEdits {
+            before: self.field.clone(),
+            changes: Vec::new(),
+        });
+        edits.changes.push((range.clone(), text.into()));
         self.field.replace_range(range, text);
         self.selection = at..at;
         self.edited()

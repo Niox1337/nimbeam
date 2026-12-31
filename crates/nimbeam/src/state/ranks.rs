@@ -42,9 +42,13 @@ pub fn open_ranks(s: &mut State) {
     if s.models.wanted.is_none() {
         s.models.wanted = s.ranks.asking.pop()
     }
-    s.ranks.wanted = !s.ranks.data.fresh(s.now_ms);
+    request_rankings(s);
+    rank_models(s)
+}
+
+pub fn request_rankings(s: &mut State) {
+    s.ranks.wanted = s.ranks.loading.is_none() && !s.ranks.data.fresh(s.now_ms);
     if s.ranks.wanted {
         s.ranks.asked_ms = s.now_ms
     }
-    rank_models(s)
 }

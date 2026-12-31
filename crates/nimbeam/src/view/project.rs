@@ -252,12 +252,14 @@ fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
 
 fn mode_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
     let open = s.project.menu == Some(ProjectMenu::Mode);
-    let value = p.mode.map_or(t!("Usual"), mode_label);
+    let auto_edit = p.agent.is_some_and(Agent::auto_edit);
+    let label = |mode| mode_label(mode, auto_edit);
+    let value = p.mode.map_or(t!("Usual"), label);
     let r = choice(ui, look, t!("Permissions"), value, open, |_| {});
     choice_menu(ui, s, look, r, ProjectMenu::Mode, |ui| {
         let modes = [Mode::ReadOnly, Mode::Ask, Mode::Auto].map(Some);
         for (k, mode) in [None].into_iter().chain(modes).enumerate() {
-            let label = mode.map_or(t!("Usual"), mode_label);
+            let label = mode.map_or(t!("Usual"), label);
             if ui
                 .key(k, |ui| {
                     option(ui, look, label, p.mode == mode, |ui| {

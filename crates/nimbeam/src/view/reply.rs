@@ -1,7 +1,7 @@
 use super::{
     icons::draw,
     inline::{Inline, Marks, spans},
-    markdown::{Block, Kind, Marker, Reply, Table, Text, spreadsheet},
+    markdown::{Block, DiagramView, Kind, Marker, Reply, Table, Text, spreadsheet},
     media::draw_media,
     palettes::*,
     theme::{Face, Look, caption},
@@ -260,7 +260,7 @@ impl<'a> Row<'a, '_> {
                                         if !head && labelled && i > 0 {
                                             let title = &rows[0].cells[i];
                                             ui.column().w((width * 0.35).floor()).children(|ui| {
-                                                self.node.row = first;
+                                                self.node.source = first;
                                                 self.align = Align::Left;
                                                 self.cell(
                                                     ui,
@@ -268,7 +268,7 @@ impl<'a> Row<'a, '_> {
                                                     table.font(look, i, true),
                                                     SOFT,
                                                 );
-                                                self.node.row = first + row_index;
+                                                self.node.source = first + row_index;
                                                 self.align = table.align[i];
                                             });
                                         }
@@ -462,22 +462,30 @@ impl<'a> Row<'a, '_> {
                     }
                 }),
             Kind::Table { head, first, .. } => self.table(ui, first, head),
-            Kind::Formula(ref plain) | Kind::Diagram(ref plain) => {
+            Kind::Formula(ref plain) | Kind::Diagram(DiagramView { ref plain, .. }) => {
                 let source = body.text.as_str();
                 let width = ui.available_width();
                 let fonts = ui.font_system().clone();
                 let formula = matches!(block.kind, Kind::Formula(_));
+                let chart = match &block.kind {
+                    Kind::Diagram(view) => view.chart.as_ref(),
+                    _ => None,
+                };
                 let (drawing, ink, name) = if formula {
                     let tex = source.trim_start_matches("$$\n").trim_end_matches("\n$$");
                     let ink = if block.quotes > 0 { SOFT } else { INK };
                     let ink = Some(look.color(ink));
-                    (typeset::display(&fonts, tex, font), ink, t!("Copy formula"))
+                    (
+                        Some(typeset::display(&fonts, tex, font)),
+                        ink,
+                        t!("Copy formula"),
+                    )
                 } else {
-                    let drawing = typeset::diagram(&fonts, look, source, font, width);
+                    let drawing = chart
+                        .is_none()
+                        .then(|| typeset::diagram(&fonts, look, source, font, width));
                     (drawing, None, t!("Copy diagram source"))
                 };
-                let k = (width / drawing.width.max(1.)).min(1.);
-                let left = (width - drawing.width * k) / 2.;
                 let code = (self.node.id, self.node.row);
                 let tint = self.pick.tint(look, self.node, source);
                 let (_, area) = ui.column().w_fill().children_with_response(|ui| {
@@ -491,7 +499,14 @@ impl<'a> Row<'a, '_> {
                             .pl(look.spacing(12.))
                             .pr(100)
                             .children(|ui| self.cell(ui, body, font, INK));
-                    } else {
+                    } else if let Some(chart) = chart {
+                        ui.column()
+                            .w_fill()
+                            .when_some(tint, |c, tint| c.bg(tint))
+                            .children(|ui| chart.draw(ui, look))
+                    } else if let Some(drawing) = &drawing {
+                        let k = (width / drawing.width.max(1.)).min(1.);
+                        let left = (width - drawing.width * k) / 2.;
                         ui.canvas(Sizing::FILL, (drawing.height * k).ceil().max(32.))
                             .aria_label(source)
                             .paint(|p| {
@@ -516,7 +531,7 @@ impl<'a> Row<'a, '_> {
                         ui,
                         look,
                         self.pick.over(code),
-                        &buttons[..if formula { 2 } else { 3 }],
+                        &buttons[..if formula || chart.is_some() { 2 } else { 3 }],
                     ) {
                         Some(0) => ui.copy_text(source),
                         Some(1) => {
@@ -524,7 +539,7 @@ impl<'a> Row<'a, '_> {
                             ui.request_repaint();
                         }
                         Some(2) => {
-                            if let Some(bytes) = drawing.png(look) {
+                            if let Some(bytes) = drawing.and_then(|d| d.png(look)) {
                                 self.pick.export = Some(Export {
                                     name: "diagram.png".into(),
                                     bytes,
@@ -538,6 +553,13 @@ impl<'a> Row<'a, '_> {
                     self.pick.next_code = Some(code)
                 }
                 if !plain.get() {
+                    if chart.is_some()
+                        && ui.input().pressed
+                        && self.pick.clicks == 1
+                        && area.rect().contains(self.pick.x, self.pick.y)
+                    {
+                        self.pick.held = false
+                    }
                     self.pick.observe_drawing(self.node, source, area.rect())
                 }
             }
@@ -793,6 +815,7 @@ pub fn render_row<'a>(
         id: reply.id,
         row,
         cell: 0,
+        source: row,
     };
     let inset = (block.inset / 16. * (look.size + look.spacing(6.)))
         .round()

@@ -446,7 +446,7 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
             if icon_button(ui, look, "plus", t!("New terminal")).clicked() {
                 create_tab = true;
             }
-            if icon_button(ui, look, "xmark", t!("Close terminal")).clicked() {
+            if icon_button(ui, look, "chevron.down", t!("Hide terminal")).clicked() {
                 hide_panel = true;
             }
         });

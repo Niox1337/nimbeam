@@ -173,6 +173,19 @@ pub(crate) fn acp_mode(job: &mut Job) -> Option<Event> {
 }
 
 impl Agent {
+    pub fn auto_edit(self) -> bool {
+        matches!(
+            self,
+            Self::Claude
+                | Self::Codex
+                | Self::Antigravity
+                | Self::WorkBuddy
+                | Self::Gemini
+                | Self::Qoder
+                | Self::Qwen
+        )
+    }
+
     pub fn has_plan(self) -> bool {
         matches!(
             self,

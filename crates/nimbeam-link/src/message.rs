@@ -342,6 +342,14 @@ pub struct Offer {
     pub colors: Colors,
 }
 
+impl Offer {
+    pub fn auto_edit(&self, setup: &Setup) -> bool {
+        self.agents
+            .iter()
+            .any(|a| a.id == setup.agent && a.auto_edit)
+    }
+}
+
 /// The colours of the computer by name, where they differ from those of Nimbeam.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -375,6 +383,8 @@ pub struct Agent {
     /// The efforts of a model that has none of its own.
     pub efforts: Vec<Named>,
     pub modes: Vec<Mode>,
+    #[serde(default)]
+    pub auto_edit: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

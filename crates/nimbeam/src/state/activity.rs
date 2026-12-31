@@ -301,7 +301,9 @@ impl StepSearch {
             if e.kind != EntryKind::Step {
                 continue;
             }
-            if !needle.is_empty() && found(&crate::view::steps::step_words(&e.text)) {
+            if !needle.is_empty()
+                && found(&crate::view::steps::heading(&e.text, log.details.get(&n)))
+            {
                 rows.found.insert(n);
             }
             if let Some(call) = log.details.get(&n) {

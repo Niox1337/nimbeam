@@ -124,6 +124,7 @@ fn offer() -> Offer {
                 ],
                 efforts: vec![named("low", "Low"), named("high", "High")],
                 modes: vec![Mode::ReadOnly, Mode::Ask, Mode::Auto],
+                auto_edit: true,
             },
             nimbeam_link::Agent {
                 id: "2".into(),

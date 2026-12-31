@@ -1,5 +1,5 @@
 use super::{
-    chart::{Chart, number},
+    chart::{Chart, XYChart, number},
     code::code_line,
     inline::{Files, Inline, Marks, add_text, addresses, exact, inline_text, web},
     palettes::*,
@@ -15,7 +15,7 @@ use std::{
 };
 use winc_preview::markdown::mermaid::{self, Diagram};
 
-const STEP: f32 = 16.;
+pub(crate) const STEP: f32 = 16.;
 const LONG: usize = 2048;
 
 pub struct Table {
@@ -28,6 +28,14 @@ pub struct Table {
 }
 
 impl Table {
+    pub(crate) fn stacked(&self) -> bool {
+        !self.plotted.get()
+            && self
+                .widths
+                .borrow()
+                .as_ref()
+                .is_some_and(|(_, widths)| widths.is_empty())
+    }
     fn new(rows: &[Block], mut align: Vec<Align>, head: bool) -> Self {
         let data = &rows[usize::from(head)..];
         let numeric: Vec<_> = (0..align.len())
@@ -172,6 +180,11 @@ pub(super) enum Marker {
     Footnote,
 }
 
+pub struct DiagramView {
+    pub plain: Cell<bool>,
+    pub(super) chart: Option<Box<XYChart>>,
+}
+
 pub enum Kind {
     /// A line in the given colour, without a gap before it.
     Line(super::palettes::Tone),
@@ -194,7 +207,7 @@ pub enum Kind {
     /// A formula with its source in the cell, and whether that source is shown.
     Formula(Cell<bool>),
     /// A Mermaid diagram with its source in the cell, and whether that source is shown.
-    Diagram(Cell<bool>),
+    Diagram(DiagramView),
     /// A picture, a video or a sound with its link. The cell holds the name.
     Media(Media, String),
 }
@@ -418,11 +431,16 @@ impl Rows<'_> {
             self.table(at, Vec::new(), rows, true);
             return true;
         }
-        let known = mermaid::parse(text).is_some_and(|d| !matches!(d, Diagram::Unsupported(_)));
+        let chart = XYChart::read(text).map(Box::new);
+        let known = chart.is_some()
+            || mermaid::parse(text).is_some_and(|d| !matches!(d, Diagram::Unsupported(_)));
         if known {
             self.add(
                 at,
-                Kind::Diagram(Cell::default()),
+                Kind::Diagram(DiagramView {
+                    plain: Cell::default(),
+                    chart,
+                }),
                 vec![Inline::plain(text)],
             )
         }

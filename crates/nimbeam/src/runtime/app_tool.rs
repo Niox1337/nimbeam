@@ -92,8 +92,8 @@ fn about(s: &State, setup: &Setup) -> String {
     let words = [
         s.settings.label(setup.lead()),
         &setup.model,
-        &setup.effort,
-        mode_label(mode),
+        crate::view::menus::effort_label(&setup.effort),
+        mode_label(mode, setup.conductor.auto_edit()),
         run,
     ];
     let words: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
@@ -439,7 +439,11 @@ mod tests {
         for mode in [Mode::ReadOnly, Mode::Bypass] {
             let ask = approval(&s, seat(7), mode, &new("")).unwrap().unwrap();
             assert_eq!(ask.lasting, mode == Mode::Bypass);
-            assert!(ask.detail.contains(mode_label(mode)), "{}", ask.detail);
+            assert!(
+                ask.detail.contains(mode_label(mode, false)),
+                "{}",
+                ask.detail
+            );
         }
         assert!(approval(&s, seat(7), Mode::Ask, &new("/unknown")).is_err());
         let own = &s.stage.threads[s.stage.find(7).unwrap()];

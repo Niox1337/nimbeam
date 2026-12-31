@@ -269,10 +269,13 @@ pub fn update_file(s: &mut State, msg: FileMsg) {
         Wheel(dx, dy) => f.page.scroll(dx, dy, f.doc.lines.len()),
         Reference => {
             if !f.doc.sel.empty() {
-                reference_lines(&mut s.composer, f);
-                if !f.doc.dirty() {
-                    finish_file(s)
+                if f.doc.dirty() || !f.page.marked.is_empty() || f.other.is_some() {
+                    f.search.open = false;
+                    s.notice = t!("Save the file first").into();
+                    return;
                 }
+                reference_lines(&mut s.composer, f);
+                finish_file(s)
             }
         }
         External | DefaultApp => {

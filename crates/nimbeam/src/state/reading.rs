@@ -93,7 +93,7 @@ pub fn reading(s: &mut State, msg: Read) {
         Read::Quote(text) => {
             let end = s.composer.field.trim_end().len();
             let mut quote = String::from(if end > 0 { "\n\n" } else { "" });
-            for line in text.trim().lines() {
+            for line in text.trim_end().lines() {
                 quote.push_str(format!("> {line}").trim_end());
                 quote.push('\n')
             }

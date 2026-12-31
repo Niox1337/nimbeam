@@ -1,7 +1,8 @@
 #[path = "console.rs"]
 pub(super) mod console;
 use super::{
-    markdown::{Kind, MarkdownCache, Shown, Source, Text, read_all},
+    inline::Inline,
+    markdown::{Block, Kind, MarkdownCache, Reply, Shown, Source, Text, read_all},
     question::Asked,
     reply::{GROUP, piece_at, pieces, render_row},
     review::collect_comments,
@@ -36,6 +37,7 @@ pub struct Feed {
     rows: Vec<Row>,
     past: Past,
     found: Option<(String, u64)>,
+    revealing: u8,
     hovered: Option<usize>,
     shown: f32,
     drawn_at: f32,
@@ -72,11 +74,12 @@ pub enum Row {
     /// line, and whether the prompt ends here.
     Prompt(usize, usize, Range<usize>, Option<(f32, u32)>, bool),
     Restored(usize),
+    MissingOutput(usize),
     Fault(usize),
     /// The button that goes on with an interrupted run.
     Resume,
     Group(Box<[usize]>, bool),
-    Step(usize, usize, bool, bool),
+    Step(usize, usize, bool, bool, Option<usize>),
     Score(Option<usize>),
 }
 impl Row {
@@ -92,6 +95,7 @@ impl Row {
 const PARTS: u64 = 1 << 24;
 const PART: u64 = 1 << 40;
 const DETAIL: u64 = 1 << 41;
+pub(crate) const HEADING: u64 = 1 << 42;
 /// The most room for the text of a prompt, and the room beside it.
 const BUBBLE: f32 = 532.;
 const BESIDE: f32 = 90. + 28.;
@@ -139,6 +143,17 @@ impl Feed {
                 }
                 EntryKind::Step => {
                     let call = log.details.get(&e);
+                    if steps.found.contains(&e) {
+                        self.plain(id | HEADING, item.rev, || {
+                            let title = super::steps::heading(&item.text, call);
+                            let mut reply = Reply::new(id | HEADING);
+                            reply.blocks.push(Block::one(
+                                Kind::Line(FAINT),
+                                Inline::new(title.into_owned(), vec![]),
+                            ));
+                            Shown::new(reply)
+                        })
+                    }
                     if call.is_none() && super::steps::step_mark(&item.text) != "terminal" {
                         continue;
                     }
@@ -173,6 +188,7 @@ impl Feed {
     /// Lets go of the rows of texts that no pass from `pass` on has used.
     fn rest(&mut self, pass: u64) {
         self.text.rest(pass);
+        self.plain.retain(|id, _| id & HEADING == 0);
         let lines = self.plain.iter_mut();
         lines.for_each(|(_, (_, text))| text.rest(pass))
     }
@@ -292,6 +308,8 @@ impl<'a> Plan<'a> {
         let kind = t.entries.get(e)?.kind;
         let (text, source) = if id & DETAIL != 0 {
             (&self.parsed.get(&e)?.detail.as_ref()?.text, Source::Kept)
+        } else if id & HEADING != 0 {
+            (&self.plain.get(&id)?.1, Source::Kept)
         } else if id & PART != 0 {
             let part = t.score.get((id >> 24) as usize & 0xffff)?;
             (self.text.get(id)?, Source::Markdown(part_text(part), files))
@@ -446,7 +464,7 @@ impl<'a> Plan<'a> {
                     self.body(ui, look, id, width)
                 }
                 EntryKind::Step if item.checkpoint != 0 => self.rows.push(Row::Restored(e)),
-                EntryKind::Step => self.rows.push(Row::Step(e, 0, false, false)),
+                EntryKind::Step => self.step(e, 0),
                 EntryKind::Fault => {
                     self.body(ui, look, id, width);
                     self.rows.push(Row::Fault(e))
@@ -607,6 +625,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     };
     let mut over = None;
     let mut opened = None;
+    let mut matched_row = None;
     let list = ui.key(("feed", id), |ui| {
         let mut list = ui
             .list(rows.len())
@@ -618,7 +637,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         list.row_key(|k| row_key(&rows[k], &texts, k))
             .show(|ui, k| {
                 let row = ui.row().w_fill().pl(pad.left - edge).pr(pad.right - edge);
-                row.children(|ui| {
+                let (_, area) = row.children_with_response(|ui| {
                     let sheet = ui.column().w_fill().px(edge);
                     sheet
                         .when_some(paper, |c, paper| c.bg(paper))
@@ -627,12 +646,18 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                             opened = link.or(opened);
                             over = at.or(over)
                         })
-                })
+                });
+                if matched_row.is_none() && pick.current_line.is_some() {
+                    matched_row = Some((k, area.rect()))
+                }
             })
     });
     feed.hovered = over;
     if over != hovered {
         ui.request_repaint()
+    }
+    if s.reading.search.reveal || found.is_some() {
+        feed.revealing = 5
     }
     if let Some(e) = place_of
         && found.is_none()
@@ -640,7 +665,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         if let Some(row) = rows.iter().position(|row| row.entry() == Some(e)) {
             ui.scroll_to_row(&list, row)
         }
-    } else if (s.reading.search.reveal || found.is_some())
+    } else if feed.revealing > 0
         && let Some((node, hit)) = pick.hits.get(pick.current)
     {
         let holds = |at: usize, part: Option<(f32, u32)>| {
@@ -650,15 +675,35 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                     part == piece_at(ui, look, reply, node.row, width, hit.start) as u32
                 })
         };
-        let row = rows.iter().position(|row| match row {
-            &Row::Text(at, row, part) => row as usize == node.row && holds(at as usize, part),
-            Row::Prompt(_, at, lines, part, _) => lines.contains(&node.row) && holds(*at, *part),
-            Row::Score(at) => *at == Some(node.entry),
-            _ => false,
+        let row = matched_row.map(|(k, _)| k).or_else(|| {
+            rows.iter().position(|row| match row {
+                &Row::Text(at, row, part) => row as usize == node.row && holds(at as usize, part),
+                Row::Prompt(_, at, lines, part, _) => {
+                    lines.contains(&node.row) && holds(*at, *part)
+                }
+                Row::Step(.., at) | Row::Score(at) => *at == Some(node.entry),
+                _ => false,
+            })
         });
         if let Some(row) = row {
-            ui.scroll_to_row(&list, row)
+            // Virtual rows can wrap again once their measured width replaces the estimate.
+            if let (Some((_, area)), Some(line), Some(view)) =
+                (matched_row, pick.current_line, ui.scroll_viewport(&list))
+                && area.h > view.h
+                && view.h > 0.
+            {
+                let within = (line.y - area.y - (view.h - line.h).max(0.) * 0.5).max(0.);
+                ui.set_top_row(&list, row, within)
+            } else {
+                ui.scroll_to_row(&list, row)
+            }
+            feed.revealing -= 1;
+            if feed.revealing > 0 {
+                ui.request_repaint()
+            }
         }
+    } else {
+        feed.revealing = 0
     }
     feed.rows = rows;
     pick.finish(ui, &texts, &list);
@@ -686,13 +731,16 @@ fn place(ui: &mut Ui<'_>, s: &mut State, list: &Response, count: usize) {
     use std::mem::take;
     s.pick.copy = false;
     s.reading.search.count = count;
-    s.reading.search.reveal = false;
+    let reveal = take(&mut s.reading.search.reveal);
     let end = take(&mut s.to_end) | take(&mut s.reading.jump);
     if end {
         s.timeline.restore = None;
         s.reading.above = false;
         ui.scroll_to_end(list);
         return;
+    }
+    if ui.scroll_metrics(list).is_none() && s.timeline.restore.is_none() && !reveal {
+        s.timeline.restore = s.current.and_then(|id| s.timeline.places.get(&id).copied())
     }
     if let Some(p) = s.timeline.restore.take() {
         s.reading.above = true;
@@ -850,7 +898,7 @@ impl<'a> Sheet<'a, '_> {
             Row::Fault(e) => self.fault(ui, *e),
             Row::Resume => self.resume(ui),
             Row::Group(batch, open) => group_row(ui, self, batch, *open),
-            Row::Step(e, depth, open, more) => step_row(ui, self, *e, *depth, *open, *more),
+            Row::Step(..) => step_row(ui, self, pick, row),
             Row::Score(at) => return (score_card(ui, self, pick, *at), None),
         }
         (None, None)
@@ -1174,6 +1222,15 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                         .items_center()
                         .focus_within(|r| r.ring(1, look.color(ACCENT)))
                         .children(|ui| plan_button(ui, s, look, &t.plan))
+                }
+                if !s.review.open {
+                    let alpha = slide(ui, "jump", s.reading.above);
+                    ui.row().size(28, 28).opacity(alpha).children(|ui| {
+                        if alpha > 0. {
+                            let r = icon_button(ui, look, "arrow.down", t!("Jump to end"));
+                            on(s, r, || Msg::Read(Read::End))
+                        }
+                    })
                 }
             })
     })

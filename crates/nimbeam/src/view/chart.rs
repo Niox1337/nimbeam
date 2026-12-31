@@ -1,5 +1,6 @@
 use super::{
-    markdown::Block,
+    inline::Inline,
+    markdown::{Block, Kind},
     palettes::*,
     theme::{Face, Look},
 };
@@ -206,6 +207,178 @@ impl Chart {
     }
 }
 
+pub(super) struct XYChart {
+    rows: Vec<Block>,
+    horizontal: String,
+    bars: Chart,
+    lines: Chart,
+}
+
+impl XYChart {
+    pub fn read(text: &str) -> Option<Self> {
+        fn label(s: &str) -> Option<&str> {
+            let s = s.trim();
+            let s = if let Some(s) = s.strip_prefix('"') {
+                s.strip_suffix('"')?
+            } else {
+                s
+            };
+            (!s.trim().is_empty() && !s.contains(['"', '[', ']'])).then_some(s)
+        }
+        fn values(s: &str) -> Option<impl Iterator<Item = &str>> {
+            Some(
+                s.trim()
+                    .strip_prefix('[')?
+                    .strip_suffix(']')?
+                    .split(',')
+                    .map(str::trim),
+            )
+        }
+        let mut input = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        if !matches!(input.next()?, "xychart-beta" | "xychart") {
+            return None;
+        }
+        let mut title = None;
+        let mut categories = None;
+        let mut horizontal = "";
+        let mut axis = None;
+        let mut series = Vec::new();
+        for line in input {
+            let (kind, rest) = line.split_once(char::is_whitespace)?;
+            let rest = rest.trim();
+            match kind {
+                "title" if title.is_none() => title = Some(label(rest)?),
+                "x-axis" if categories.is_none() => {
+                    let list = rest.find('[')?;
+                    if list > 0 {
+                        horizontal = label(&rest[..list])?
+                    }
+                    categories = Some(values(&rest[list..])?)
+                }
+                "y-axis" if axis.is_none() => axis = Some(rest),
+                "bar" | "line" => series.push((kind, values(rest)?)),
+                _ => return None,
+            }
+        }
+        let title = title?;
+        let mut unit = "";
+        let mut bounds = None;
+        if let Some(axis) = axis {
+            let mut range = axis;
+            if let Some(named) = axis.strip_prefix('"') {
+                let (name, rest) = named.split_once('"')?;
+                unit = label(name)?;
+                range = rest.trim();
+            }
+            if !range.is_empty() {
+                let (low, high) = range.split_once("-->")?;
+                let low = low.trim().parse::<f64>().ok()?;
+                let high = high.trim().parse::<f64>().ok()?;
+                if high <= low || !(high - low).is_finite() {
+                    return None;
+                }
+                bounds = Some((low, high));
+            }
+        }
+        let row = |s: &str| Block::one(Kind::Paragraph, Inline::plain(s));
+        let mut rows = vec![row(title)];
+        for name in categories? {
+            rows.push(row(label(name)?))
+        }
+        let mut lines = Vec::new();
+        let bars = series.iter().filter(|(kind, _)| *kind == "bar").count();
+        let trends = series.len() - bars;
+        for (kind, mut data) in series {
+            lines.push(kind == "line");
+            let label = if (if kind == "bar" { bars } else { trends }) > 1 {
+                format!("{unit} {}", lines.len())
+            } else {
+                unit.into()
+            };
+            rows[0].cells.push(Inline::new(label, vec![]));
+            for row in &mut rows[1..] {
+                let value = data.next()?;
+                if !value.parse::<f64>().ok()?.is_finite() {
+                    return None;
+                }
+                row.cells.push(Inline::plain(value));
+            }
+            if data.next().is_some() {
+                return None;
+            }
+        }
+        let mut numeric = vec![true; lines.len() + 1];
+        numeric[0] = false;
+        let mut chart = Chart::read(&rows, &numeric)?;
+        chart.x = (0..rows.len() - 1)
+            .map(|i| i as f32 / (rows.len() - 2) as f32)
+            .collect();
+        if let Some((low, high)) = bounds {
+            for s in &mut chart.series {
+                if s.values.iter().any(|v| !(low..=high).contains(v)) {
+                    return None;
+                }
+                s.low = low;
+                s.high = high;
+            }
+        }
+        let (line, bar) = chart.series.into_iter().partition(|s| lines[s.column - 1]);
+        chart.series = line;
+        let bars = Chart {
+            label: 0,
+            x: vec![],
+            series: bar,
+            cursor: Cell::default(),
+        };
+        Some(Self {
+            rows,
+            horizontal: horizontal.into(),
+            bars,
+            lines: chart,
+        })
+    }
+    pub fn draw(&self, ui: &mut Ui<'_>, look: &Look) {
+        let rows = &self.rows;
+        let font = look.font(12., Face::Medium, false);
+        ui.row()
+            .w_fill()
+            .h(34)
+            .pr(64)
+            .items_center()
+            .children(|ui| {
+                super::theme::caption(ui, look, &rows[0].cells[0].text, 13., Face::Semibold, INK);
+                if self.bars.series.len() == 1
+                    && self.lines.series.is_empty()
+                    && !rows[0].cells[1].text.is_empty()
+                {
+                    ui.spacer();
+                    super::theme::caption(
+                        ui,
+                        look,
+                        &rows[0].cells[1].text,
+                        12.,
+                        Face::Regular,
+                        SOFT,
+                    );
+                }
+            });
+        if !self.bars.series.is_empty() {
+            for (i, row) in rows[1..].iter().enumerate() {
+                self.bars.bars(ui, look, &rows[0], row, i, font)
+            }
+        }
+        if !self.lines.series.is_empty() {
+            let height = look.line_height(ui.font_system(), font);
+            self.lines.trends(ui, look, rows, font, height)
+        }
+        if !self.horizontal.is_empty() {
+            ui.row().w_fill().justify_center().children(|ui| {
+                super::theme::caption(ui, look, &self.horizontal, 12., Face::Regular, SOFT);
+            })
+        }
+    }
+}
+
 fn colour(look: &Look, index: usize) -> cpui::Color {
     let mut c = look.color([ACCENT, NUMBER, CALL, LITERAL][index]);
     if index == 0 {
@@ -259,7 +432,7 @@ impl Series {
         if self.high == self.low {
             return 0.;
         }
-        ((value - self.low) / (self.high - self.low)) as f32
+        ((value - self.low) / (self.high - self.low)).clamp(0., 1.) as f32
     }
 }
 
@@ -514,7 +687,9 @@ impl Chart {
                     let limits = [(s.high, bottom - span), (s.low, bottom)]
                         .into_iter()
                         .filter(|(value, pos)| *value != 0. && (pos - zero).abs() >= line);
-                    for (value, pos) in std::iter::once((0., zero)).chain(limits) {
+                    for (value, pos) in
+                        std::iter::once((0f64.clamp(s.low, s.high), zero)).chain(limits)
+                    {
                         let tick = axis_number(value);
                         let tw = p.measure(font, &tick);
                         if tw + 8. <= left {

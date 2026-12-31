@@ -119,6 +119,7 @@ impl Stage {
         }
         prompted(self, i, automatic);
         let t = &mut self.threads[i];
+        t.run = None;
         t.conductor = lead.agent;
         t.account = lead.account;
         t.orchestra = setup.orchestra;
@@ -557,7 +558,16 @@ impl Stage {
         }
         let marked = |j: &Job| j.seat.thread == id && j.mark != Mark::None;
         if !self.live.iter().any(|s| s.thread == id) && !self.jobs.iter().any(marked) {
-            self.threads[i].run = None
+            let t = &mut self.threads[i];
+            let stopped = outcome == Outcome::Stopped
+                && seat.part.is_none()
+                && t.phase == Phase::Idle
+                && !t.orchestra
+                && t.queue.is_empty()
+                && self.prompts.sending(id).is_none()
+                && !self.usage.compacting.contains(&seat)
+                && !self.plans.contains_key(&id);
+            t.run = stopped.then_some(RunMark::Turn(Phase::Idle))
         }
         if let Some(p) = seat.part {
             let solving = self.threads[i].resolves(p);

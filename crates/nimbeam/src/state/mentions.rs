@@ -40,6 +40,7 @@ fn range_start(text: &str, start: usize, end: usize) -> usize {
     if let Some(bytes) = text.as_bytes().get(start..end) {
         for (i, &b) in bytes.iter().enumerate().rev() {
             match b {
+                b'L' if i > 0 && matches!(bytes[i - 1], b'#' | b'-') => {}
                 b'#' => return start + i,
                 b'-' if !dash => dash = true,
                 b'0'..=b'9' => {}

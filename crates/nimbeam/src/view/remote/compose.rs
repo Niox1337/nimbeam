@@ -252,9 +252,7 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
         field
     });
     if taken && let Some(text) = suggested {
-        let end = text.len();
-        draft.text = text;
-        ui.select_text(&field, end..end);
+        ui.replace_text(&field, 0..draft.text.len(), &text);
         ui.focus(&field)
     }
     claim(ui, s, &field, Focus::Composer);
@@ -262,14 +260,14 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
     send
 }
 
-fn mode_name(mode: Mode) -> (nimbeam_core::Mode, &'static str) {
+fn mode_name(mode: Mode, auto_edit: bool) -> (nimbeam_core::Mode, &'static str) {
     let mode = match mode {
         Mode::ReadOnly => nimbeam_core::Mode::ReadOnly,
         Mode::Ask => nimbeam_core::Mode::Ask,
         Mode::Auto => nimbeam_core::Mode::Auto,
         Mode::Bypass => nimbeam_core::Mode::Bypass,
     };
-    (mode, mode_label(mode))
+    (mode, mode_label(mode, auto_edit))
 }
 
 fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Duration) {
@@ -368,7 +366,7 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Du
             })
         }
         let open = session.panel == Some(Panel::Access);
-        let (mode, label) = mode_name(setup.mode);
+        let (mode, label) = mode_name(setup.mode, session.offer.auto_edit(&setup));
         let (mark, tone) = mode_symbol(mode);
         let r = square(ui, look, label, open, |ui| {
             symbol(ui, look, mark, 15., tone)
@@ -750,7 +748,7 @@ fn access(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
         if !agent.modes.contains(&mode) {
             continue;
         }
-        let (own, name) = mode_name(mode);
+        let (own, name) = mode_name(mode, agent.auto_edit);
         let (mark, tone) = mode_symbol(own);
         let on = mode == setup.mode;
         let r = ui.key(own, |ui| {

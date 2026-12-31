@@ -36,6 +36,7 @@ fn agent(s: &State, m: Member) -> Agent {
         name: s.settings.label(m).into(),
         logo: logo(m.agent),
         modes,
+        auto_edit: m.agent.auto_edit(),
         efforts: list.efforts.iter().map(named).collect(),
         models: list
             .names

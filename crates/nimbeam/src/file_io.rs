@@ -22,6 +22,7 @@ impl FilePanel {
             text,
             readonly,
             message,
+            ..
         } = disk;
         if self.doc.dirty() && !force {
             if readonly || !message.is_empty() {
@@ -69,10 +70,11 @@ pub fn open_file(f: &mut FilePanel, folder: &str, link: &str) -> bool {
         focus: true,
         ..FilePanel::default()
     };
+    let line = disk
+        .line
+        .or_else(|| link.rsplit_once(':')?.1.parse::<u64>().ok());
     panel.apply_disk(disk, false);
-    if let Some(number) = link
-        .rsplit_once(':')
-        .and_then(|(_, n)| n.parse::<u64>().ok())
+    if let Some(number) = line
         && number > 0
     {
         let row = (panel.doc.lines.len() as u64).min(number) as usize - 1;

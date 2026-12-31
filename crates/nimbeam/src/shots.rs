@@ -208,7 +208,7 @@ fn a_prompt_is_typed_sent_and_queued() {
 #[test]
 fn menus_open_at_their_buttons() {
     for (button, name) in [
-        ("Ask", "modes"),
+        ("Auto-edit", "modes"),
         ("Model and effort", "models"),
         ("Claude", "agents"),
         ("Folder actions", "folder"),
@@ -1278,7 +1278,10 @@ fn motion_shots() {
         h.settle();
         assert!(h.find(Role::Terminal, "Terminal").is_none());
 
-        for (label, button) in [("motion-up", "Ask"), ("motion-down", "Folder actions")] {
+        for (label, button) in [
+            ("motion-up", "Auto-edit"),
+            ("motion-down", "Folder actions"),
+        ] {
             h.click(Role::Button, button);
             capture(&mut h, label);
             h.key(cpui::Key::Escape);

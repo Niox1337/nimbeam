@@ -491,7 +491,7 @@ fn workspace_shots() {
         for (button, kind) in [
             ("Claude", "agents"),
             ("Model and effort", "models"),
-            ("Ask", "access"),
+            ("Auto-edit", "access"),
             ("Orchestra", "orchestra"),
         ] {
             let mut s = base();

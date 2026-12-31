@@ -324,6 +324,11 @@ pub fn index_files(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
     if !refresh && (n == 0 || f.entries == n && rev == f.rev) {
         return;
     }
+    let candidate = |name: &str, files: &Files| {
+        name.contains(['/', ':'])
+            || files.names.contains(name)
+            || nimbeam_core::line_fragment(name).is_some()
+    };
     let mut names = HashSet::new();
     for e in t.entries.iter().skip(f.entries.saturating_sub(1)) {
         let text = e.text.replace("**", "").replace('\u{60}', "");
@@ -331,7 +336,7 @@ pub fn index_files(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             let name = address_name(&text, a);
             if !name.contains("://")
                 && !f.checked.contains(name.as_ref())
-                && (refresh || name.contains(['/', ':']) || f.names.contains(name.as_ref()))
+                && (refresh || candidate(&name, f))
             {
                 names.insert(name.into_owned());
             }
@@ -353,7 +358,7 @@ pub fn index_files(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         }
         let checked = names
             .into_iter()
-            .filter(|n| !refresh || n.contains(['/', ':']) || files.names.contains(n));
+            .filter(|n| !refresh || candidate(n, &files));
         files.checked = checked.collect();
         let names = files.checked.iter().cloned().collect();
         files.links = existing_links(&folder, names).into_iter().collect();

@@ -2108,9 +2108,9 @@ function commitSheet(files, seen) {
 }
 
 // Project and agent settings
-const modeWords = mode => ({
+const modeWords = (setup, mode = setup.mode) => ({
   read_only: [T('Read only'), T('Restrict edits and shell commands.')],
-  ask: [T('Ask'), T('Review requests from the agent.')],
+  ask: agentFor(setup)?.auto_edit ? [T('Auto-edit'), T('Accepts edits. Other tools may need approval.')] : [T('Ask'), T('Review requests from the agent.')],
   auto: [T('Auto'), T('Ask the agent to review actions automatically.')],
   bypass: [T('Bypass'), T('Actions can run without approval.')]
 })[mode]
@@ -2155,7 +2155,7 @@ function accessSheet(setup) {
   const available = (agentFor(setup)?.modes || []).filter(m => m !== 'bypass')
   if (setup.mode === 'bypass') available.unshift('bypass')
   panel(T('Access'), ...available.map(mode => {
-    const [name, note] = modeWords(mode)
+    const [name, note] = modeWords(setup, mode)
     const row = option(name, () => saveSetup({...setup, mode}), setup.mode === mode, note, modeIcon(mode))
     if (mode === 'bypass') {
       row.classList.add('bypass')
@@ -2231,7 +2231,7 @@ function folderSheet(path = '') {
 function drawChips() {
   const s = page.setup, a = agentFor(s), row = current()
   $('model').replaceChildren(el('span','flex',logo(a?.logo || row?.logo, a?.name || row?.agent), modelName(s)))
-  $('access').replaceChildren(el('span','flex' + (s.mode === 'bypass' ? ' bypass' : ''), modeIcon(s.mode), modeWords(s.mode)[0]))
+  $('access').replaceChildren(el('span','flex' + (s.mode === 'bypass' ? ' bypass' : ''), modeIcon(s.mode), modeWords(s)[0]))
   $('model').onclick = () => agentSheet(s)
   $('access').onclick = () => accessSheet(s)
   $('context').hidden = page.context == null
@@ -2270,7 +2270,7 @@ function drawNew() {
   list.replaceChildren(
     place,
     setting(logo(agentFor(s)?.logo, agentFor(s)?.name), T('Agent'), [modelName(s), effort].filter(Boolean).join(' · '), () => agentSheet(s)),
-    setting(modeIcon(s.mode), T('Access'), modeWords(s.mode)[0], () => accessSheet(s)))
+    setting(modeIcon(s.mode), T('Access'), modeWords(s)[0], () => accessSheet(s)))
   if (offer.workflows.length) {
     list.append(setting(icon('flow','soft'), T('Workflow'), s.workflow || (s.orchestra ? T('Orchestra') : T('None')), () => {
       const pick = (name, orchestra = false, workflow = '') =>

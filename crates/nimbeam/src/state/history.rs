@@ -69,7 +69,7 @@ pub fn release_entries(s: &mut State, dir: &str) {
             || s.stage.waits.contains_key(&id)
             || s.stage.plans.contains_key(&id)
             || !t.queue.is_empty()
-            || t.run.is_some()
+            || !matches!(t.run, None | Some(RunMark::Turn(Phase::Idle)))
             || t.phase != Phase::Idle
             || t.score.iter().any(|p| p.status == PartStatus::Playing)
             || s.git.thread == Some(id)

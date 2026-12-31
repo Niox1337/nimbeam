@@ -113,6 +113,7 @@ pub fn update_model(s: &mut State, msg: ModelMsg) {
             s.choosing = false;
             s.popup = None;
             s.models.open = true;
+            request_rankings(s);
             s.models.custom.clone_from(&s.setup.model);
             if matches!(agent, Agent::Codex | Agent::Antigravity)
                 && !s.models.listed.iter().any(|l| l.agent == agent)

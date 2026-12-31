@@ -52,9 +52,10 @@ pub(super) fn segment(
         })
 }
 
-pub fn mode_label(mode: Mode) -> &'static str {
+pub fn mode_label(mode: Mode, auto_edit: bool) -> &'static str {
     match mode {
         Mode::ReadOnly => t!("Read only"),
+        Mode::Ask if auto_edit => t!("Auto-edit"),
         Mode::Ask => t!("Ask"),
         Mode::Auto => t!("Auto"),
         Mode::Bypass => t!("Bypass"),
@@ -64,7 +65,7 @@ fn mode_name(mode: Mode, agent: Agent) -> &'static str {
     if mode == Mode::ReadOnly && agent.has_plan() {
         t!("Plan")
     } else {
-        mode_label(mode)
+        mode_label(mode, agent.auto_edit())
     }
 }
 fn mode_note(mode: Mode, agent: Agent) -> &'static str {
@@ -80,7 +81,7 @@ fn mode_note(mode: Mode, agent: Agent) -> &'static str {
         (Mode::Ask, Claude) => t!("Accepts edits. Other tools may need approval."),
         (Mode::Ask, Pi) => t!("Asks before commands, edits and other tools."),
         (Mode::Ask, OpenCode) => t!("Uses Build when offered. Shows requests."),
-        (Mode::Ask, Antigravity | WorkBuddy | Gemini | Qoder | Qwen) => {
+        (Mode::Ask, a) if a.auto_edit() => {
             t!("Requests automatic edits when available.")
         }
         (Mode::Ask, _) => t!("Shows the requests the agent sends."),
@@ -112,7 +113,11 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if let Some(report) = s.current.and_then(|id| s.stage.reported.get(&id))
         && report.member == s.setup.lead()
     {
-        name = &report.name;
+        name = if report.mode == Some(Mode::Ask) && agent.auto_edit() {
+            mode_name(Mode::Ask, agent)
+        } else {
+            &report.name
+        };
         (icon, tone) = report
             .mode
             .map_or(("slider.horizontal.3", tone), mode_symbol)
@@ -256,13 +261,13 @@ pub fn shown_model<'a>(s: &'a State, agent: Agent, model: &'a str) -> &'a str {
 }
 pub fn effort_label(name: &str) -> &str {
     match name {
-        "off" => t!("Off"),
-        "minimal" => t!("Minimal"),
-        "low" => t!("Low"),
-        "medium" => t!("Medium"),
-        "high" => t!("High"),
-        "xhigh" => t!("X-high"),
-        "max" => t!("Max"),
+        n if n.eq_ignore_ascii_case("off") => t!("Off"),
+        n if n.eq_ignore_ascii_case("minimal") => t!("Minimal"),
+        n if n.eq_ignore_ascii_case("low") => t!("Low"),
+        n if n.eq_ignore_ascii_case("medium") => t!("Medium"),
+        n if n.eq_ignore_ascii_case("high") => t!("High"),
+        n if n.eq_ignore_ascii_case("xhigh") || n.eq_ignore_ascii_case("X-high") => t!("X-high"),
+        n if n.eq_ignore_ascii_case("max") => t!("Max"),
         _ => name,
     }
 }
@@ -345,6 +350,22 @@ fn model_menu(ui: &mut Ui<'_>, s: &State, look: &Look, list: &nimbeam_core::Mode
             })
     })
 }
+fn relative_cost(s: &State, id: &str, effort: &str) -> Option<&'static str> {
+    let aspect = nimbeam_core::Aspect::Cost;
+    let ranks = &s.ranks.data.board(aspect)?.ranks;
+    let models = s.stage.ranked.get(&aspect)?;
+    let mut choices = models
+        .iter()
+        .filter(|m| m.agent == s.setup.conductor && m.model == id);
+    let cost = choices
+        .clone()
+        .find(|m| m.effort == effort)
+        .or_else(|| choices.next())?
+        .cost?;
+    let cheaper = ranks.partition_point(|r| r.value < cost);
+    Some(["$", "$$", "$$$"][(3 * cheaper / ranks.len()).min(2)])
+}
+
 fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
     let chosen = s.setup.model == id;
     ui.key(("model", id), |ui| {
@@ -368,10 +389,11 @@ fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
                 }
             });
             menu_text(ui, look, name, INK, Face::Regular);
-            if id.is_empty() {
+            let cost = if id.is_empty() {
                 let m = s.setup.lead();
                 let (model, level) = unchosen_model(s, m);
                 let levels = model_list(s).levels(&model);
+                let cost = relative_cost(s, &model, &level);
                 let level = levels.iter().find(|l| l.id == level);
                 let parts = [
                     known_model(s, m.agent, &model)
@@ -380,6 +402,23 @@ fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
                 ];
                 let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
                 caption(ui, look, &parts.join(" · "), 12., Face::Regular, SOFT);
+                cost
+            } else {
+                relative_cost(s, id, &s.setup.effort)
+            };
+            if let Some(cost) = cost {
+                let alpha = arriving(ui);
+                ui.row().opacity(alpha).children(|ui| {
+                    caption(ui, look, cost, 12., Face::Regular, FAINT);
+                });
+                hint_at(
+                    ui,
+                    look,
+                    &r,
+                    t!("Relative cost in workflow rankings"),
+                    Side::Right,
+                    Align::Center,
+                );
             }
             menu_check(ui, look, chosen)
         })

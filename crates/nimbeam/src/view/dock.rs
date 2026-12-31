@@ -53,10 +53,15 @@ pub(super) fn folder_choice(ui: &mut Ui<'_>, look: &Look, name: &str) -> Respons
 }
 
 /// Draws the prompt box and returns the height it takes.
-pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) -> f32 {
+pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene, fixed: f32) -> f32 {
     let Scene { look, prompt, .. } = scene;
     let look = &*look;
     let pad = column_pad(look, 0., 20., 0.);
+    let mut side = 0.;
+    let mut room = ui.window_size().1 - fixed - pad.bottom - prompt.fixed_height;
+    if s.current.is_some_and(|id| s.terminals.contains(&id)) {
+        room -= crate::terminal::MIN_HEIGHT
+    }
     let (_, card) = ui.row().w_fill().padding(pad).children(|ui| {
         let fresh = s.current.is_none();
         let tray = ui.column().w_fill().rounded(look.radius(18.));
@@ -84,6 +89,11 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) -> f32 {
             card
         })
     });
+    let height = card.rect().h - side - prompt.field.map_or(0., |r| r.rect().h);
+    if prompt.fixed_height != height {
+        prompt.fixed_height = height;
+        ui.request_repaint()
+    }
     if card.clicked()
         && let Some(field) = &prompt.field
     {
@@ -140,14 +150,24 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
         font_size: font.size,
         ..ui.theme()
     };
+    let rows = ((room - 10.) / (font.size * 1.5).round()).clamp(1., 8.) as u32;
     let mut text = std::mem::take(&mut s.composer.field);
+    let mut before = last.field.and_then(|field| {
+        let edits = s.composer.pending.take()?;
+        for (range, value) in edits.changes {
+            ui.replace_text(&field, range, &value)
+        }
+        last.selection = s.composer.selection.clone();
+        ui.select_text(&field, last.selection.clone());
+        Some(edits.before)
+    });
     let r = ui.row().w_fill().items_end().children(|ui| {
         let words = ui.row().w(Sizing::FILL).px(5).pt(4).pb(6);
         let r = words.children(|ui| {
             let r = ui.with_theme(theme, |ui| {
-                ui.textarea(&mut text)
+                ui.textarea(before.as_mut().unwrap_or(&mut text))
                     .multiline(1)
-                    .max_rows(8)
+                    .max_rows(rows)
                     .unframed()
                     .placeholder(&hint)
                     .aria_label(t!("Prompt"))
@@ -172,14 +192,22 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
         }
         r
     });
+    let mut edited = r.changed();
+    if let Some(value) = before
+        && edited
+    {
+        edited = value != text;
+        text = value
+    }
     s.composer.field = text;
     let range = ui
         .text_selection(&r)
         .map_or(last.selection.clone(), |at| at.range());
-    if r.changed() {
+    if edited {
+        s.composer.pending = None;
         s.send(Msg::Compose(Writing::Edited(range.clone())));
         last.selection = range
-    } else if s.composer.selection != last.selection {
+    } else if s.composer.selection != last.selection || s.composer.pending.is_some() {
         // The state has replaced the text or moved the caret.
         last.selection = s.composer.selection.clone();
         ui.select_text(&r, last.selection.clone())

@@ -58,8 +58,8 @@ pub fn address_name(text: &str, a: Address) -> Cow<'_, str> {
     if a.name != a.start {
         return name.into();
     }
-    if let Some(s) = name.strip_prefix("@\"").and_then(|s| s.strip_suffix('"')) {
-        return Cow::Owned(s.replace("\\\"", "\"").replace("\\\\", "\\"));
+    if let Some((s, suffix)) = name.strip_prefix("@\"").and_then(|s| s.rsplit_once('"')) {
+        return Cow::Owned(s.replace("\\\"", "\"").replace("\\\\", "\\") + suffix);
     }
     name.strip_prefix('@').unwrap_or(name).into()
 }
@@ -100,8 +100,7 @@ pub fn addresses(text: &str, md: bool) -> Vec<Address> {
                 continue;
             }
         }
-        if md
-            && text[i..].starts_with("](")
+        if text[i..].starts_with("](")
             && let Some((name, end)) = target(text, i + 2)
         {
             out.push(Address::plain(name.start, name.end));
@@ -121,8 +120,15 @@ pub fn addresses(text: &str, md: bool) -> Vec<Address> {
                 j += if c == b'\\' { 2 } else { 1 };
             }
             if j < text.len() {
-                out.push(Address::plain(i, j + 1));
-                i = j + 1;
+                let mut end = j + 1;
+                if bytes.get(end) == Some(&b'#') {
+                    let stop = address_trim(text, end, address_end(text, end));
+                    if nimbeam_core::line_fragment(&text[i..stop]).is_some() {
+                        end = stop
+                    }
+                }
+                out.push(Address::plain(i, end));
+                i = end;
                 continue;
             }
         }

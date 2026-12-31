@@ -27,7 +27,7 @@ fn at_rest(s: &State, t: &Thread) -> bool {
         && !t.pinned
         && t.queue.is_empty()
         && t.cues.is_empty()
-        && t.run.is_none()
+        && matches!(t.run, None | Some(RunMark::Turn(Phase::Idle)))
         && !matches!(t.inbox.place, Place::Snoozed(_))
         && !s.unread.contains_key(&id)
         && !s.stage.busy(id)

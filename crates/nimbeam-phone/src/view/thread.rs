@@ -542,7 +542,7 @@ fn write(
                         return;
                     }
                     let (mark, model) = crate::session::model(&s.offer, &o.setup, false);
-                    let label = task::mode(o.setup.mode);
+                    let label = task::mode(o.setup.mode, s.offer.auto_edit(&o.setup));
                     let tone = if o.setup.mode == Mode::Bypass {
                         BYPASS
                     } else {
