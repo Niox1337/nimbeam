@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "nimbeam"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "async-channel",
  "cc",
@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "blake3",
  "getrandom 0.4.4",
@@ -1840,7 +1840,7 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-git"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "libc",
  "nimbeam-locale",
@@ -1849,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-link"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "cpui",
  "getrandom 0.4.4",
@@ -1864,14 +1864,14 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-locale"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "nimbeam-phone"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "cpui",
  "cpui-test",
@@ -1886,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-relay"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "nimbeam-link",
  "nimbeam-style",
@@ -1894,14 +1894,14 @@ dependencies = [
 
 [[package]]
 name = "nimbeam-server"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "nimbeam-core",
 ]
 
 [[package]]
 name = "nimbeam-style"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "cpui",
  "nimbeam-locale",
