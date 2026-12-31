@@ -12,7 +12,10 @@ use nimbeam_link::session;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn options() -> cpui::Options {
-    cpui::Options::new("Nimbeam").themes(view::theme(false), view::theme(true))
+    cpui::Options::new("Nimbeam").themes(
+        view::theme(false, &<_>::default()),
+        view::theme(true, &<_>::default()),
+    )
 }
 
 /// Called by the system once the activity exists.

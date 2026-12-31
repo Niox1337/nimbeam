@@ -41,9 +41,7 @@ h2 { margin: 24px 0 12px; font-weight: 500 }
 .danger { color: var(--danger) }
 .good { color: var(--success) }
 .bypass { color: var(--bypass) }
-@media (prefers-color-scheme: light) {
-  #access .bypass, #settings .value.bypass, .option.bypass { color: color-mix(in srgb, var(--bypass) 82%, var(--text)) }
-}
+html:not(.dark) :is(#access .bypass, #settings .value.bypass, .option.bypass) { color: color-mix(in srgb, var(--bypass) 82%, var(--text)) }
 .flex { display: flex; align-items: center; gap: 12px }
 .grow { flex: 1 }
 .stack { display: flex; flex-direction: column; gap: 12px }
@@ -316,7 +314,7 @@ footer { padding: 12px 20px 4px }
 .setting .value { margin-left: auto; text-align: right; color: var(--text_soft) }
 .setting .value.bypass { color: var(--bypass) }
 .switch { width: 46px; background: var(--shade_5); padding: 3px; border-radius: 14px; flex: none }
-@media (prefers-color-scheme: dark) { .switch { background: var(--shade_7) } }
+.dark .switch { background: var(--shade_7) }
 .switch::before { content: ''; display: block; border-radius: 50%; width: 22px; height: 22px; background: var(--switch_knob) }
 [aria-checked=true] .switch { background: var(--accent) }
 [aria-checked=true] .switch::before { margin-left: auto; background: var(--background) }
@@ -784,13 +782,22 @@ function speak(next, found = {}) {
 dress()
 
 const scheme = matchMedia('(prefers-color-scheme: dark)')
-const COLORS = STYLE.light || {}
+// The colours of the computer, which are kept for the next visit
+let colors = {}
+try {
+  colors = JSON.parse(store.colors || '{}')
+} catch {}
 function paint() {
-  const colors = scheme.matches ? STYLE.dark : COLORS
-  for (const [name, value] of Object.entries(colors || {})) document.documentElement.style.setProperty('--' + name, value)
+  const root = document.documentElement
+  const isDark = system => colors.always_dark ?? system
+  const side = dark => dark ? { ...STYLE.dark, ...colors.dark } : { ...STYLE.light, ...colors.light }
+  const dark = isDark(scheme.matches)
+  root.classList.toggle('dark', dark)
+  root.style.colorScheme = dark ? 'dark' : 'light'
+  for (const [name, value] of Object.entries(side(dark))) root.style.setProperty('--' + name, value)
   for (const meta of document.querySelectorAll('[name=theme-color]')) {
-    const side = meta.media.includes('dark') ? STYLE.dark : COLORS
-    if (side?.background) meta.content = side.background.slice(0, 7)
+    const { background } = side(isDark(meta.media.includes('dark')))
+    if (background) meta.content = background.slice(0, 7)
   }
 }
 scheme.onchange = paint
@@ -1026,6 +1033,9 @@ function hear(m) {
       return
     case 'offer':
       offer = m
+      colors = m.colors || {}
+      store.colors = JSON.stringify(colors)
+      paint()
       if ((m.language || '') !== language) {
         if (m.language) query('texts', found => found.texts && speak(m.language, found.texts))
         else speak('')

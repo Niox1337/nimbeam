@@ -1,6 +1,7 @@
 use super::*;
-use nimbeam_core::{Member, Mode, ModelItem, prompts_to};
-use nimbeam_link::{Agent, Mode as Permission, Model, Named, Project, Setup};
+use nimbeam_core::{Member, Mode, ModelItem, Theme, prompts_to};
+use nimbeam_link::{Agent, Colors, Mode as Permission, Model, Named, Project, Setup};
+use nimbeam_style::palettes::palette;
 
 fn permission(mode: Mode) -> Permission {
     match mode {
@@ -253,11 +254,33 @@ impl Catalogue {
                     .collect()
             }),
             language: nimbeam_locale::stamp(),
+            colors: colors(s),
         };
         if *self.offer != next {
             self.offer = Arc::new(next)
         }
         self.due
+    }
+}
+
+fn colors(s: &State) -> Colors {
+    let own = |dark| {
+        let own = s.palette(dark).rgba.into_iter();
+        let usual = palette("", dark, &[]).rgba;
+        let changed = COLOR_NAMES.into_iter().zip(own).zip(usual);
+        changed
+            .filter(|((_, own), usual)| own != usual)
+            .map(|((name, own), _)| (name.into(), format!("#{own:08x}")))
+            .collect()
+    };
+    Colors {
+        always_dark: match s.settings.prefs.theme {
+            Theme::System => None,
+            Theme::Light => Some(false),
+            Theme::Dark => Some(true),
+        },
+        light: own(false),
+        dark: own(true),
     }
 }
 

@@ -53,7 +53,10 @@ fn app(name: &str, dark: bool, scale: f32) -> (Harness<Remote>, Folder, Rc<Desk>
     let desk = Rc::new(Desk::default());
     let remote = Remote::new(folder.0.clone(), desk.clone());
     std::fs::write(folder.0.join("computer.json"), kept).unwrap();
-    let setup = Setup::new().size(390, 780).scale(scale).theme(theme(dark));
+    let setup = Setup::new()
+        .size(390, 780)
+        .scale(scale)
+        .theme(theme(dark, &Colors::default()));
     let mut h = Harness::with(setup, remote);
     h.app.phone = None;
     h.app.session.line = Line::Up;
@@ -460,7 +463,10 @@ fn every_page_fits() {
         picture(&h, &format!("down-{tag}"));
 
         let empty = folder(&format!("pair-{tag}"));
-        let setup = Setup::new().size(390, 780).scale(2.).theme(theme(dark));
+        let setup = Setup::new()
+            .size(390, 780)
+            .scale(2.)
+            .theme(theme(dark, &Colors::default()));
         let mut h = Harness::with(
             setup,
             Remote::new(empty.0.clone(), Rc::new(Desk::default())),
@@ -484,6 +490,7 @@ fn catalogue() -> Offer {
     };
     Offer {
         language: String::new(),
+        colors: Colors::default(),
         projects: vec![Project {
             folder: setup.folder.clone(),
             name: "nimbeam".into(),
@@ -1046,4 +1053,22 @@ fn switching_computers_keeps_drafts_separate() {
     h.frame();
     assert!(!h.app.pairing());
     assert_eq!(h.app.session.drafts[&Some(3)].text, "Private draft");
+}
+
+#[test]
+fn the_colors_of_the_computer_are_kept_for_the_next_start() {
+    let (mut h, folder, desk) = app("colors", false, 1.);
+    let mut offer = catalogue();
+    offer.colors.always_dark = Some(true);
+    let accent = ("accent".into(), "#ff8800ff".into());
+    offer.colors.dark.extend([accent]);
+    hear(&mut h, Update::Offer(offer));
+    h.advance(Duration::from_secs(1));
+    let shown = cpui::Color::hex(0xff8800);
+    assert!(h.app.look.dark && h.app.look.named("accent") == Some(shown));
+
+    let setup = Setup::new().theme(theme(false, &Colors::default()));
+    let mut h = Harness::with(setup, Remote::new(folder.0.clone(), desk));
+    h.advance(Duration::from_secs(1));
+    assert!(h.app.look.dark && h.app.look.named("accent") == Some(shown));
 }

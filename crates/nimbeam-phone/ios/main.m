@@ -209,6 +209,12 @@ typedef struct {
     bool swipe;
 } Display;
 
+void nimbeam_dress(NSInteger style) {
+    if (phone.overrideUserInterfaceStyle != style) {
+        phone.overrideUserInterfaceStyle = (UIUserInterfaceStyle)style;
+    }
+}
+
 Display nimbeam_display(void) {
     UIWindow *window = phone;
     UIView *view = window.rootViewController.view;

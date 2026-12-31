@@ -67,6 +67,9 @@ pub struct Remote {
     /// The name of the language in use, and of the one whose texts were asked for.
     language: String,
     asked: String,
+    /// Whether the themes in use stand still, and their colours.
+    #[cfg(not(target_os = "ios"))]
+    dressed: (bool, nimbeam_link::Colors),
     #[cfg(test)]
     pub now: std::time::Duration,
 }
@@ -96,6 +99,8 @@ impl Remote {
             started: false,
             language: String::new(),
             asked: String::new(),
+            #[cfg(not(target_os = "ios"))]
+            dressed: Default::default(),
             #[cfg(test)]
             now: std::time::Duration::ZERO,
         }
@@ -335,6 +340,18 @@ impl Remote {
         }
     }
 
+    /// Takes over the colours of the computer.
+    fn follow_colors(&mut self, ui: &Ui<'_>) {
+        let offer = &self.session.offer;
+        if !self.session.up() || *offer == Offer::default() || offer.colors == self.look.colors {
+            return;
+        }
+        self.look.colors.clone_from(&offer.colors);
+        let data = serde_json::to_vec(&self.look.colors).unwrap_or_default();
+        let _ = self.save(&self.file.with_file_name("colors.json"), data);
+        ui.waker().wake()
+    }
+
     pub fn ask(&mut self, ui: &Ui<'_>, ask: Ask) {
         match ask {
             Ask::Pair(link) => match Invitation::parse(&link) {
@@ -404,6 +421,9 @@ impl App for Remote {
             } else if nimbeam_locale::system_language(&cpui::preferred_languages()) == "zh-Hans" {
                 self.speak("zh-Hans".into(), &nimbeam_locale::chinese_for_phones())
             }
+            let kept = fs::read(self.file.with_file_name("colors.json"));
+            self.look.colors =
+                serde_json::from_slice(&kept.unwrap_or_default()).unwrap_or_default();
             self.resume(ui)
         }
         #[cfg(test)]
@@ -412,7 +432,7 @@ impl App for Remote {
         }
         #[cfg(target_os = "ios")]
         let (activated, swipe, height, keyboard) = {
-            let display = crate::host::apple::display(ui);
+            let display = crate::host::apple::display(ui, &self.look.colors);
             (
                 display.resumed,
                 display.swipe,
@@ -459,6 +479,7 @@ impl App for Remote {
         }
         self.listen(ui);
         self.follow_language(ui);
+        self.follow_colors(ui);
         if self.paired() && !self.adding && self.offer.is_none() && !self.problem.is_empty() {
             self.session
                 .tell(std::mem::take(&mut self.problem), false, ui.elapsed());
@@ -499,17 +520,24 @@ impl App for Remote {
                 self.session.show(None)
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(not(target_os = "ios"))]
         {
-            let mut theme = ui.theme();
-            let reduced = self.host.reduced();
-            if reduced != (theme.motion == 0.) {
-                theme.motion = if reduced {
-                    0.
-                } else {
-                    view::theme(theme.is_dark()).motion
-                };
-                ui.set_theme(theme)
+            let (still, colors) = (self.host.reduced(), &self.look.colors);
+            if still != self.dressed.0 || *colors != self.dressed.1 {
+                let [light, dark] = [false, true].map(|dark| {
+                    let mut theme = view::theme(dark, colors);
+                    if still {
+                        theme.motion = 0.
+                    }
+                    theme
+                });
+                ui.set_themes(light, dark);
+                ui.set_appearance(match colors.always_dark {
+                    None => cpui::Appearance::System,
+                    Some(false) => cpui::Appearance::Light,
+                    Some(true) => cpui::Appearance::Dark,
+                });
+                self.dressed = (still, colors.clone())
             }
         }
         self.look.keyboard = keyboard;

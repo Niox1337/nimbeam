@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub const VERSION: u32 = 2;
 /// The port the computer listens on unless another program has it.
@@ -335,6 +335,18 @@ pub struct Offer {
     /// Names the language of the computer and its texts. Nothing stands for English.
     #[serde(default)]
     pub language: String,
+    #[serde(default)]
+    pub colors: Colors,
+}
+
+/// The colours of the computer by name, where they differ from those of Nimbeam.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colors {
+    /// Whether they are always the dark ones. Nothing follows the device.
+    pub always_dark: Option<bool>,
+    pub light: HashMap<String, String>,
+    pub dark: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

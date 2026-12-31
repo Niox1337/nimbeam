@@ -32,7 +32,7 @@ pub trait Host {
     fn photos(&self) -> Option<Photos> {
         None
     }
-    #[cfg(target_os = "android")]
+    #[cfg(not(target_os = "ios"))]
     fn reduced(&self) -> bool {
         false
     }
@@ -210,13 +210,20 @@ pub mod apple {
         }
     }
 
-    pub fn display(ui: &mut cpui::Ui<'_>) -> Display {
+    pub fn display(ui: &mut cpui::Ui<'_>, colors: &nimbeam_link::Colors) -> Display {
         WAKER.get_or_init(|| ui.waker());
-        // SAFETY: UIKit is read on the interface thread.
-        let mut display = unsafe { nimbeam_display() };
+        // SAFETY: UIKit is used on the interface thread.
+        let mut display = unsafe {
+            nimbeam_dress(match colors.always_dark {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            });
+            nimbeam_display()
+        };
         display.keyboard /= ui.zoom();
         display.height /= ui.zoom();
-        let mut theme = crate::view::theme(display.dark);
+        let mut theme = crate::view::theme(display.dark, colors);
         if display.reduce_motion {
             theme.motion = 0.;
         }
@@ -237,6 +244,8 @@ pub mod apple {
 
     unsafe extern "C" {
         fn nimbeam_display() -> Display;
+        /// Follows the system with 0, is light with 1 and dark with 2.
+        fn nimbeam_dress(style: isize);
         fn nimbeam_pick(count: usize);
         fn nimbeam_deep(on: bool);
         fn nimbeam_pad() -> bool;

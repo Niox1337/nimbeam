@@ -2,6 +2,7 @@
 
 use crate::session::Session;
 use cpui::{Bitmap, Color, Element, IconName, Response, Sizing, Text, Theme, Ui, accesskit::Role};
+use nimbeam_link::Colors;
 use nimbeam_locale::t;
 use nimbeam_style::{
     logos::{Logos, PROFILE_LOGOS},
@@ -46,6 +47,8 @@ pub struct Look {
     pub shorter: bool,
     scale: f32,
     palette: Palette,
+    /// Those of the computer.
+    pub colors: Colors,
     logos: Logos,
     pub icon: Option<Bitmap>,
 }
@@ -59,6 +62,7 @@ impl Default for Look {
             shorter: false,
             scale: 0.,
             palette: palette("", false, &[]),
+            colors: Colors::default(),
             logos: Logos::default(),
             icon: Bitmap::from_png(include_bytes!("../../../nimbeam/assets/phone.png")).ok(),
         }
@@ -69,11 +73,11 @@ impl Look {
     /// Takes over the appearance of the system.
     pub fn follow(&mut self, ui: &mut Ui<'_>) {
         let (dark, scale) = (ui.theme().is_dark(), ui.scale_factor());
+        self.palette = shades(dark, &self.colors);
         if (dark, scale) != (self.dark, self.scale) {
             let logos = PROFILE_LOGOS.iter().map(|(_, svg)| *svg);
             self.dark = dark;
             self.scale = scale;
-            self.palette = palette("", dark, &[]);
             self.logos = Logos::paint_logos(logos, dark, scale * 1.2);
         }
     }
@@ -93,8 +97,14 @@ impl Look {
     }
 }
 
-pub fn theme(dark: bool) -> Theme {
-    let palette = palette("", dark, &[]);
+fn shades(dark: bool, colors: &Colors) -> Palette {
+    let mut palette = palette("", dark, &[]);
+    palette.override_colors(if dark { &colors.dark } else { &colors.light });
+    palette
+}
+
+pub fn theme(dark: bool, colors: &Colors) -> Theme {
+    let palette = shades(dark, colors);
     let c = |tone: Tone| colour(palette.rgba[tone.slot as usize]);
     let base = if dark { Theme::dark() } else { Theme::light() };
     let (accent, danger) = (c(ACCENT), c(FAULT));
