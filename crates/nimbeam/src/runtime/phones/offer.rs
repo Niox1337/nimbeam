@@ -230,7 +230,7 @@ impl Catalogue {
                     .into_iter()
                     .map(|f| {
                         let tracked = matches!(
-                            changes::git(&f, nimbeam_core::GitWork::Probe),
+                            changes::git(&f, nimbeam_core::GitWork::Probe, None),
                             Ok(nimbeam_core::GitReply::Folder(true))
                         );
                         (f, tracked)

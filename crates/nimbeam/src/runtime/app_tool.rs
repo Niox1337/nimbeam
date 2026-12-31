@@ -328,7 +328,7 @@ fn submit(
         copy: None,
     };
     let live = Arc::new(());
-    let ready = task.prepare(dir.into(), vec![], false, Arc::downgrade(&live));
+    let ready = task.prepare(dir.into(), vec![], false, None, Arc::downgrade(&live));
     let sent = ready.and_then(|task| task.ok_or(Outcome::Gone)?.submit(s, dir));
     sent.map_err(|outcome| match outcome {
         Outcome::Refused(why) => why,

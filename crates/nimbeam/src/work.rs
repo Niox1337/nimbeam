@@ -222,6 +222,9 @@ impl Work {
         self.files(s);
         let told = self.phones.tick(s, &self.dir, now, &self.notify);
         let told = earlier(told, self.remotes.tick(s, now, &self.notify));
+        if self.phones.login != self.path {
+            self.phones.login.clone_from(&self.path)
+        }
         poll_keys(s, &mut self.keys, &self.notify);
         let mut due = earlier(self.play(s, now), told);
         s.meters.shown = window_visible();
@@ -797,6 +800,7 @@ impl Work {
         hang_up_all();
         s.stage.saves.extend(&s.unsaved);
         keep(s, &self.dir);
+        self.phones.finish(s, &self.dir);
         finish_saves(&self.dir, None);
         if let Some(fault) = self.writing.take().and_then(Worker::finish).flatten() {
             let _ = nimbeam_core::keep_notice(fault);

@@ -135,6 +135,8 @@ pub struct PhoneWork {
     catalogue: offer::Catalogue,
     pending: Vec<actions::Pending>,
     uploads: HashMap<String, files::Uploads>,
+    /// Where the shell of the user looks for programs.
+    pub login: Option<String>,
     changed: HashMap<u64, u64>,
     /// The actions of the phones that were carried out last.
     results: VecDeque<(String, String, Outcome)>,

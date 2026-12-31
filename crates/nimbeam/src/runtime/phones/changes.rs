@@ -11,14 +11,14 @@ const BUSY: &str = mark!("Wait for the folder to be free.");
 const LARGE: &str = mark!("Review large files on the computer.");
 
 /// Uses the desktop Git worker for both local and SSH folders.
-pub(super) fn git(folder: &str, work: GitWork) -> Result<GitReply, Outcome> {
+pub(super) fn git(folder: &str, work: GitWork, login: Option<&str>) -> Result<GitReply, Outcome> {
     let (send, requests) = mpsc::channel();
     let (replies, receive) = mpsc::channel();
     let failed = || refused(mark!("Git failed. Check on the computer."));
     send.send(GitRequest {
         folder: folder.into(),
         work,
-        path: None,
+        path: login.map(str::to_owned),
     })
     .map_err(|_| failed())?;
     drop(send);
@@ -299,6 +299,7 @@ pub(super) fn write(
     s: &State,
     snap: Arc<Snapshot>,
     action: Action,
+    login: Option<String>,
     notify: &Notify,
     live: std::sync::Weak<()>,
 ) -> Result<Worker<actions::Completion>, Outcome> {
@@ -322,7 +323,7 @@ pub(super) fn write(
         if live.strong_count() == 0 {
             return Err(Outcome::Gone);
         }
-        git(&snap.folder, work)?;
+        git(&snap.folder, work, login.as_deref())?;
         Ok(None)
     })
     .map_err(|_| refused(mark!("Could not start Git.")))

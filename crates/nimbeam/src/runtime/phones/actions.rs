@@ -130,6 +130,7 @@ impl Submission {
         dir: String,
         pictures: Vec<Vec<u8>>,
         copy: bool,
+        login: Option<&str>,
         live: std::sync::Weak<()>,
     ) -> Completion {
         let folder = &self.setup.folder;
@@ -165,7 +166,8 @@ impl Submission {
                 return Err(Outcome::Gone);
             }
             let name = nimbeam_core::copy_name(&self.prompt.request());
-            let GitReply::Created(tree) = changes::git(folder, GitWork::Create(name))? else {
+            let GitReply::Created(tree) = changes::git(folder, GitWork::Create(name), login)?
+            else {
                 return Err(refused(mark!("Create the copy on the computer.")));
             };
             self.copy = Some(tree)
@@ -496,7 +498,8 @@ impl PhoneWork {
                 let mut snap = snap.filter_map(|g| g.review.as_ref()?.seen(thread, seen));
                 let snap = snap.next_back().ok_or(Outcome::Changed)?;
                 let live = Arc::new(());
-                let worker = changes::write(s, snap, action, notify, Arc::downgrade(&live))?;
+                let login = self.login.clone();
+                let worker = changes::write(s, snap, action, login, notify, Arc::downgrade(&live))?;
                 s.git.thread = Some(thread);
                 s.git.running = true;
                 self.pending.push(Pending {
@@ -584,7 +587,9 @@ impl PhoneWork {
         let dir = dir.to_owned();
         let live = Arc::new(());
         let weak = Arc::downgrade(&live);
-        let worker = Worker::start(notify, move || task.prepare(dir, pictures, copy, weak))
+        let login = self.login.clone();
+        let prepare = move || task.prepare(dir, pictures, copy, login.as_deref(), weak);
+        let worker = Worker::start(notify, prepare)
             .map_err(|_| refused(mark!("Could not prepare the prompt.")))?;
         if copy {
             s.git.running = true
@@ -604,6 +609,25 @@ impl PhoneWork {
             if job.phone == phone {
                 job.live = None
             }
+        }
+    }
+
+    /// Removes the copy of a task that did not start.
+    fn remove_copy(&self, copy: Worktree) {
+        let login = self.login.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let origin = copy.origin.clone();
+            let _ = changes::git(&origin, GitWork::Remove(copy), login.as_deref());
+        });
+    }
+
+    /// Waits for the Git work of phones before Nimbeam quits.
+    pub fn finish(&mut self, s: &mut State, dir: &str) {
+        self.complete(s, dir);
+        while self.pending.iter().any(|p| p.git) {
+            nimbeam_core::hang_up_stalled();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.complete(s, dir)
         }
     }
 
@@ -629,19 +653,37 @@ impl PhoneWork {
                     }
                 }
             }
-            if live.is_none() || !s.phones.list.iter().any(|p| p.key == phone) {
-                continue;
-            }
+            let gone = live.is_none() || !s.phones.list.iter().any(|p| p.key == phone);
             let outcome = match done {
-                Ok(Ok(Some(task))) => match task.submit(s, dir) {
-                    Ok(Some(id)) => Outcome::Opened(id),
-                    Ok(None) => Outcome::Done,
-                    Err(e) => e,
-                },
+                Ok(Ok(Some(task))) => {
+                    let copy = task.copy.clone();
+                    let sent = if gone {
+                        Err(Outcome::Gone)
+                    } else {
+                        task.submit(s, dir)
+                    };
+                    match sent {
+                        Ok(Some(id)) => Outcome::Opened(id),
+                        Ok(None) => Outcome::Done,
+                        Err(e) => {
+                            let used = |copy: &Worktree| {
+                                let copies = s.stage.threads.iter().flat_map(|t| &t.worktree);
+                                copies.into_iter().any(|own| own.path == copy.path)
+                            };
+                            if let Some(copy) = copy.filter(|copy| !used(copy)) {
+                                self.remove_copy(copy)
+                            }
+                            e
+                        }
+                    }
+                }
                 Ok(Ok(None)) => Outcome::Done,
                 Ok(Err(e)) => e,
                 Err(_) => refused(mark!("The work stopped.")),
             };
+            if gone {
+                continue;
+            }
             self.remember(&phone, &id, outcome.clone());
             for guest in self.guests.iter().filter(|g| g.key == phone) {
                 guest.link.send(&Update::Result {
