@@ -6,13 +6,13 @@
 
 # Nimbeam
 
-**更轻巧。更流畅。**
+**身轻如燕 疾行如风**
 
 面向 AI 编程智能体的轻量原生工作区，支持 macOS、Windows 和 Linux。
 
 [官网](https://nimbeam.niox.lol/zh/) · [下载](https://github.com/Niox1337/nimbeam/releases) · [设置](config.md) · [参与贡献](../.github/CONTRIBUTING.md)
 
-**Alpha 阶段。** Nimbeam 仍处于早期，会有错误，也会有变动。请用 Git 管理你的代码。
+**Alpha 阶段。** Nimbeam 仍处于早期，会有错误，也会有变动。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../.github/images/dark.png">
