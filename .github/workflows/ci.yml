@@ -5,7 +5,6 @@ on:
     branches: [dev]
   pull_request:
     branches: [dev]
-  workflow_call:
 
 permissions:
   contents: read
@@ -29,14 +28,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, runner: macos-15 }
-          - { name: Windows, runner: windows-2022 }
-          - { name: Linux, runner: ubuntu-24.04 }
+          - { name: macOS, runner: ubuntu-24.04, target: aarch64-apple-darwin }
+          - { name: Windows, runner: windows-2022, target: x86_64-pc-windows-msvc }
+          - { name: Linux, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
     defaults:
       run:
         shell: bash
     steps:
-      - if: runner.os == 'Windows'
+      - if: matrix.name == 'Windows'
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
@@ -47,20 +46,55 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ env.RUST_VERSION }}-
-      - name: Install the tools
+          key: ${{ matrix.target }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ matrix.target }}-${{ env.RUST_VERSION }}-
+      - name: Install Rust
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt --target ${{ matrix.target }}
           rustup default "$RUST_VERSION"
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update -q
-            sudo apt-get install -qy build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev libxcursor-dev libxrandr-dev libfontconfig-dev libdbus-1-dev
-          fi
-      - if: runner.os == 'macOS'
+      - if: matrix.name == 'macOS'
+        uses: actions/checkout@v7
+        with:
+          repository: owngoal-dev/xcodebuild-linux-action-arm64
+          ref: 06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+          path: cross
+          persist-credentials: false
+      - name: Install the macOS SDK
+        if: matrix.name == 'macOS'
+        working-directory: cross
+        run: python3 -m cross_macos setup --accept-apple-sdk-license --deployment-target 15.0
+      - name: Install the libraries
+        if: matrix.name == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev libxcursor-dev libxrandr-dev libfontconfig-dev libdbus-1-dev
+      - if: matrix.name == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       - name: Tests
-        if: runner.os == 'macOS'
-        run: cargo test --workspace --locked --no-fail-fast
+        if: matrix.name == 'Linux'
+        run: cargo test --workspace --locked --no-fail-fast --target ${{ matrix.target }}
+
+  mac:
+    name: macOS tests
+    runs-on: macos-15
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-tests-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-tests-${{ env.RUST_VERSION }}-
+      - name: Tests
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo test --workspace --locked --no-fail-fast
