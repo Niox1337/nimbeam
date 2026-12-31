@@ -97,6 +97,8 @@ pub enum GitReply {
     Committed(String),
     Pushed,
     Merged,
+    Unchanged,
+    MergedParts(Vec<(String, bool)>),
     Joined(Merged),
     Removed(#[serde(deserialize_with = "retold")] String),
     Failed(#[serde(deserialize_with = "retold")] String),

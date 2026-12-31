@@ -159,7 +159,7 @@ pub fn rewind_work(s: &mut State, dir: &str) {
         return;
     };
     if s.stage
-        .rewind(dir, i, cut.entry, cut.restored, copy)
+        .rewind(dir, i, cut.entry, cut.restored, copy, &local_time(copy))
         .is_err()
     {
         s.notice =

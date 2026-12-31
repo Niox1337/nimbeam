@@ -319,12 +319,29 @@ impl<'a> Plan<'a> {
         let call = self.log.details.get(&e).filter(|call| has_detail(call));
         let children = self.steps.children.get(&e).cloned().unwrap_or_default();
         let open = self.open(e, false) || self.steps.detail.contains(&e);
-        let more = call.is_some() || !children.is_empty();
-        self.rows.push(Row::Step(e, depth, open, more));
+        let missing = !self.log.details.contains_key(&e)
+            && self.t.entries[e]
+                .text
+                .split_once("  ")
+                .is_some_and(|(verb, command)| {
+                    verb != "Service"
+                        && !command.is_empty()
+                        && super::steps::step_mark(verb) == "terminal"
+                });
+        let more = call.is_some() || missing || !children.is_empty();
+        let title = if self.steps.found.contains(&e) {
+            self.reply(e as u64 | HEADING)
+        } else {
+            None
+        };
+        self.rows.push(Row::Step(e, depth, open, more, title));
         for &child in children.iter().rev() {
             if open || !self.t.entries[e].child && self.steps.keep.contains(&child) {
                 self.step(child, depth + 1)
             }
+        }
+        if open && missing {
+            self.rows.push(Row::MissingOutput(e))
         }
         if open && call.is_some() {
             self.rows.push(Row::Gap(4.));
@@ -706,6 +723,7 @@ fn row_key(row: &Row, texts: &[Text<'_>], k: usize) -> (u8, u64, usize, usize) {
         Row::Step(e, ..) => (7, *e as u64, 0, 0),
         Row::Score(_) => (8, 0, 0, 0),
         Row::Resume => (9, 0, 0, 0),
+        Row::MissingOutput(e) => (10, *e as u64, 0, 0),
     }
 }
 /// What the rows of one pass are drawn from.
@@ -787,12 +805,38 @@ impl<'a> Sheet<'a, '_> {
             }
             Row::Head(e) => return (None, self.head(ui, *e).then_some(*e)),
             Row::Prompt(..) => return self.prompt(ui, pick, row),
+            Row::MissingOutput(_) => {
+                let alpha = arriving(ui);
+                ui.row()
+                    .pl(24)
+                    .h(24)
+                    .items_center()
+                    .opacity(alpha)
+                    .children(|ui| {
+                        caption(
+                            ui,
+                            look,
+                            t!("Output was not kept"),
+                            12.,
+                            Face::Regular,
+                            FAINT,
+                        );
+                    });
+            }
             Row::Restored(e) => {
                 ui.row().h(26).gap(6).items_center().children(|ui| {
                     caption(
                         ui,
                         look,
                         tr(&self.t.entries[*e].text),
+                        12.,
+                        Face::Regular,
+                        FAINT,
+                    );
+                    caption(
+                        ui,
+                        look,
+                        &local_time(self.t.entries[*e].checkpoint),
                         12.,
                         Face::Regular,
                         FAINT,

@@ -11,7 +11,12 @@ use super::{
 use crate::remote::{Call, there};
 use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, io::Read, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::Path,
+};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
@@ -53,6 +58,8 @@ pub struct Report {
     /// Where a push goes, as the remote and the full name of the reference there.
     pub push: Option<(String, String)>,
     pub staged: bool,
+    #[serde(default)]
+    pub staged_only: usize,
     pub merge_base: String,
     pub checkpoints: Vec<u64>,
     pub scope: Scope,
@@ -68,6 +75,7 @@ impl Default for Report {
             ahead: 0,
             push: None,
             staged: false,
+            staged_only: 0,
             merge_base: String::new(),
             checkpoints: Vec::new(),
             scope: Scope::Working,
@@ -362,26 +370,32 @@ impl Repository {
         report.comparison.whole = !src.original.is_empty();
         let folder = report.comparison.folder();
         root.branches(&mut report, &src.original)?;
-        report.staged = !root
-            .names(&[
-                "diff",
-                "--cached",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-renames",
-                "--ignore-submodules=dirty",
-                "--name-only",
-                "-z",
-                "--",
-                &folder,
-            ])?
-            .is_empty();
+        let staged = root.names(&[
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--ignore-submodules=dirty",
+            "--name-only",
+            "-z",
+            "--",
+            &folder,
+        ])?;
+        report.staged = !staged.is_empty();
         root.sources(src, &mut report)?;
         let mut args = diff_args(&report.comparison, true, false, &report.comparison.base);
         args.push(&folder);
         scan_report(&root.names(&args)?, &mut report)?;
         if report.comparison.target.is_empty() && !report.comparison.cached {
             root.extras(&mut report, &folder)?;
+        }
+        if report.scope == Scope::Working && report.staged {
+            let listed: HashSet<_> = report.changes.iter().map(|f| f.path.as_str()).collect();
+            report.staged_only = staged
+                .split_terminator('\0')
+                .filter(|p| !listed.contains(p))
+                .count();
         }
         Ok(report)
     }

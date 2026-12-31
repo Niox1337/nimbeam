@@ -1,18 +1,7 @@
 use crate::*;
 use nimbeam_core::LineKind;
+pub use nimbeam_core::{Comment, ReviewLine};
 use std::fmt::Write;
-#[derive(PartialEq, Eq)]
-pub struct ReviewLine {
-    pub thread: u64,
-    pub path: String,
-    pub number: u64,
-    pub removed: bool,
-    pub text: String,
-}
-pub struct Comment {
-    pub line: ReviewLine,
-    pub text: String,
-}
 pub struct NoteField {
     pub line: ReviewLine,
     pub part: usize,
@@ -35,6 +24,7 @@ pub fn keep_comment(s: &mut State) {
     };
     let text = note.field.trim();
     if !text.is_empty() {
+        s.composer.drafts.dirty = true;
         s.history.comments.push(Comment {
             line: note.line,
             text: text.into(),
@@ -87,6 +77,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
         }
         ReviewMsg::Edit(change) => {
             if let Some(note) = &mut s.review.writing {
+                s.composer.drafts.dirty = true;
                 note.field = change
             }
             return;
@@ -96,6 +87,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
             s.focus = Some(Focus::Composer)
         }
         ReviewMsg::Cancel => {
+            s.composer.drafts.dirty = true;
             s.review.writing = None;
             s.focus = Some(Focus::Composer)
         }
@@ -106,6 +98,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
                 .is_some_and(|c| c.line.thread == thread)
             {
                 s.history.comments.remove(k);
+                s.composer.drafts.dirty = true;
             }
         }
         ReviewMsg::Collect => {
@@ -173,20 +166,25 @@ impl LineNumbers {
         number
     }
 }
-impl ReviewLine {
+pub trait ReviewMatch {
+    fn quote(&self, source: &DiffText) -> bool;
+    fn matches(&self, thread: u64, path: &str, source: &DiffText) -> bool;
+}
+impl ReviewMatch for ReviewLine {
     fn quote(&self, source: &DiffText) -> bool {
         source.number() != 0
             && self.removed == (source.kind == LineKind::Removed)
             && source.raw.get(1..) == Some(self.text.as_str())
     }
-    pub fn matches(&self, thread: u64, path: &str, source: &DiffText) -> bool {
+    fn matches(&self, thread: u64, path: &str, source: &DiffText) -> bool {
         self.thread == thread
             && self.path == path
             && self.number == source.number()
             && self.quote(source)
     }
 }
-pub fn relocate(comments: &mut [Comment], thread: u64, path: &str, grid: &DiffGrid) {
+pub fn relocate(comments: &mut [Comment], thread: u64, path: &str, grid: &DiffGrid) -> bool {
+    let mut moved = false;
     for c in comments {
         if c.line.thread != thread || c.line.path != path {
             continue;
@@ -194,8 +192,11 @@ pub fn relocate(comments: &mut [Comment], thread: u64, path: &str, grid: &DiffGr
         let mut matches = grid.lines.iter().filter(|l| c.line.quote(l));
         if let Some(line) = matches.next()
             && matches.next().is_none()
+            && c.line.number != line.number()
         {
-            c.line.number = line.number()
+            c.line.number = line.number();
+            moved = true
         }
     }
+    moved
 }

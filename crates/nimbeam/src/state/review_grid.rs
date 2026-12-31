@@ -169,7 +169,8 @@ impl State {
         if self.review.scope == Scope::Working
             && let Some(thread) = self.current
         {
-            relocate(&mut self.history.comments, thread, path, &self.review.grid)
+            self.composer.drafts.dirty |=
+                relocate(&mut self.history.comments, thread, path, &self.review.grid)
         }
         self.review.grid.step = self.code_step();
         let columns = self.review.grid.columns;

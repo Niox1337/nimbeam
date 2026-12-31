@@ -141,7 +141,7 @@ impl State {
             self.notice.clear()
         }
         let switching = matches!(msg, New | Open(_) | Settings(_));
-        if switching || matches!(msg, Changes) {
+        if switching || matches!(msg, Changes | Inspect(super::Inspect::Repository(_))) {
             keep_comment(self)
         }
         if matches!(msg, New | Open(_)) {
@@ -478,12 +478,12 @@ impl State {
             } => decide(self, file, hunk, &id, reject),
             UndoReject => {
                 if self.can_apply()
-                    && let Some(text) = &self.review.undo
+                    && let Some(patch) = self.undo_reject()
                     && let Some(thread) = self.current
                 {
                     self.review.pending = Some(Patch {
                         repo: self.review.repo.clone(),
-                        text: text.clone(),
+                        text: patch.text.clone(),
                         reverse: false,
                         thread,
                     })

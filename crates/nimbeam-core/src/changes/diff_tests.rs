@@ -140,6 +140,11 @@ fn reject_and_undo_one_hunk_leave_the_index_other_hunks_and_other_files_alone() 
     let patch = file.patch(&file.hunks[1]);
     repo.apply(&patch, true)?;
     assert_eq!(fs::read_to_string(&path)?, format!("changed{gap}last"));
+    let first = file.patch(&file.hunks[0]);
+    repo.apply(&first, true)?;
+    let hidden = repo.list_changes(&Sources::default())?;
+    assert!(hidden.changes.is_empty() && hidden.staged_only == 1);
+    repo.apply(&first, false)?;
     assert_eq!(fs::read(format!("{dir}/.git/index"))?, index);
     assert_eq!(fs::read_to_string(format!("{dir}/other"))?, "keep");
     repo.apply(&patch, false)?;

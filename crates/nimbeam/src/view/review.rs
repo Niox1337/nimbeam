@@ -14,15 +14,45 @@ use cpui::Ui;
 use nimbeam_core::{Change, Comparison, LineKind, Scope, load_change};
 use nimbeam_locale::{t, tr};
 
+/// Toolbar, staged notice, top padding, one file and the commit bar.
+pub(super) fn review_height(s: &State) -> f32 {
+    let notice = if s.review.report.staged_only > 0 {
+        26.
+    } else {
+        0.
+    };
+    38. + notice + 12. + FILE_STEP + 44.
+}
+
 /// Draws the changed files view and diff viewer for the active thread.
 pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut DiffPick) {
-    let mut surface = ui.column().fill();
+    let mut surface = ui.column().fill().min_h(review_height(s));
     if let Some(paper) = picture_paper(s, look) {
         surface = surface.bg(paper);
     }
     surface.children(|ui| {
         let copy_all = review_scope(ui, s, i, look);
         let alpha = arriving(ui);
+        let staged = s.review.report.staged_only;
+        if staged > 0 {
+            let label = if staged == 1 {
+                t!("1 file still staged").to_owned()
+            } else {
+                t!("{n} files still staged", n = staged)
+            };
+            ui.row()
+                .w_fill()
+                .pl(16)
+                .h(26)
+                .opacity(alpha)
+                .children(|ui| {
+                    let r = menu_item(ui, look, false, 8.).h(26).children(|ui| {
+                        caption(ui, look, &label, 13., Face::Regular, SOFT);
+                        action(ui, &label, false, 26.)
+                    });
+                    on(s, r, || Msg::Inspect(Inspect::Scope(Scope::Staged)))
+                });
+        }
         pick.begin(ui, s);
         let (_, area) = ui
             .scroll()
@@ -53,7 +83,9 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut 
                             );
                         }
                     } else if report.changes.is_empty() {
-                        ink(ui, look, t!("No changes"), 13., Face::Regular, FAINT, false);
+                        if staged == 0 {
+                            ink(ui, look, t!("No changes"), 13., Face::Regular, FAINT, false);
+                        }
                     } else {
                         visible_files(ui, s, i, look, pick);
                     }

@@ -173,6 +173,7 @@ pub fn panel(
     terminals: &mut Terminals,
     conversation: u64,
     above: f32,
+    review: Option<f32>,
 ) -> TerminalAction {
     let mut action = TerminalAction::default();
     let open = terminals.is_open(conversation);
@@ -196,8 +197,12 @@ pub fn panel(
     }
 
     let (_, win_h) = ui.window_size();
-    let max_h = (win_h - above - look.spacing(72.)).max(MIN_HEIGHT);
-    let panel_h = pixel(ui, terminals.height().clamp(MIN_HEIGHT, max_h));
+    let max_h = match review {
+        Some(height) => (win_h - above - height).max(0.),
+        None => (win_h - above - look.spacing(72.)).max(MIN_HEIGHT),
+    };
+    let min_h = MIN_HEIGHT.min(max_h);
+    let panel_h = pixel(ui, terminals.height().clamp(min_h, max_h));
     // Only the visible height takes space above the bottom edge of the sheet.
     let hidden = pixel(ui, panel_h * (1. - shown));
 
@@ -239,8 +244,7 @@ pub fn panel(
             if resize.dragging {
                 if ui.input().down {
                     if let Some((_, py)) = ui.pointer() {
-                        let next_h =
-                            (resize.start_h + (resize.start_y - py)).clamp(MIN_HEIGHT, max_h);
+                        let next_h = (resize.start_h + (resize.start_y - py)).clamp(min_h, max_h);
                         terminals.set_height(next_h);
                     }
                 } else {

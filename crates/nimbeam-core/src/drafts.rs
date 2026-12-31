@@ -12,6 +12,41 @@ pub struct SavedPrompt {
     pub setup: Option<Setup>,
     pub own: bool,
     pub revision: Option<Revision>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<Comment>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub commits: std::collections::BTreeMap<String, CommitDraft>,
+}
+
+impl SavedPrompt {
+    pub fn is_empty(&self) -> bool {
+        self.prompt.text.is_empty()
+            && self.prompt.files.is_empty()
+            && self.revision.is_none()
+            && self.comments.is_empty()
+            && self.commits.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CommitDraft {
+    pub message: String,
+    pub excluded: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewLine {
+    pub thread: u64,
+    pub path: String,
+    pub number: u64,
+    pub removed: bool,
+    pub text: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Comment {
+    pub line: ReviewLine,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]

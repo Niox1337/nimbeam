@@ -13,7 +13,6 @@ pub enum GitMsg {
     Own,
     Include(String),
     Message(String),
-    Draft,
     Commit,
     Push,
     Merge,
@@ -194,6 +193,7 @@ pub fn git_update(s: &mut State, action: GitMsg) {
     }
     if let GitMsg::Message(change) = action {
         s.review.message = change;
+        s.composer.drafts.dirty = true;
         return;
     }
     let report = &s.review.report;
@@ -203,14 +203,15 @@ pub fn git_update(s: &mut State, action: GitMsg) {
     let t = &s.stage.threads[i];
     match action {
         GitMsg::Own | GitMsg::Message(_) | GitMsg::Trust => return,
-        GitMsg::Draft => s.review.message = headline(&t.title, 72),
         GitMsg::Include(path) => {
+            s.composer.drafts.dirty = true;
             let path = s.listed_path(&path);
             if s.review.excluded.contains(&path) {
                 s.review.excluded.retain(|p| *p != path)
             } else {
                 s.review.excluded.push(path)
             }
+            return;
         }
         GitMsg::Commit => {
             if !s.can_apply() {
@@ -465,14 +466,14 @@ fn patched(s: &mut State, ok: bool) {
             t!("Could not undo the rejection.")
         }
         .into()
+    } else {
+        s.history
+            .rejected
+            .retain(|old| old.thread != p.thread || old.repo != p.repo);
+        if p.reverse {
+            s.history.rejected.push(p)
+        }
     }
-    if !s.review.open || s.current != Some(p.thread) || s.review.repo != p.repo {
-        return;
-    }
-    if ok {
-        s.review.undo = p.reverse.then_some(p.text)
-    }
-    s.review.wanted = true
 }
 /// Adds a fork in the copy that was created for it. It opens if the user has stayed.
 fn place_fork(s: &mut State, mut t: Thread, open: Option<u64>, mut copy: Worktree) {
@@ -603,14 +604,48 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
             }
         }
         GitReply::Committed(message) => {
-            if here {
+            let Some(id) = s.git.thread else { return };
+            let repo = &s.git.repo;
+            s.history
+                .rejected
+                .retain(|p| p.thread != id || p.repo != *repo);
+            let drafts = &mut s.composer.drafts;
+            drafts.dirty = true;
+            if s.current == Some(id) && s.review.repo == *repo {
                 if s.review.message.trim() == message {
                     s.review.message.clear()
                 }
-                s.review.undo = None
+                s.review.excluded.clear()
+            } else {
+                let keep = |name: &String, draft: &mut nimbeam_core::CommitDraft| {
+                    if name != repo {
+                        return true;
+                    }
+                    draft.excluded.clear();
+                    !draft.message.is_empty() && draft.message.trim() != message
+                };
+                if s.current == Some(id) {
+                    s.review.commits.retain(keep)
+                } else {
+                    drafts.edit(id, |d| d.commits.retain(keep))
+                }
             }
         }
         GitReply::Merged => s.notice = t!("Merged into the original branch.").into(),
+        GitReply::Unchanged => s.notice = t!("Nothing new to merge.").into(),
+        GitReply::MergedParts(results) => {
+            s.notice = results
+                .into_iter()
+                .map(|(name, merged)| {
+                    if merged {
+                        t!("{name} merged", name)
+                    } else {
+                        t!("{name} has nothing new", name)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" · ")
+        }
         GitReply::Removed(warning) => {
             s.notice = warning;
             if let Some(id) = s.git.thread
@@ -618,17 +653,21 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                 && let Some(copy) = s.stage.threads[i].worktree.take()
             {
                 s.stage.threads[i].folder = copy.origin.clone();
+                s.history.rejected.retain(|p| p.thread != id);
+                s.composer.drafts.dirty = true;
                 if s.current == Some(id) {
-                    s.setup.folder = copy.origin
-                }
-                s.stage.saves.push(id);
-                if here {
+                    keep_comment(s);
+                    s.setup.folder = copy.origin;
                     s.review = Review {
-                        open: true,
-                        wanted: true,
+                        open: here,
+                        wanted: here,
+                        scanning: s.review.scanning,
                         ..Review::default()
                     }
+                } else {
+                    s.composer.drafts.edit(id, |d| d.commits.clear())
                 }
+                s.stage.saves.push(id);
             }
         }
         GitReply::Failed(message) => {

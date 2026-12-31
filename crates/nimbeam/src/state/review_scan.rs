@@ -62,7 +62,11 @@ pub fn list_folder(
         }
     }
     let mut parts = list_parts(folder, |name| sources(&below(folder, name)))?;
-    let count = |report: &Result<Report, GitError>| report.as_ref().map_or(0, |r| r.changes.len());
+    let count = |report: &Result<Report, GitError>| {
+        report
+            .as_ref()
+            .map_or(0, |r| r.changes.len() + r.staged_only)
+    };
     let repos: Vec<_> = parts
         .iter()
         .map(|(name, r)| (name.clone(), count(r)))
@@ -205,10 +209,11 @@ pub fn scanned(s: &mut State, result: ReviewResult) {
         ReviewResult::List(listed, seen) => {
             r.seen = seen;
             if r.repo != listed.repo {
-                r.undo = None;
-                r.marking.clear()
+                keep_comment(s);
+                s.review.change_repo(listed.repo);
+                s.review.marking.clear()
             }
-            (r.repo, r.repos) = (listed.repo, listed.repos);
+            s.review.repos = listed.repos;
             s.show_report(listed.report)
         }
         ReviewResult::Mark(k, change) => s.file_marked(k, &change),

@@ -75,7 +75,7 @@ impl App for TermApp {
             ui.row().w_fill().h(Sizing::FILL).children(|ui| {
                 ui.text("Conversation");
             });
-            let act = panel(ui, &self.look, &mut self.terminals, self.conv, 140.);
+            let act = panel(ui, &self.look, &mut self.terminals, self.conv, 140., None);
             if act.open_url.is_some() || act.open_file.is_some() {
                 self.action = act;
             }

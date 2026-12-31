@@ -818,7 +818,6 @@ impl Work {
         s.keys.input.fill(0);
         s.stage.usage.deepseek.environment.fill(0);
         self.models = None;
-        keep_drafts(s, &self.dir, now_ns(), true);
         self.remotes.save(s);
         self.login = None;
         self.probes.clear();
@@ -844,6 +843,7 @@ impl Work {
         if s.cue.created.is_some() {
             cue_work(s, &self.dir);
         }
+        keep_drafts(s, &self.dir, now_ns(), true);
         hang_up_all();
         s.stage.saves.extend(&s.unsaved);
         keep(s, &self.dir);

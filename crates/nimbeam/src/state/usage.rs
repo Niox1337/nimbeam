@@ -165,6 +165,13 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
     s.meters.open = None;
     s.focus(Focus::Composer)
 }
+pub fn local_time(ms: u64) -> String {
+    civil(ms, true)
+        .or_else(|| civil(ms, false))
+        .map_or_else(String::new, |t| {
+            format!("{:02}:{:02}:{:02}", t.tm_hour, t.tm_min, t.tm_sec)
+        })
+}
 pub fn local_date(ms: u64) -> String {
     let Some(t) = civil(ms, true).or_else(|| civil(ms, false)) else {
         return String::new();

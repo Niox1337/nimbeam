@@ -197,6 +197,12 @@ impl Repository {
         if check {
             return Ok(GitReply::Merged);
         }
+        if origin
+            .git
+            .is_ancestor(Path::new(&origin.cwd), &tip, &copy.base)
+        {
+            return Ok(GitReply::Unchanged);
+        }
         if let Err(e) = origin.run(
             &[
                 "-c",

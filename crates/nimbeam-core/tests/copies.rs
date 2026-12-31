@@ -608,10 +608,14 @@ fn a_folder_of_repositories_is_restored_copied_and_merged_as_one() {
     git(&web, &["reset", "-q", "--hard", "HEAD~1"]);
     assert!(matches!(
         ask(GitWork::Merge(copy.clone())),
-        GitReply::Merged
+        GitReply::MergedParts(parts) if parts == [("api".into(), true), ("libs/web".into(), true)]
     ));
     assert_eq!(read(&web, "new.txt"), "web\n");
 
+    assert!(matches!(
+        ask(GitWork::Merge(copy.clone())),
+        GitReply::MergedParts(parts) if parts == [("api".into(), false), ("libs/web".into(), false)]
+    ));
     write(&copy.path, "todo.txt", "keep");
     assert!(matches!(
         ask(GitWork::Remove(copy.clone())),

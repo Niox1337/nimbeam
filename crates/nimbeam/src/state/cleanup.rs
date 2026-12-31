@@ -61,7 +61,15 @@ pub fn clean_up(
             Err(_) => {}
             Ok(found) => {
                 for (id, folder) in &found.deleted {
-                    s.history.forget(*id, folder)
+                    s.history.forget(*id, folder);
+                    if s.composer
+                        .drafts
+                        .saved
+                        .iter()
+                        .any(|d| d.thread == Some(*id))
+                    {
+                        forget_draft(s, dir, *id)
+                    }
                 }
                 s.cleanup.old = found.old;
                 if s.in_settings && s.page.work.is_none() {

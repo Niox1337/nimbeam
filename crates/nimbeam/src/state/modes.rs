@@ -88,16 +88,14 @@ pub fn plan_results(s: &mut State) {
                     s.composer.files = prompt.files
                 }
             }
-        } else if error.is_empty() {
-            s.composer
-                .drafts
-                .saved
-                .retain(|d| d.thread != Some(id) || d.prompt != prompt)
-        } else if !s.composer.drafts.saved.iter().any(|d| d.thread == Some(id)) {
-            s.composer.drafts.saved.push(SavedPrompt {
-                thread: Some(id),
-                prompt,
-                ..Default::default()
+        } else {
+            s.composer.drafts.edit(id, |d| {
+                if error.is_empty() && d.prompt == prompt {
+                    d.prompt = Prompt::default()
+                } else if !error.is_empty() && d.prompt.text.is_empty() && d.prompt.files.is_empty()
+                {
+                    d.prompt = prompt
+                }
             })
         }
         s.composer.drafts.dirty = true

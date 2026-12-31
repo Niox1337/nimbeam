@@ -367,15 +367,21 @@ pub fn field_row(
                 .bg(look.color(MIST))
                 .focus_within(|st| st.ring(1, look.color(ACCENT)))
                 .children(|ui| {
-                    ui.with_theme(theme, |ui| {
+                    let r = ui.with_theme(theme, |ui| {
                         ui.text_input(field)
                             .w_fill()
                             .h(28)
                             .unframed()
                             .placeholder(hint)
                             .aria_label(label)
-                            .submitted()
-                    })
+                            .response()
+                    });
+                    if ui.local("opened", || true) {
+                        ui.focus(&r);
+                        ui.select_text(&r, 0..field.len())
+                    }
+                    ui.local_mut("opened", || true, |new| *new = false);
+                    r.submitted()
                 });
             valid
                 && apply

@@ -342,6 +342,8 @@ fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
     sheet(ui, s, scene, |ui, s, scene| conversation(ui, s, i, scene))
 }
 
+pub(super) const ABOVE_DOCK: f32 = BAR_H + SHEET_GAP + 2. + 30.;
+
 fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     let changes = slide(ui, "changes", s.review.open);
     let distance = f32::from(s.review.open) - changes;
@@ -387,7 +389,21 @@ fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         }
     });
     // The top bar, the edges of the sheet, the status line and the prompt box stay in view.
-    let above = BAR_H + SHEET_GAP + 2. + 30. + dock(ui, s, scene);
+    let fixed = ABOVE_DOCK
+        + if s.review.open {
+            super::review::review_height(s)
+        } else {
+            let look = &scene.look;
+            let line =
+                look.line_height(ui.font_system(), look.font(look.size, Face::Regular, true));
+            let find = if s.reading.search.open {
+                find_height(look)
+            } else {
+                0.
+            };
+            12. + 2. * line + find
+        };
+    let above = ABOVE_DOCK + dock(ui, s, scene, fixed);
     shell(ui, s, i, scene, above)
 }
 
@@ -402,7 +418,8 @@ fn shell(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene, above: f32
         terminals.open(id, thread.folder.as_str().into())
     }
     terminals.take_focus |= s.focus == Some(Focus::Menu("terminal"));
-    let action = super::terminal::panel(ui, &scene.look, terminals, id, above);
+    let reserve = s.review.open.then(|| super::review::review_height(s));
+    let action = super::terminal::panel(ui, &scene.look, terminals, id, above, reserve);
     if s.terminals.contains(&id) && !terminals.is_open(id) {
         s.terminals.remove(&id);
         s.focus(Focus::Composer);
@@ -505,7 +522,7 @@ fn header(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
             folder_menu(ui, s, look, t.home(), r.rect())
         }
         command_button(ui, s, look, i);
-        if s.can_apply() && s.review.undo.is_some() {
+        if s.can_apply() && s.undo_reject().is_some() {
             let r = icon_button(ui, look, "arrow.counterclockwise", t!("Undo reject"));
             on(s, r, || Msg::UndoReject)
         }

@@ -154,6 +154,7 @@ impl Stage {
         end: usize,
         restored: bool,
         copy: u64,
+        time: &str,
     ) -> io::Result<()> {
         let t = self
             .threads
@@ -166,7 +167,8 @@ impl Stage {
                         .is_some_and(|e| e.kind == EntryKind::Prompt)
             })
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let title = t!("Before rewind: {title}", title = t.title);
+        let prompt = headline(&t.entries[end].text, 48);
+        let title = t!("Before rewind {time} · {prompt}", time, prompt);
         let mut full = t.branch(copy, title, t.setup(), t.entries.len());
         full.sessions.clone_from(&t.sessions);
         full.seen.clone_from(&t.seen);

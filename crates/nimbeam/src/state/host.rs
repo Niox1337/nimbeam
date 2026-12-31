@@ -631,12 +631,8 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
     if !next.has_prompt() {
         return;
     }
-    if thread.is_some() && s.current != thread {
-        s.composer.drafts.saved.push(SavedPrompt {
-            thread,
-            prompt: next.prompt(),
-            ..Default::default()
-        })
+    if let Some(id) = thread.filter(|_| s.current != thread) {
+        s.composer.drafts.edit(id, |d| d.prompt = next.prompt())
     } else {
         next.drafts = take(&mut s.composer.drafts);
         s.composer = next;

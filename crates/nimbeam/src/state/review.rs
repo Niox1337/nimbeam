@@ -1,7 +1,8 @@
 use crate::*;
-use nimbeam_core::{Change, Report, Scope};
+use nimbeam_core::{Change, CommitDraft, Report, Scope};
 use nimbeam_locale::t;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::mem::take;
 pub struct Review {
     pub open: bool,
     pub scope: Scope,
@@ -35,7 +36,7 @@ pub struct Review {
     pub resume: bool,
     pub message: String,
     pub open_file: Option<String>,
-    pub undo: Option<String>,
+    pub commits: BTreeMap<String, CommitDraft>,
     pub pending: Option<Patch>,
     pub applying: Option<Patch>,
 }
@@ -79,7 +80,7 @@ impl Default for Review {
             resume: false,
             message: String::new(),
             open_file: None,
-            undo: None,
+            commits: BTreeMap::new(),
             pending: None,
             applying: None,
         }
@@ -99,15 +100,34 @@ impl Review {
             self.grid = DiffGrid::default();
             self.selected = None;
             self.load = None;
-            self.undo = None;
             self.pending = None
         }
     }
     pub fn close(&mut self) {
         *self = Self {
+            repo: take(&mut self.repo),
+            message: take(&mut self.message),
+            excluded: take(&mut self.excluded),
+            commits: take(&mut self.commits),
             scanning: self.scanning,
             applying: self.applying.take(),
             ..Self::default()
+        }
+    }
+    pub fn change_repo(&mut self, name: String) {
+        if !self.message.is_empty() || !self.excluded.is_empty() {
+            self.commits.insert(
+                take(&mut self.repo),
+                CommitDraft {
+                    message: take(&mut self.message),
+                    excluded: take(&mut self.excluded),
+                },
+            );
+        }
+        self.repo = name;
+        if let Some(draft) = self.commits.remove(&self.repo) {
+            self.message = draft.message;
+            self.excluded = draft.excluded
         }
     }
     pub fn select_file(&mut self, index: Option<usize>) {
@@ -257,6 +277,13 @@ impl State {
         }
         self.stage.saves.push(t.id)
     }
+    pub fn undo_reject(&self) -> Option<&Patch> {
+        let id = self.current?;
+        self.history
+            .rejected
+            .iter()
+            .find(|p| p.thread == id && p.repo == self.review.repo)
+    }
     pub fn can_apply(&self) -> bool {
         !self.review.ignore && self.git_ready()
     }
@@ -365,8 +392,7 @@ pub fn inspect(s: &mut State, action: Inspect) {
             return;
         }
         Inspect::Repository(name) => {
-            r.repo = name;
-            r.undo = None;
+            r.change_repo(name);
             r.resume = true
         }
         Inspect::Scope(scope) => r.scope = scope,

@@ -199,3 +199,54 @@ fn a_folder_of_repositories_shows_the_one_with_changes_and_forgets_marks_of_chan
     assert!(s.review.repo == "api" && s.review.report.changes.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_late_commit_preserves_other_review_drafts_and_pending_comments() -> Result {
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    let mut s = sample();
+    let choose = |s: &mut State, repo: &str| {
+        s.review.open = true;
+        s.update(Msg::Inspect(Inspect::Repository(repo.into())));
+        s.show_report(Report::default())
+    };
+    choose(&mut s, "api");
+    s.update(Msg::Git(GitMsg::Message("First".into())));
+    choose(&mut s, "web");
+    assert!(s.review.message.is_empty());
+    s.update(Msg::Git(GitMsg::Message("Second".into())));
+    s.update(Msg::Git(GitMsg::Include("README".into())));
+    s.review.writing = Some(NoteField {
+        line: ReviewLine {
+            thread: 7,
+            path: "web/README".into(),
+            number: 4,
+            removed: true,
+            text: "old".into(),
+        },
+        part: 0,
+        field: "Keep this".into(),
+    });
+    s.update(Msg::New);
+    s.git.thread = Some(7);
+    s.git.repo = "api".into();
+    git_finished(&mut s, GitReply::Committed("First".into()));
+    keep_drafts(&mut s, dir, 0, true);
+    let mut next = State::default();
+    next.stage.restore(s.stage.threads.remove(0));
+    read_drafts(&mut next, dir);
+    next.update(Msg::Open(7));
+    choose(&mut next, "api");
+    assert!(next.review.message.is_empty() && next.included("README"));
+    choose(&mut next, "web");
+    assert_eq!(next.review.message, "Second");
+    assert!(!next.included("README"));
+    next.update(Msg::Review(ReviewMsg::Collect));
+    assert_eq!(
+        next.composer.text(),
+        "web/README:4 (removed)\n> old\nKeep this"
+    );
+    keep_drafts(&mut next, dir, 0, true);
+    assert!(load_drafts(dir)?[0].comments.is_empty());
+    Ok(())
+}

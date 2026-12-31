@@ -215,6 +215,18 @@ fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) -> bo
                 s.send(Msg::Dismiss);
             }
         }
+        if s.review.repos.len() > 1 {
+            ui.row().w_fill().px(8).h(26).items_center().children(|ui| {
+                caption(
+                    ui,
+                    look,
+                    t!("Files outside repositories are not listed"),
+                    12.,
+                    Face::Regular,
+                    FAINT,
+                );
+            });
+        }
     });
     copy
 }
@@ -286,6 +298,21 @@ pub fn own_copy(ui: &mut Ui<'_>, s: &State, look: &Look) {
     });
 }
 
+fn commit_text(s: &State, t: &Thread) -> Option<String> {
+    let files = &s.review.report.changes;
+    let mut included = files.iter().filter(|f| s.included(&f.path));
+    let count = included.clone().count();
+    if count == files.len() {
+        return Some(headline(&t.title, 72));
+    }
+    let first = folder_name(&included.next()?.path);
+    Some(match count {
+        1 => format!("Update {first}"),
+        2 => format!("Update {first} and {}", folder_name(&included.next()?.path)),
+        _ => format!("Update {first} and {} more", count - 1),
+    })
+}
+
 /// Draws the commit message field and repository action buttons.
 pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let report = &s.review.report;
@@ -312,15 +339,24 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 .border(1, look.color(LINE))
                 .focus_within(|st| st.ring(1, look.color(ACCENT)))
                 .children(|ui| {
-                    field(ui, look, t!("Commit message"), &s.review.message, |text| {
-                        s.send(Msg::Git(GitMsg::Message(text)))
-                    })
+                    ui.key(
+                        (s.current, &s.stage.threads[i].folder, &s.review.repo),
+                        |ui| {
+                            field(ui, look, t!("Commit message"), &s.review.message, |text| {
+                                s.send(Msg::Git(GitMsg::Message(text)))
+                            })
+                        },
+                    )
                 });
             if r.focused() && pressed(ui, s, "field_confirm") && ready {
                 s.send(Msg::Git(GitMsg::Commit));
             }
-            let r = icon_button(ui, look, "wand.and.stars", t!("Draft from title"));
-            on(s, r, || Msg::Git(GitMsg::Draft));
+            if icon_button(ui, look, "wand.and.stars", t!("Draft from title")).clicked()
+                && let Some(text) = commit_text(s, &s.stage.threads[i])
+            {
+                ui.replace_text(&r, 0..s.review.message.len(), &text);
+                ui.focus(&r)
+            }
             let commit = ui
                 .row()
                 .size(68, 28)
@@ -387,8 +423,13 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 hint_label(ui, look, &r, &label, "");
                 on(s, r, || Msg::Git(GitMsg::Push));
             }
-            if s.stage.threads[i].worktree.is_some() {
-                let r = icon_button(ui, look, "arrow.triangle.merge", t!("Merge into origin"));
+            if let Some(copy) = &s.stage.threads[i].worktree {
+                let label = if copy.repos.len() > 1 {
+                    t!("Merge all repositories into origin")
+                } else {
+                    t!("Merge into origin")
+                };
+                let r = icon_button(ui, look, "arrow.triangle.merge", label);
                 on(s, r, || Msg::Git(GitMsg::Merge));
                 let r = icon_button(ui, look, "trash", t!("Remove copy"));
                 on(s, r, || Msg::Git(GitMsg::Remove));

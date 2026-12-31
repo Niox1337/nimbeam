@@ -19,6 +19,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub struct PromptField {
     field: Option<Response>,
+    fixed_height: f32,
     selection: Range<usize>,
 }
 
@@ -63,11 +64,13 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) -> f32 {
         tray.children(|ui| {
             let card = prompt_card(ui, look);
             let card = card.children_with_response(|ui| {
-                super::side::side_notes(ui, s, look);
+                let field = prompt.field.map_or(0., |r| r.rect().h);
+                side = super::side::side_notes(ui, s, look, room - field);
                 super::pull::pull_news(ui, s, look);
                 pending_prompts(ui, s, look);
                 attachments(ui, s, look);
-                prompt_field(ui, s, look, prompt);
+                let room = room - side.min(super::side::SIDE_BUTTONS);
+                ui.key("prompt", |ui| prompt_field(ui, s, look, prompt, room));
                 ui.row()
                     .w_fill()
                     .h(28)
@@ -110,7 +113,7 @@ fn place(ui: &mut Ui<'_>, s: &State, look: &Look) {
     })
 }
 
-fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptField) {
+fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptField, room: f32) {
     let mut messages = vec![];
     if last.field.is_some_and(|r| r.focused()) && ui.input().preedit.is_empty() {
         for key in ui.input().shortcuts.clone() {

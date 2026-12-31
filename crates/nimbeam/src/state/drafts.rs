@@ -11,6 +11,25 @@ pub struct Drafts {
     /// Writes the drafts and tells whether that worked.
     pub writing: Option<JoinHandle<bool>>,
 }
+impl Drafts {
+    /// Updates the draft of a thread that is not open.
+    pub(super) fn edit(&mut self, id: u64, change: impl FnOnce(&mut SavedPrompt)) {
+        let thread = Some(id);
+        let k = self.saved.iter().position(|d| d.thread == thread);
+        let k = k.unwrap_or_else(|| {
+            self.saved.push(SavedPrompt {
+                thread,
+                ..Default::default()
+            });
+            self.saved.len() - 1
+        });
+        change(&mut self.saved[k]);
+        if self.saved[k].is_empty() {
+            self.saved.remove(k);
+        }
+        self.dirty = true
+    }
+}
 impl Composer {
     pub fn prompt(&self) -> Prompt {
         Prompt {
@@ -35,15 +54,35 @@ impl State {
             .any(|d| d.thread.is_none() && d.folder == folder)
     }
     fn park(&mut self) {
-        if !self.composer.has_prompt() && self.sending.revision.is_none() {
-            return;
-        }
         let mut saved = SavedPrompt {
             thread: self.current,
             prompt: self.composer.prompt(),
             revision: self.sending.revision.clone(),
+            comments: self.history.comments.clone(),
+            commits: self.review.commits.clone(),
             ..Default::default()
         };
+        if let Some(note) = &self.review.writing
+            && !note.field.trim().is_empty()
+        {
+            saved.comments.push(Comment {
+                line: note.line.clone(),
+                text: note.field.trim().into(),
+            })
+        }
+        let r = &self.review;
+        if !r.message.is_empty() || !r.excluded.is_empty() {
+            saved.commits.insert(
+                r.repo.clone(),
+                CommitDraft {
+                    message: r.message.clone(),
+                    excluded: r.excluded.clone(),
+                },
+            );
+        }
+        if saved.is_empty() {
+            return;
+        }
         if self.current.is_none() {
             saved.folder = self.setup.folder.clone();
             saved.setup = Some(self.setup.clone());
@@ -53,6 +92,12 @@ impl State {
     }
     fn recall(&mut self, thread: Option<u64>) {
         self.composer.clear();
+        self.review.message.clear();
+        self.review.excluded.clear();
+        self.review.repo.clear();
+        self.review.commits.clear();
+        self.review.writing = None;
+        self.history.comments.clear();
         self.git.own = false;
         self.sending.revision = None;
         let drafts = &mut self.composer.drafts.saved;
@@ -76,6 +121,9 @@ impl State {
             self.keep_own_account();
             self.take_only_agent()
         }
+        self.history.comments = saved.comments;
+        self.review.commits = saved.commits;
+        self.review.change_repo(String::new());
         self.sending.revision = saved.revision;
         self.composer.show(saved.prompt.text);
         self.composer.files = saved.prompt.files

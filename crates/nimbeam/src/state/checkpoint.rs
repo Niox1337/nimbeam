@@ -24,7 +24,9 @@ pub struct History {
     pub first: usize,
     pub preview: Option<Preview>,
     pub restoring: String,
+    pub restore_count: u64,
     pub comments: Vec<Comment>,
+    pub rejected: Vec<Patch>,
     /// The prompt whose rewind menu is open.
     pub menu: Option<usize>,
     pub cut: Option<Cut>,
@@ -33,6 +35,7 @@ pub struct History {
 }
 impl History {
     pub fn forget(&mut self, thread: u64, folder: &str) {
+        self.rejected.retain(|p| p.thread != thread);
         self.comments.retain(|c| c.line.thread != thread);
         self.discard.push_back((thread, folder.into()))
     }
@@ -261,6 +264,7 @@ pub fn confirm_restore(s: &mut State, i: usize) {
     if let Some(preview) = s.history.preview.take() {
         s.focus = Some(Focus::Menu("cancel"));
         s.history.restoring = t.folder.clone();
+        s.history.restore_count = preview.count;
         s.git.pending = Some(GitWork::Restore {
             preview,
             undo: s.now_ms,
@@ -278,7 +282,12 @@ pub fn restored(s: &mut State, undo: u64, error: String) {
     let Some(i) = s.stage.find(id) else { return };
     let t = &mut s.stage.threads[i];
     let (kind, text) = if error.is_empty() {
-        (EntryKind::Step, mark!("Files restored").into())
+        let label = match std::mem::take(&mut s.history.restore_count) {
+            0 => mark!("Files restored").into(),
+            1 => t!("Restored 1 file").to_owned(),
+            n => t!("Restored {n} files", n),
+        };
+        (EntryKind::Step, label)
     } else {
         (EntryKind::Fault, error)
     };
@@ -287,9 +296,9 @@ pub fn restored(s: &mut State, undo: u64, error: String) {
         e.checkpoint = undo
     }
     s.stage.saves.push(id);
+    s.history.rejected.retain(|p| p.thread != id);
     if s.current == Some(id) {
-        s.to_end = true;
-        s.review.undo = None
+        s.to_end = true
     }
 }
 pub fn prune_next(s: &mut State, requests: &Sender<GitRequest>, path: Option<&str>, now: u64) {
