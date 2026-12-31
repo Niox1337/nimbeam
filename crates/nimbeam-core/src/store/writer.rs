@@ -117,9 +117,11 @@ fn write_waiting() {
     w.running = false
 }
 
-/// Whether a save of this thread has not ended.
+/// Whether a save of this thread has not ended, or failed and its result was not taken yet.
 pub fn saving(dir: &str, id: u64) -> bool {
-    writer().pending(dir, Some(id))
+    let w = writer();
+    let failed = |(key, saved): &(Key, Saved)| key.0 == dir && key.1 == id && !saved.ok;
+    w.pending(dir, Some(id)) || w.ended.iter().any(failed)
 }
 
 /// Waits for the saves of one thread or of all.
@@ -209,6 +211,12 @@ mod tests {
         })?;
         finish_saves(dir, None);
         assert_eq!(load(dir)[0].title, "Three");
+
+        let file = &format!("{}/file", temp.0);
+        std::fs::write(file, "")?;
+        save_later(file, &t, true);
+        finish_saves(file, None);
+        assert!(saving(file, 7) && !take_saved(file)[0].ok && !saving(file, 7));
 
         save_later(dir, &named("Last"), false);
         archive(dir, 7)?;
