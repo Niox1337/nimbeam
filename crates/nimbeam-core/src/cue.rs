@@ -36,6 +36,26 @@ pub struct Cue {
     pub title: String,
     #[serde(default)]
     pub fault: Option<u64>,
+    /// Set for a repeated cue that only runs in a free thread whose files have changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip: Option<Skip>,
+}
+
+/// What a cue knows of its last run.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+pub struct Skip {
+    /// The entry with its prompt.
+    pub entry: Option<usize>,
+    /// The state of the files when it began.
+    pub files: String,
+    /// Why the cue has not run since then, if it was due.
+    pub last: Option<Skipped>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Skipped {
+    Busy,
+    Unchanged,
 }
 
 pub const DAY_MS: u64 = 86400000;

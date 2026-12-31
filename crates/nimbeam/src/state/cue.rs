@@ -3,6 +3,7 @@ pub enum CueMsg {
     Open,
     Edit(String),
     Repeat(Repetition),
+    Skip,
     Choose(CueChoice),
     Resume(u64),
     Item {
@@ -22,12 +23,30 @@ pub struct CueState {
     pub open: bool,
     pub field: String,
     pub repeat: Repetition,
+    /// Whether a new repeated cue is skipped when it is of no use.
+    pub skip: bool,
+    /// The cues that wait for the state of their files, by thread, cue and the time they are due.
+    /// Each has the time at which it was asked for.
+    pub checks: HashMap<CueKey, (u64, CueCheck)>,
     pub pending: Option<CueMsg>,
     pub due_ns: u64,
     pub local: u64,
     pub reset: Option<u64>,
     pub labels: HashMap<u64, String>,
     pub created: Option<(Cue, Worktree)>,
+    /// A cue whose files have been copied to its host, with the thread it is for.
+    pub copied: Option<(Option<u64>, Cue)>,
+    /// Threads that met a usage limit and wait for a reading of the usage, each with the account
+    /// and the entry of the fault.
+    pub limited: Vec<(u64, Member, Option<usize>)>,
+}
+pub type CueKey = (u64, u64, u64);
+#[derive(Clone)]
+pub enum CueCheck {
+    /// The checkpoint of the last run.
+    Wanted(u64),
+    Reading,
+    Known(FolderState),
 }
 fn ready(s: &State) -> bool {
     s.ready() && !s.composer.composing && !s.composer.paste && s.git.first.is_none()
@@ -41,11 +60,13 @@ pub fn cue_update(s: &mut State, action: CueMsg) {
             s.composer.dismiss();
             s.cue.open = true;
             s.cue.repeat = Repetition::Once;
+            s.cue.skip = false;
             s.cue.field.clear();
             s.focus(Focus::Menu("time"))
         }
         CueMsg::Edit(change) => s.cue.field = change,
         CueMsg::Repeat(repeat) => s.cue.repeat = repeat,
+        CueMsg::Skip => s.cue.skip = !s.cue.skip,
         other => {
             if matches!(other, CueMsg::Choose(_)) && !s.cue.open {
                 return;
@@ -93,11 +114,35 @@ pub fn chosen_cue(s: &State, choice: CueChoice) -> Option<Cue> {
         setup: s.setup.clone(),
         prompt: s.composer.prompt(),
         fault: None,
+        skip: (s.cue.skip && repeat != Repetition::Once).then(Skip::default),
     })
+}
+fn place_cue(s: &mut State, dir: &str, c: Cue) {
+    if s.current.is_some() || !s.git.own {
+        store_cue(s, dir, c, None)
+    } else if s.git.busy() {
+        s.notice = t!("Wait for the folder to be ready.").into()
+    } else {
+        s.git.pending = Some(GitWork::Create(copy_name(&c.prompt.request())));
+        s.git.first = Some(FirstPrompt {
+            setup: c.setup.clone(),
+            prompt: c.prompt.clone(),
+            cue: Some(c),
+            background: false,
+        })
+    }
 }
 pub fn cue_work(s: &mut State, dir: &str) -> bool {
     if let Some((c, copy)) = s.cue.created.take() {
         store_cue(s, dir, c, Some(copy));
+        return true;
+    }
+    if let Some((thread, c)) = s.cue.copied.take() {
+        if s.current == thread && s.setup.folder == c.setup.folder {
+            place_cue(s, dir, c)
+        } else {
+            s.notice = t!("The prompt was not sent.").into()
+        }
         return true;
     }
     let Some(action) = s.cue.pending.take() else {

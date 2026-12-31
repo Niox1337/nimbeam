@@ -15,6 +15,13 @@ pub struct Copying {
     pub thread: Option<u64>,
     pub background: bool,
     pub prompt: Prompt,
+    pub store: Option<Storing>,
+}
+/// Where a prompt goes that is not sent now.
+pub enum Storing {
+    Cue(Box<Cue>),
+    /// The ticket of a queued prompt.
+    Revision(u64),
 }
 #[derive(Default)]
 pub struct QueueDrag {

@@ -83,6 +83,24 @@ fn late_checkpoints_are_discarded_and_a_busy_folder_blocks_restore_across_thread
     assert!(!s.history.asking && s.stage.stops.is_empty());
 }
 #[test]
+fn the_end_of_a_run_is_recorded_after_the_run_and_not_while_it_waits_to_start() {
+    let mut s = sample();
+    let (requests, rx) = std::sync::mpsc::channel();
+    s.stage.request(s.current, "Change", &s.setup, 8, false);
+    checkpoint_jobs(&mut s, &requests, None, 1);
+    captured(&mut s, 7, 10000000001, 8, String::new());
+    assert!(matches!(
+        rx.try_recv().unwrap().work,
+        GitWork::Capture { .. }
+    ));
+    checkpoint_ends(&mut s, &requests, None);
+    assert!(rx.try_recv().is_err());
+    s.stage.jobs.clear();
+    checkpoint_ends(&mut s, &requests, None);
+    let ended = rx.try_recv().unwrap().work;
+    assert!(matches!(ended, GitWork::End { number: 8, .. }));
+}
+#[test]
 fn checkpoints_of_a_removed_thread_are_kept_in_mind_until_they_are_gone() {
     let mut s = sample();
     let (requests, sent) = std::sync::mpsc::channel();

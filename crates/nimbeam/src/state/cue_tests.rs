@@ -31,3 +31,73 @@ fn a_cue_is_consumed_on_disk_before_dispatch_and_cannot_run_twice() -> Result {
     assert!(s.stage.jobs.is_empty() && s.cue.due_ns == 0);
     Ok(())
 }
+#[test]
+fn a_repeated_cue_is_skipped_only_when_it_is_of_no_use() -> Result {
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    let mut s = sample();
+    let setup = s.stage.threads[0].setup();
+    s.stage.threads[0].cues.push(Cue {
+        id: 7,
+        prompt: Prompt {
+            text: "Look".into(),
+            ..Default::default()
+        },
+        setup,
+        trigger: Trigger::Local(9 * HOUR_MS),
+        repeat: Repetition::Daily,
+        skip: Some(Skip::default()),
+        ..Default::default()
+    });
+    let mut day = 100;
+    let mut due = |s: &mut State, now: &str| {
+        day += 1;
+        s.now_ms = cue_instant(day * DAY_MS + 9 * HOUR_MS);
+        run_cues(s, dir, 1);
+        if let Some((_, check)) = s.cue.checks.values_mut().next() {
+            *check = CueCheck::Known(FolderState {
+                now: now.into(),
+                ended: String::new(),
+            });
+            run_cues(s, dir, 2);
+        }
+        let last = s.stage.threads[0].cues[0].skip.as_ref().unwrap().last;
+        (take(&mut s.stage.jobs).len(), last)
+    };
+    assert_eq!(due(&mut s, "a"), (1, None));
+    assert_eq!(due(&mut s, "a"), (0, Some(Skipped::Unchanged)));
+    assert_eq!(due(&mut s, "b"), (1, None));
+    assert_eq!(due(&mut s, ""), (1, None));
+    assert_eq!(due(&mut s, "c"), (1, None));
+    s.stage.threads[0].run = Some(RunMark::Turn(Phase::Idle));
+    assert_eq!(due(&mut s, "c"), (1, None));
+    s.stage.threads[0].run = None;
+    assert_eq!(due(&mut s, "c"), (0, Some(Skipped::Unchanged)));
+    s.stage.threads[0].failed_at = Some(0);
+    assert_eq!(due(&mut s, "c"), (1, None));
+    Ok(())
+}
+#[test]
+fn a_due_cue_waits_for_the_connection_to_its_host() -> Result {
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    let mut s = sample();
+    let host = nimbeam_core::ssh_target("me@far").unwrap();
+    s.stage.threads[0].folder = nimbeam_core::remote_folder(&host, "/home/me");
+    let setup = s.stage.threads[0].setup();
+    s.stage.threads[0].cues.push(Cue {
+        id: 7,
+        setup,
+        trigger: Trigger::Instant(9 * HOUR_MS),
+        ..Default::default()
+    });
+    s.now_ms = 9 * HOUR_MS + 1;
+    run_cues(&mut s, dir, 1);
+    assert!(s.redialing.wanted == [host] && s.cue.due_ns > 0);
+    assert!(s.stage.jobs.is_empty() && s.stage.threads[0].cues[0].trigger != Trigger::Waiting);
+    s.now_ms += 600000;
+    run_cues(&mut s, dir, 2);
+    assert!(s.redialing.wanted.is_empty());
+    assert_eq!(s.stage.threads[0].cues[0].trigger, Trigger::Missed(7));
+    Ok(())
+}

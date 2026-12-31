@@ -6,8 +6,8 @@ use super::{
 use crate::*;
 use cpui::{Key, Ui};
 use nimbeam_core::{
-    Cue, CueChoice, DAY_MS, HOUR_MS, PlanStatus, PlanStep, Repetition, Trigger, cue_day, cue_time,
-    headline,
+    Cue, CueChoice, DAY_MS, HOUR_MS, PlanStatus, PlanStep, Repetition, Skipped, Trigger, cue_day,
+    cue_time, headline,
 };
 use nimbeam_locale::t;
 
@@ -196,6 +196,15 @@ fn cue_popup(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 s.cue.repeat,
             );
         });
+    if s.cue.repeat != Repetition::Once {
+        menu_row(ui, look, false).children(|ui| {
+            let label = t!("Skip if busy or unchanged");
+            menu_text(ui, look, label, INK, Face::Regular);
+            if on_off(ui, look, label, s.cue.skip).changed() {
+                s.send(Msg::Cue(CueMsg::Skip))
+            }
+        });
+    }
 }
 
 /// When a cue starts, and how to show it. `time` is the text for a time that is set.
@@ -220,6 +229,13 @@ fn cue_when(s: &State, thread: u64, c: &Cue, time: String) -> (String, Tone) {
     }
     if c.repeat == Repetition::Weekdays {
         when = format!("{when} · {}", t!("Weekdays"));
+    }
+    if let Some(last) = c.skip.as_ref().and_then(|skip| skip.last) {
+        let why = match last {
+            Skipped::Busy => t!("Skipped, busy"),
+            Skipped::Unchanged => t!("Skipped, unchanged"),
+        };
+        when = format!("{when} · {why}")
     }
     let tone = if matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_))
         && !s.project.preparing(thread)
@@ -260,7 +276,7 @@ pub fn routine_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     caption(ui, look, &text, 13., Face::Regular, INK).w_fill();
                     caption(ui, look, &t.title, 12., Face::Regular, FAINT).w_fill();
                 });
-                ui.row().max_w(180).children(|ui| {
+                ui.row().max_w(280).children(|ui| {
                     caption(ui, look, &when, 12., Face::Medium, tone);
                 });
                 let r = reveal_actions(ui, r.hovered() || r.focused())
@@ -304,7 +320,7 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
                     .children(|ui| {
                         symbol(ui, look, "clock", 11., FAINT);
                         caption(ui, look, &text, 12., Face::Regular, SOFT).w_fill();
-                        ui.row().max_w(190).children(|ui| {
+                        ui.row().max_w(280).children(|ui| {
                             caption(ui, look, &when, 12., Face::Medium, tone);
                         });
                         action(

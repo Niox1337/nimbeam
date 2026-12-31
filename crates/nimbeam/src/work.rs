@@ -308,7 +308,11 @@ impl Work {
             index_files(s, &mut self.tasks, &self.notify)
         }
         folder_tasks(s, &mut self.tasks, &self.notify);
-        run_cues(s, &self.dir, now);
+        if run_cues(s, &self.dir, now) {
+            due = Some(now)
+        }
+        check_cues(s, &mut self.cue_reads, &self.notify);
+        resume_limited(s, &self.dir, now);
         inbox_work(s, &self.dir, now);
         for id in clicked_notices() {
             if id == REFUSED {

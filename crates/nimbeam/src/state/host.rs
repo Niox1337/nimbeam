@@ -60,6 +60,8 @@ pub struct HostState {
 pub struct Redialing {
     /// The hosts that need an answer of the user to connect again.
     pub asking: Vec<Target>,
+    /// The hosts that cues wait for.
+    pub wanted: Vec<Target>,
     pub due_ns: u64,
 }
 
@@ -117,20 +119,28 @@ fn variable_names(stage: &Stage) -> Vec<String> {
 /// How often it looks whether the host of a running agent still answers.
 const LOOK_NS: u64 = 10_000_000_000;
 
-/// Connects again to the hosts whose agents go on without a connection.
+/// Connects again to the hosts whose agents go on without a connection, and to those of due cues.
 fn redial(s: &mut State, lost: &mut Vec<Lost>, notify: &Notify, now: u64) {
     let stage = &s.stage;
-    let mut live = stage.live.iter().filter_map(|seat| stage.find(seat.thread));
+    let live = stage.live.iter().map(|seat| seat.thread);
+    let asked = s.sides.keys().copied().filter(|&id| s.side_open(id));
+    let mut live = live.chain(asked).filter_map(|id| stage.find(id));
+    let far = live.any(|i| is_remote(&stage.threads[i].folder));
     s.redialing.due_ns = 0;
-    if !live.any(|i| is_remote(&stage.threads[i].folder)) {
+    if !far && s.redialing.wanted.is_empty() {
         lost.clear();
         s.redialing.asking.clear();
         return;
     }
     hang_up_stalled();
-    let parted = parted_hosts();
+    let mut parted = parted_hosts();
+    let wanted = s.redialing.wanted.iter();
+    parted.extend(wanted.filter(|host| !is_connected(host)).cloned());
     s.redialing.asking.retain(|host| parted.contains(host));
     lost.retain(|l| l.dial.is_some() || parted.contains(&l.target));
+    let dialed = |host: &Target| lost.iter().any(|l| l.target == *host);
+    let wanted = &mut s.redialing.wanted;
+    wanted.retain(|host| !is_connected(host) || dialed(host));
     for target in parted {
         if !is_connected(&target) && lost.iter().all(|l| l.target != target) {
             lost.push(Lost {
@@ -160,6 +170,8 @@ fn redial(s: &mut State, lost: &mut Vec<Lost>, notify: &Notify, now: u64) {
                 DialEvent::Question(_) => true,
                 DialEvent::Done(Ok(())) => {
                     connected = true;
+                    s.redialing.wanted.retain(|host| *host != l.target);
+                    s.cue.due_ns = 1;
                     return false;
                 }
                 DialEvent::Done(Err(e)) => {
@@ -189,9 +201,28 @@ pub fn is_cut_off(folder: &str) -> bool {
 
 /// Asks for the connection first when a prompt goes to a host, and copies its files there.
 pub fn host_intercepts(s: &mut State, msg: &Msg) -> bool {
-    let send = matches!(msg, Msg::Send);
+    let store = match msg {
+        Msg::Cue(CueMsg::Choose(choice)) => {
+            s.cue.local = cue_local(s.now_ms);
+            let Some(cue) = chosen_cue(s, *choice) else {
+                return false;
+            };
+            Some(Storing::Cue(cue.into()))
+        }
+        Msg::Send => s
+            .sending
+            .revision
+            .as_ref()
+            .map(|r| Storing::Revision(r.ticket)),
+        _ => None,
+    };
+    let send = matches!(msg, Msg::Send) || store.is_some();
+    let files = s.composer.files.iter().any(|f| !is_remote(f));
+    if store.is_some() && !files {
+        return false;
+    }
     let waiting = s.at().is_some_and(|i| !s.stage.threads[i].queue.is_empty());
-    if send && !s.ready() && !waiting {
+    if send && !s.composer.has_prompt() && !waiting {
         return false;
     }
     let Some(target) = host_of(&s.setup.folder) else {
@@ -201,22 +232,38 @@ pub fn host_intercepts(s: &mut State, msg: &Msg) -> bool {
         connect_again(s, target);
         return true;
     }
+    let beside = s.current.is_some() && store.is_none() && aside(s.composer.text()).is_some();
+    if send && (beside || !s.ready() && !waiting) {
+        return false;
+    }
     let copying = s.sending.copy.as_ref();
     let here = copying.is_some_and(|c| c.thread == s.current && c.folder == s.setup.folder);
-    let local = send && s.composer.files.iter().any(|f| !is_remote(f));
+    let local = send && files;
     if send && here || local && copying.is_some() {
         s.notice = tr(COPYING).into();
         return true;
     }
     if local {
+        if s.cue.open {
+            s.cue.open = false;
+            s.focus(Focus::Composer)
+        }
         s.sending.copy = Some(Copying {
             folder: s.setup.folder.clone(),
             thread: s.current,
             background: s.sending.background,
             prompt: s.composer.prompt(),
+            store,
         })
     }
     local
+}
+
+/// Connects to the host of the folder that was chosen, if it has no connection.
+pub fn reach_host(s: &mut State) {
+    if let Some(target) = host_of(&s.setup.folder).filter(|target| !is_connected(target)) {
+        connect_again(s, target)
+    }
 }
 
 fn connect_again(s: &mut State, target: Target) {
@@ -506,7 +553,7 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
             return;
         }
         Err(file) => {
-            if same {
+            if same && store.is_none() {
                 give_back(s, prompt)
             }
             s.notice = if file.is_empty() {
@@ -517,6 +564,27 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
             return;
         }
     };
+    let place = |files: &mut Vec<String>| {
+        for file in files {
+            if let Some((_, there)) = copied.iter().find(|(here, _)| here == file) {
+                file.clone_from(there)
+            }
+        }
+    };
+    if let Some(store) = store {
+        let unchanged = s.composer.prompt() == prompt;
+        place(&mut s.composer.files);
+        s.composer.drafts.dirty = true;
+        match store {
+            Storing::Cue(mut cue) => {
+                place(&mut cue.prompt.files);
+                s.cue.copied = Some((thread, *cue))
+            }
+            Storing::Revision(_) if unchanged => finish_revision(s, true),
+            Storing::Revision(_) => {}
+        }
+        return;
+    }
     let mut next = take(&mut s.composer);
     s.composer.drafts = take(&mut next.drafts);
     if let Some(added) = next.field.strip_prefix(&prompt.text) {

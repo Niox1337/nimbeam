@@ -101,6 +101,7 @@ pub fn git_intercepts(s: &mut State, msg: &Msg) -> bool {
             | Msg::Read(Read::Retry)
             | Msg::Meter(MeterMsg::Compact | MeterMsg::Continue)
             | Msg::Project(ProjectMsg::Send(_))
+            | Msg::Cue(CueMsg::Choose(_))
     );
     if prompting
         && s.sending.revision.is_none()

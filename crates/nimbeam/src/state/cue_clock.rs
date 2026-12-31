@@ -91,12 +91,109 @@ pub fn cue_label(local: u64, now: u64) -> String {
         time
     )
 }
+/// The cues whose files are being read.
+pub type CueReads = Vec<(CueKey, Worker<Option<FolderState>>)>;
+/// Reads the state of the files for the cues that are due.
+pub fn check_cues(s: &mut State, running: &mut CueReads, notify: &Notify) {
+    running.retain(|(key, worker)| {
+        let result = match worker.result() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            result => result.ok().flatten().unwrap_or_default(),
+        };
+        if let Some(check) = s.cue.checks.get_mut(key) {
+            check.1 = CueCheck::Known(result);
+            s.cue.due_ns = 1
+        }
+        false
+    });
+    for (&key, (_, check)) in &mut s.cue.checks {
+        let CueCheck::Wanted(number) = *check else {
+            continue;
+        };
+        let thread = s.stage.threads.iter().find(|t| t.id == key.0);
+        let folder = thread.map(|t| t.folder.clone()).unwrap_or_default();
+        let read = move || folder_state(&folder, key.0, number).ok();
+        *check = match Worker::start(notify, read) {
+            Ok(worker) => {
+                running.push((key, worker));
+                CueCheck::Reading
+            }
+            Err(_) => CueCheck::Known(FolderState::default()),
+        }
+    }
+}
+/// The repositories that the state of a folder names.
+fn parts(state: &str) -> impl Iterator<Item = &str> {
+    let lines = state.lines().filter_map(|line| line.rsplit_once(' '));
+    lines.map(|(name, _)| name)
+}
+/// How long a due cue waits for the state of its files.
+const CHECK_MS: u64 = 60_000;
+/// Whether a due cue has to run, or nothing while that is not known.
+fn cue_wanted(s: &mut State, i: usize, k: usize, due: u64) -> Option<bool> {
+    let id = s.stage.threads[i].id;
+    let busy = s.stage.goes_on(id);
+    let t = &mut s.stage.threads[i];
+    let failed = t.failed_at.is_some() || t.run.is_some();
+    let entries = &t.entries;
+    let c = &mut t.cues[k];
+    let Some(skip) = c.skip.as_mut().filter(|_| c.repeat != Repetition::Once) else {
+        return Some(true);
+    };
+    let key = (id, c.id, due);
+    let checks = &mut s.cue.checks;
+    checks.retain(|old, _| (old.0, old.1) != (id, c.id) || *old == key);
+    if busy {
+        s.cue.checks.remove(&key);
+        skip.last = Some(Skipped::Busy);
+        return Some(false);
+    }
+    let last = skip
+        .entry
+        .and_then(|k| entries.get(k))
+        .filter(|e| e.kind == EntryKind::Prompt);
+    let number = last.map_or(0, |e| e.checkpoint);
+    let check = s.cue.checks.entry(key);
+    let (since, check) = check.or_insert((s.now_ms, CueCheck::Wanted(number)));
+    let state = match check {
+        CueCheck::Known(state) => take(state),
+        _ if s.now_ms.saturating_sub(*since) < CHECK_MS => return None,
+        _ => FolderState::default(),
+    };
+    s.cue.checks.remove(&key);
+    let before = if state.ended.is_empty() || !parts(&skip.files).eq(parts(&state.now)) {
+        &skip.files
+    } else {
+        &state.ended
+    };
+    let same = !state.now.is_empty() && state.now == *before && !failed;
+    skip.last = same.then_some(Skipped::Unchanged);
+    if !same {
+        skip.files = state.now
+    }
+    Some(!same)
+}
+/// Whether a due cue has to wait for the connection to its host, which is asked for. `asked` are
+/// the hosts that were not connected before.
+fn waits_for_host(s: &mut State, i: usize, asked: &[Target]) -> bool {
+    let Some(host) = host_of(&s.stage.threads[i].folder) else {
+        return false;
+    };
+    if is_connected(&host) && !asked.contains(&host) {
+        s.offer();
+        return false;
+    }
+    s.redialing.wanted.push(host);
+    true
+}
 pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
     let id = s.stage.threads[i].id;
     let jobs = s.stage.jobs.len();
     let saves = s.stage.saves.len();
     let before = s.stage.threads[i].clone();
-    if c.prompt.from.is_some() {
+    if c.fault.is_some() {
+        c.setup.mode = before.mode
+    } else if c.prompt.from.is_some() {
         c.setup = before.setup()
     }
     c.setup.folder.clone_from(&before.folder);
@@ -105,6 +202,13 @@ pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
         .is_some()
     {
         s.stage.saves.truncate(saves);
+        let t = &mut s.stage.threads[i];
+        let entry = t.entries.iter().rposition(|e| e.kind == EntryKind::Prompt);
+        if let Some(own) = t.cues.iter_mut().find(|own| own.id == c.id)
+            && let (Some(skip), Some(entry)) = (&mut own.skip, entry)
+        {
+            (skip.entry, skip.last) = (Some(entry), None)
+        }
         if save_thread(dir, &s.stage.threads[i], &mut s.unsaved).is_ok() {
             if s.current == Some(id) {
                 s.to_end = true
@@ -117,6 +221,13 @@ pub fn deliver_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) {
         s.notice = t!("The cue could not be saved. Nothing was sent.").into()
     } else {
         s.notice = t!("The cued agent is unavailable.").into()
+    }
+    let own = s.stage.threads[i]
+        .cues
+        .iter_mut()
+        .find(|own| own.id == c.id);
+    if let Some(skip) = own.and_then(|own| own.skip.as_mut()) {
+        *skip = Skip::default()
     }
     if c.repeat != Repetition::Once {
         c.id = s.stage.threads[i].cue_id(s.now_ms)
@@ -136,6 +247,7 @@ pub fn deadline(next: &mut u64, now: u64, delta_ms: u64) {
 pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
     let mut changed = false;
     s.cue.due_ns = 0;
+    let asked = take(&mut s.redialing.wanted);
     let mut labels = HashMap::new();
     let local = cue_local(s.now_ms);
     if s.cue.open {
@@ -148,10 +260,15 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
     }
     s.cue.local = local;
     let first = s.git.first.as_mut().and_then(|w| w.cue.as_mut());
+    let copying = s.sending.copy.as_mut().and_then(|c| match &mut c.store {
+        Some(Storing::Cue(c)) => Some(&mut c.trigger),
+        _ => None,
+    });
     let held = s.project.copies.iter_mut().filter_map(|c| c.cue.as_mut());
     for trigger in first
         .map(|c| &mut c.trigger)
         .into_iter()
+        .chain(copying)
         .chain(held.map(|c| &mut c.1))
     {
         if let Trigger::After(thread) = *trigger
@@ -209,6 +326,10 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
             };
             if due <= s.now_ms && !s.finding && s.git.thread != Some(id) && !s.project.preparing(id)
             {
+                if s.now_ms - due < 600000 && waits_for_host(s, i, &asked) {
+                    deadline(&mut s.cue.due_ns, now_ns, 1000);
+                    continue;
+                }
                 if s.now_ms - due < 600000 && !ensure_entries(s, dir, i) {
                     s.stage.threads[i].cues[k].trigger = Trigger::Waiting;
                     s.stage.news.push((id, News::Failed));
@@ -220,6 +341,7 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
                     && s.now_ms - due < 600000
                     && !continuation_ready(s, i, k, due)
                 {
+                    deadline(&mut s.cue.due_ns, now_ns, 1000);
                     if s.stage.threads[i].cues[k].trigger != trigger {
                         changed = true;
                         s.stage.saves.push(id);
@@ -227,7 +349,17 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
                     }
                     continue;
                 }
-                if let Some(c) = s.stage.threads[i].release_cue(k, due, at, s.now_ms) {
+                let wanted = if s.now_ms - due < 600000 {
+                    cue_wanted(s, i, k, due)
+                } else {
+                    Some(true)
+                };
+                let Some(wanted) = wanted else {
+                    deadline(&mut s.cue.due_ns, now_ns, 1000);
+                    continue;
+                };
+                let released = s.stage.threads[i].release_cue(k, due, at, s.now_ms);
+                if let Some(c) = released.filter(|_| wanted) {
                     deliver_cue(s, dir, i, c)
                 } else {
                     s.stage.saves.push(id)
