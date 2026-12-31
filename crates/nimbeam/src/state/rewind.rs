@@ -37,6 +37,26 @@ fn write_again(s: &mut State, prompt: Prompt) {
     s.composer.drafts.dirty = true;
     s.focus(Focus::Composer)
 }
+/// Copies a whole thread and its folder, so that both can go on at the same time.
+pub fn fork_apart(s: &mut State, id: u64) {
+    let Some(i) = s.stage.find(id) else { return };
+    if s.git.busy() {
+        s.notice = t!("Wait for the folder to be ready.").into();
+        return;
+    }
+    let Some(new) = s.next_thread_id() else {
+        return;
+    };
+    let Some(mut next) = s.stage.fork(i, None, new).filter(|t| !t.entries.is_empty()) else {
+        s.notice = t!("There is no finished reply to fork from yet.").into();
+        return;
+    };
+    // A session goes on in the folder in which it began.
+    next.fork = None;
+    s.notice.clear();
+    s.git.pending = Some(GitWork::Fork(copy_name(&next.title)));
+    s.git.fork = Some((Box::new(next), s.current))
+}
 pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
     let Some(i) = s.stage.find(id) else { return };
     let t = &s.stage.threads[i];

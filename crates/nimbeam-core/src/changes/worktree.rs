@@ -117,7 +117,13 @@ impl Repository {
         self.check_operation()
     }
 
-    pub fn finish_copy(&self, copy: &Worktree, remove: bool) -> Result<GitReply, GitError> {
+    /// Merges or removes a copy, or only finds out whether that is possible.
+    pub fn finish_copy(
+        &self,
+        copy: &Worktree,
+        remove: bool,
+        check: bool,
+    ) -> Result<GitReply, GitError> {
         self.require_trust()?;
         let mut origin = self.asked().at(copy.origin.clone());
         origin.cwd = origin.run(&["rev-parse", "--show-toplevel"], "")?;
@@ -154,6 +160,9 @@ impl Repository {
                     "Merge the copy into its original branch first."
                 )));
             }
+            if check {
+                return Ok(GitReply::Removed(String::new()));
+            }
             origin.run(&["worktree", "remove", "--", &copy.path], "")?;
             let warning = match origin.run(&["update-ref", "-d", &branch, &tip], "") {
                 Ok(text) => text,
@@ -163,6 +172,9 @@ impl Repository {
             return Ok(GitReply::Removed(warning));
         }
         origin.clean(&copy.base, false)?;
+        if check {
+            return Ok(GitReply::Merged);
+        }
         if let Err(e) = origin.run(
             &[
                 "-c",

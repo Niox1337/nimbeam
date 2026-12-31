@@ -27,7 +27,7 @@ fn slash_completion_skips_terminal_commands_and_inserts_without_sending() -> Res
     s.composer.selection = 0..0;
     s.composer.insert("/");
     s.match_commands();
-    assert_eq!(s.composer.mentions.count(), 2);
+    assert_eq!(s.composer.mentions.count(), 3);
     assert_eq!(s.composer.mentions.commands[0].description, "Read changes");
     assert_eq!(s.composer.mentions.commands[0].hint, "[path]");
     press(&mut s, "escape");

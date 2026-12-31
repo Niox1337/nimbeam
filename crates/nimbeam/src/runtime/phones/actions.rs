@@ -207,7 +207,7 @@ impl Submission {
         s.brief();
         let existing = copy.as_ref().map(|_| id);
         if let Some(copy) = copy {
-            setup.folder.clone_from(&copy.path);
+            setup.folder = copy.folder();
             if let Some(command) = s.setup_command(&copy.origin) {
                 s.hold_first(id, prompt, setup, &copy.origin, command);
                 if let Some(i) = s.stage.find(id) {

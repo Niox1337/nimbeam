@@ -453,3 +453,176 @@ fn steps_run_one_after_another_where_no_copy_can_be_made() {
     }
     assert_eq!(run_alone, [Some(0), Some(1), Some(2)]);
 }
+
+#[test]
+fn a_forked_copy_has_the_uncommitted_files_and_leaves_the_folder_alone() {
+    let folder = repository("forked");
+    fs::create_dir(format!("{folder}/app")).unwrap();
+    write(&folder, "gone.txt", "gone");
+    write(&folder, "app/b.txt", "app");
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-qm", "two"]);
+    write(&folder, "a.txt", "staged");
+    git(&folder, &["add", "."]);
+    write(&folder, "a.txt", "later");
+    write(&folder, "new.txt", "new");
+    fs::remove_file(format!("{folder}/gone.txt")).unwrap();
+    let status = ["status", "--porcelain"];
+    let before = git(&folder, &status);
+    let (requests, waiting) = mpsc::channel();
+    let (replies, answers) = mpsc::channel();
+    let worker = thread::spawn(move || git_worker(waiting, replies));
+    let request = GitRequest {
+        folder: format!("{folder}/app"),
+        work: GitWork::Fork("fork-of-one".into()),
+        path: None,
+    };
+    requests.send(request).unwrap();
+    let GitReply::Created(copy) = answers.recv().unwrap() else {
+        panic!("the copy was not created")
+    };
+    drop(requests);
+    worker.join().unwrap();
+    assert_eq!(git(&copy.path, &status), before);
+    assert_eq!(git(&folder, &status), before);
+    assert_eq!(git(&copy.path, &["show", ":a.txt"]), "staged");
+    assert_eq!(read(&copy.path, "a.txt"), "later");
+    assert_eq!(read(&copy.path, "new.txt"), "new");
+    assert_eq!(read(&copy.folder(), "b.txt"), "app");
+    let sources = Sources {
+        original: copy.base.clone(),
+        ..Sources::default()
+    };
+    let changes = list_changes(&copy.folder(), &sources).unwrap().changes;
+    assert!(changes.iter().any(|c| c.path == "a.txt"));
+}
+
+fn ask(folder: &str, work: GitWork) -> GitReply {
+    let (requests, waiting) = mpsc::channel();
+    let (replies, answers) = mpsc::channel();
+    let (folder, path) = (folder.to_owned(), None);
+    requests.send(GitRequest { folder, work, path }).unwrap();
+    drop(requests);
+    git_worker(waiting, replies);
+    answers.recv().unwrap()
+}
+
+#[test]
+fn worktrees_in_one_folder_keep_their_own_checkpoints() {
+    let folder = format!("{}/paired", *HOME);
+    fs::create_dir(&folder).unwrap();
+    let api = repository("paired/api");
+    git(&api, &["worktree", "add", "-q", "-b", "side", "../side"]);
+    let side = format!("{folder}/side");
+    write(&side, "a.txt", "side\n");
+    let (thread, number, until) = (32, 1, 0);
+    let capture = GitWork::Capture {
+        thread,
+        number,
+        until,
+    };
+    assert!(matches!(
+        ask(&folder, capture),
+        GitReply::Captured { number: 1, .. }
+    ));
+    write(&api, "a.txt", "api\n");
+    write(&side, "a.txt", "later\n");
+    let last = |_: &str| Sources {
+        thread,
+        last: number,
+        scope: Scope::Last,
+        ..Sources::default()
+    };
+    let parts = list_parts(&folder, last).unwrap();
+    let counts: Vec<_> = parts
+        .into_iter()
+        .map(|(_, r)| r.unwrap().changes[0].removed)
+        .collect();
+    assert_eq!(counts, [9, 1]);
+    let GitReply::Compared(preview) = ask(&folder, GitWork::Preview { thread, number }) else {
+        panic!("no preview")
+    };
+    let restored = ask(&folder, GitWork::Restore { preview, undo: 2 });
+    assert!(matches!(restored, GitReply::Restored { error, .. } if error.is_empty()));
+    assert!(read(&api, "a.txt").starts_with("1\n") && read(&side, "a.txt") == "side\n");
+}
+
+#[test]
+fn a_folder_of_repositories_is_restored_copied_and_merged_as_one() {
+    let folder = format!("{}/several", *HOME);
+    fs::create_dir_all(format!("{folder}/libs")).unwrap();
+    let [api, web] = ["several/api", "several/libs/web"].map(repository);
+    write(&folder, "notes.txt", "mine");
+    let ask = |work| ask(&folder, work);
+    let (thread, number, until) = (31, 1, 0);
+    let captured = ask(GitWork::Capture {
+        thread,
+        number,
+        until,
+    });
+    assert!(matches!(captured, GitReply::Captured { number: 1, .. }));
+    write(&api, "a.txt", "api\n");
+    write(&web, "new.txt", "web\n");
+    ask(GitWork::End {
+        thread,
+        number,
+        until,
+    });
+    let state = folder_state(&folder, thread, number).unwrap();
+    assert!(state.now == state.ended && state.now.contains("libs/web"));
+
+    let GitReply::Created(copy) = ask(GitWork::Fork("try".into())) else {
+        panic!("no copy")
+    };
+    let there = |name: &str| format!("{}/{name}", copy.path);
+    assert_eq!(read(&there("api"), "a.txt"), "api\n");
+    assert_eq!(read(&there("libs/web"), "new.txt"), "web\n");
+
+    let GitReply::Compared(preview) = ask(GitWork::Preview { thread, number }) else {
+        panic!("no preview")
+    };
+    let paths: Vec<_> = preview.files.iter().map(|f| &*f.path).collect();
+    assert_eq!(paths, ["api/a.txt", "libs/web/new.txt"]);
+    write(&web, "new.txt", "later\n");
+    let restore = |preview| GitWork::Restore { preview, undo: 2 };
+    let GitReply::Compared(preview) = ask(restore(preview)) else {
+        panic!("a file was replaced that has changed since")
+    };
+    assert_eq!(read(&api, "a.txt"), "api\n");
+    let restored = ask(restore(preview));
+    assert!(matches!(restored, GitReply::Restored { error, .. } if error.is_empty()));
+    assert!(read(&api, "a.txt").starts_with("1\n") && !Path::new(&web).join("new.txt").exists());
+
+    git(&there("libs/web"), &["add", "."]);
+    git(&there("libs/web"), &["commit", "-qm", "two"]);
+    let refused = ask(GitWork::Merge(copy.clone()));
+    assert!(matches!(refused, GitReply::Failed(why) if why.starts_with("api: ")));
+    assert!(!Path::new(&web).join("new.txt").exists());
+    git(&there("api"), &["commit", "-qam", "two"]);
+    write(&web, "new.txt", "other\n");
+    git(&web, &["add", "."]);
+    git(&web, &["commit", "-qm", "other"]);
+    let refused = ask(GitWork::Merge(copy.clone()));
+    assert!(matches!(refused, GitReply::Failed(why) if why.starts_with("libs/web: ")));
+    assert!(read(&api, "a.txt").starts_with("1\n") && read(&web, "new.txt") == "other\n");
+    git(&web, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(matches!(
+        ask(GitWork::Merge(copy.clone())),
+        GitReply::Merged
+    ));
+    assert_eq!(read(&web, "new.txt"), "web\n");
+
+    write(&copy.path, "todo.txt", "keep");
+    assert!(matches!(
+        ask(GitWork::Remove(copy.clone())),
+        GitReply::Failed(_)
+    ));
+    assert!(Path::new(&there("api")).is_dir());
+    fs::remove_file(there("todo.txt")).unwrap();
+    assert!(matches!(
+        ask(GitWork::Remove(copy.clone())),
+        GitReply::Removed(_)
+    ));
+    assert!(!Path::new(&copy.path).exists());
+    assert_eq!(read(&folder, "notes.txt"), "mine")
+}

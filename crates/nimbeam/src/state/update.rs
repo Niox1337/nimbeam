@@ -292,6 +292,7 @@ impl State {
                 self.focus(Focus::Composer)
             }
             Fork(id, entry) => fork_thread(self, id, entry),
+            ForkApart(id) => fork_apart(self, id),
             Rewind(a) => update_rewind(self, a),
             HoldTimeline(hold) => self.held = hold.then(|| hold_timeline(self)),
             Archive(id) if !self.stage.busy(id) && self.running_programs(Some(id)) > 0 => {
@@ -453,6 +454,11 @@ impl State {
             Remotes(action) => update_remotes(self, action),
             Custom(action) => update_custom(self, action),
             OpenFile(path) => self.review.unfold(&path),
+            MarkFile(path) => self.mark_file(&path),
+            NextFile => {
+                let from = self.review.selected.map_or(0, |k| k + 1);
+                self.review.next_unseen(from)
+            }
             Hunk {
                 file,
                 hunk,

@@ -46,6 +46,8 @@ pub enum GitWork {
     },
     Prune(u64),
     Create(String),
+    /// Creates a copy that also has the uncommitted changes.
+    Fork(String),
     Commit {
         head: String,
         branch: String,
@@ -296,10 +298,35 @@ pub(crate) fn do_git_work(folder: &str, work: GitWork, path: Option<&str>) -> Ve
 
 fn perform(mut repo: Repository, folder: &str, work: &GitWork) -> Result<GitReply, GitError> {
     use GitWork::*;
+    match work {
+        Merge(copy) if !copy.repos.is_empty() => return repo.finish_parts(copy, false),
+        Remove(copy) if !copy.repos.is_empty() => return repo.finish_parts(copy, true),
+        Probe
+        | Capture { .. }
+        | End { .. }
+        | Preview { .. }
+        | Restore { .. }
+        | Prune(_)
+        | Create(_)
+        | Fork(_) => {
+            let names = repo.parts()?;
+            if !names.is_empty() {
+                return repo.perform_parts(&names, work);
+            }
+        }
+        _ => {}
+    }
+    let mut inside = String::new();
+    if matches!(work, Fork(_)) && !repo.tracked(0)? {
+        return Err(GitError::new(t!("This folder is not in a Git repository.")));
+    }
     if matches!(
         work,
-        Create(_) | Commit { .. } | Push { .. } | Merge(_) | Remove(_)
+        Create(_) | Fork(_) | Commit { .. } | Push { .. } | Merge(_) | Remove(_)
     ) {
+        if matches!(work, Create(_) | Fork(_)) {
+            inside = repo.run(&["rev-parse", "--show-prefix"], "")?;
+        }
         repo.cwd = repo.run(&["rev-parse", "--show-toplevel"], "")?;
     }
     Ok(match work {
@@ -328,7 +355,17 @@ fn perform(mut repo: Repository, folder: &str, work: &GitWork) -> Result<GitRepl
             repo.compare(preview.thread, preview.number, Some(preview), *undo)?
         }
         Prune(thread) => repo.prune(*thread)?,
-        Create(name) => GitReply::Created(repo.create_copy(folder, name)?),
+        Create(name) | Fork(name) => {
+            let mut copy = if matches!(work, Fork(_)) {
+                repo.fork_copy(folder, name, None)?
+            } else {
+                repo.create_copy(folder, name, None)?
+            };
+            copy.inside = inside.trim_end_matches('/').into();
+            let folder = copy.folder();
+            fs::create_dir_all(&folder).map_err(|_| GitError::access(&folder))?;
+            GitReply::Created(copy)
+        }
         Commit {
             head,
             branch,

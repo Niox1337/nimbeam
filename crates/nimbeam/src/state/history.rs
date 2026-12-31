@@ -36,7 +36,10 @@ pub fn ensure_entries(s: &mut State, dir: &str, i: usize) -> bool {
 }
 pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
     let id = match msg {
-        Msg::Open(id) | Msg::Fork(id, _) | Msg::Search(SearchMsg::Find(id, ..)) => *id,
+        Msg::Open(id)
+        | Msg::Fork(id, _)
+        | Msg::ForkApart(id)
+        | Msg::Search(SearchMsg::Find(id, ..)) => *id,
         _ => return true,
     };
     let Some(i) = s.stage.find(id) else {

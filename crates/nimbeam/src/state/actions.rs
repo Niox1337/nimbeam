@@ -173,6 +173,11 @@ fn thread_actions(s: &State, i: usize, add: &mut impl FnMut(&str, &'static str, 
         "arrow.triangle.branch",
         Msg::Fork(t.id, None),
     );
+    add(
+        mark!("Fork into own copy"),
+        "square.on.square",
+        Msg::ForkApart(t.id),
+    );
     if !s.stage.busy(t.id) && s.git.thread != Some(t.id) {
         add(mark!("Archive thread"), "archivebox", Msg::Archive(t.id))
     }

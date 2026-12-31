@@ -37,7 +37,6 @@ fn shell(command: &str) -> Command {
 
 #[cfg(unix)]
 fn shell(command: &str) -> Command {
-    use std::os::unix::process::CommandExt;
     let shell = super::login::login_shell();
     // Without job control every child stays in the process group that is ended with the setup.
     let quiet = match std::path::Path::new(&shell)
@@ -50,18 +49,7 @@ fn shell(command: &str) -> Command {
     };
     let mut cmd = Command::new(shell);
     cmd.args(["-ilc", &format!("{quiet}{command}")]);
-    // SAFETY: Between fork and exec the closure only calls open, ioctl and close.
-    unsafe {
-        cmd.pre_exec(|| {
-            // An interactive shell stops when it reaches for a terminal it does not control.
-            let tty = libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
-            if tty >= 0 {
-                libc::ioctl(tty, libc::TIOCNOTTY as _, 0);
-                libc::close(tty);
-            }
-            Ok(())
-        });
-    }
+    super::login::leave_terminal(&mut cmd);
     cmd
 }
 

@@ -205,7 +205,11 @@ impl State {
             return None;
         }
         let mut id = self.now_ms;
-        while self.stage.find(id).is_some() || self.skipped.files.contains(&format!("{id}.json")) {
+        let pending = self.git.fork.as_ref().map(|(t, _)| t.id);
+        while pending == Some(id)
+            || self.stage.find(id).is_some()
+            || self.skipped.files.contains(&format!("{id}.json"))
+        {
             id = id.checked_add(1)?
         }
         Some(id)

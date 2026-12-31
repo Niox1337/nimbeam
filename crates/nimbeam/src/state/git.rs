@@ -398,13 +398,21 @@ pub fn git_tick(
     }
     let folder = if let Some(first) = &s.git.first {
         first.setup.folder.clone()
+    } else if let Some((fork, _)) = &s.git.fork {
+        fork.folder.clone()
     } else if let Some(id) = s.git.thread {
         let Some(i) = s.stage.find(id) else {
             s.git.pending = None;
             s.git.thread = None;
             return true;
         };
-        s.stage.threads[i].folder.clone()
+        let folder = &s.stage.threads[i].folder;
+        match s.git.pending {
+            Some(GitWork::Commit { .. } | GitWork::Push { .. } | GitWork::Apply { .. }) => {
+                nimbeam_core::below(folder, &s.git.repo)
+            }
+            _ => folder.clone(),
+        }
     } else {
         s.git.folder.clone_from(&s.setup.folder);
         s.git.tracked = false;
@@ -414,8 +422,9 @@ pub fn git_tick(
         s.git.folder.clone()
     };
     if let Some(work) = s.git.pending.take() {
-        if matches!(work, GitWork::Create(_)) && s.skipped.folder {
+        if matches!(work, GitWork::Create(_) | GitWork::Fork(_)) && s.skipped.folder {
             s.git.first = None;
+            s.git.fork = None;
             s.notice = tr(UNREADABLE_FOLDER).into();
             return true;
         }
@@ -457,12 +466,43 @@ fn patched(s: &mut State, ok: bool) {
     }
     s.review.wanted = true
 }
+/// Adds a fork in the copy that was created for it. It opens if the user has stayed.
+fn place_fork(s: &mut State, mut t: Thread, open: Option<u64>, mut copy: Worktree) {
+    if let Some(from) = t.worktree.take() {
+        for part in &mut copy.repos {
+            if let Some(from) = from.repos.iter().find(|r| r.path == part.origin) {
+                part.origin.clone_from(&from.origin);
+                part.base.clone_from(&from.base)
+            }
+        }
+        copy.origin = from.origin;
+        copy.base = from.base
+    }
+    let id = t.id;
+    t.folder = copy.folder();
+    if let Some(command) = s.setup_command(&copy.origin) {
+        s.project.copies.push(CopySetup {
+            thread: id,
+            command,
+            origin: copy.origin.clone(),
+            cue: None,
+            step: SetupStep::New,
+        })
+    }
+    t.worktree = Some(copy);
+    s.stage.restore(t);
+    s.stage.saves.push(id);
+    if s.current == open && !s.in_settings {
+        s.update(Msg::Open(id))
+    }
+}
 pub fn git_finished(s: &mut State, reply: GitReply) {
     if matches!(reply, GitReply::Compared(_)) {
         s.history.changed = !s.history.restoring.is_empty()
     }
     s.history.restoring.clear();
     let sending = s.git.first.take();
+    let fork = s.git.fork.take();
     if !matches!(reply, GitReply::Folder(_)) {
         s.reading.refresh = true
     }
@@ -486,12 +526,15 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
         GitReply::Restored { undo, error } => restored(s, undo, error),
         GitReply::Folder(tracked) => s.git.tracked = tracked,
         GitReply::Created(copy) => {
+            if let Some((t, open)) = fork {
+                return place_fork(s, *t, open, copy);
+            }
             let Some(mut first) = sending else { return };
             if let Some(c) = first.cue.take() {
                 s.cue.created = Some((c, copy));
                 return;
             }
-            first.setup.folder = copy.path.clone();
+            first.setup.folder = copy.folder();
             let Some(stamp) = s.next_thread_id() else {
                 return;
             };
@@ -500,13 +543,16 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                 s.hold_first(stamp, prompt, setup, &copy.origin, command);
                 Some(stamp)
             } else {
-                s.stage.submit(
-                    None,
-                    first.prompt.clone(),
-                    first.setup.clone(),
-                    stamp,
-                    false,
-                )
+                let (prompt, setup) = (first.prompt.clone(), first.setup.clone());
+                let title = headline(&prompt.request(), 60);
+                let mut t = Thread::new(stamp, title, setup.clone());
+                t.worktree = Some(copy.clone());
+                s.stage.restore(t);
+                let sent = s.stage.submit(Some(stamp), prompt, setup, stamp, false);
+                if sent.is_none() {
+                    s.stage.threads.retain(|t| t.id != stamp)
+                }
+                sent
             };
             if let Some(id) = sent
                 && let Some(i) = s.stage.find(id)

@@ -48,7 +48,7 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
     let (left, edge, up) = match anchor {
         Some(r) => {
             let up = r.y > win_h / 2.;
-            let height = 9. * MENU_H + 2. * MENU_PAD;
+            let height = 10. * MENU_H + 2. * MENU_PAD;
             let edge = if up {
                 (r.y + r.h).max(MENU_TOP + height)
             } else {
@@ -126,6 +126,9 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
         let fork = ActionRow::new("arrow.triangle.branch", t!("Fork"))
             .disabled(s.stage.threads[i].entry_count() == 0);
         thread_action(ui, s, look, fork, || Msg::Fork(id, None));
+        let apart = ActionRow::new("square.on.square", t!("Fork into own copy"))
+            .disabled(s.stage.threads[i].entry_count() == 0 || s.git.busy());
+        thread_action(ui, s, look, apart, || Msg::ForkApart(id));
         thread_action(
             ui,
             s,

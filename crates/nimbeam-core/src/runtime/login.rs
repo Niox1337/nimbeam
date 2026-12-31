@@ -84,6 +84,23 @@ impl Environment {
     }
 }
 
+/// An interactive shell stops when it reaches for a terminal it does not control.
+#[cfg(unix)]
+pub(super) fn leave_terminal(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: Between fork and exec the closure only calls open, ioctl and close.
+    unsafe {
+        cmd.pre_exec(|| {
+            let tty = libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+            if tty >= 0 {
+                libc::ioctl(tty, libc::TIOCNOTTY as _, 0);
+                libc::close(tty);
+            }
+            Ok(())
+        });
+    }
+}
+
 pub fn poll_login(
     pending: Option<Login>,
     now_ns: u64,
@@ -101,6 +118,8 @@ pub fn poll_login(
             );
             cmd.args(["-ilc", &read])
                 .env_remove(crate::DEEPSEEK_VARIABLE);
+            #[cfg(unix)]
+            leave_terminal(&mut cmd);
             let child = Process::spawn(
                 cmd,
                 false,
