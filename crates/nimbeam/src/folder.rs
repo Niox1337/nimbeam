@@ -244,6 +244,24 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
                 Destination::Copy(p) => t.part_folder(p).to_owned(),
                 _ => t.folder.clone(),
             };
+            // Windows opens the files of its distributions itself.
+            let shared = match dest {
+                Destination::Finder | Destination::Editor | Destination::DefaultApp(_) => {
+                    nimbeam_core::wsl_share(&folder)
+                }
+                _ => None,
+            };
+            #[cfg(windows)]
+            if matches!(dest, Destination::Terminal)
+                && let Some(command) = nimbeam_core::wsl_share(&folder)
+                    .and_then(|_| nimbeam_core::terminal_command(&folder, None))
+            {
+                if !open_console(command) {
+                    s.notice = t!("Could not open the item.").into()
+                }
+                return;
+            }
+            let folder = shared.unwrap_or(folder);
             let remote = is_remote(&folder);
             let app = s.settings.prefs.editor.clone();
             if !enqueue(running, notify, s.current, move || {

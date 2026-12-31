@@ -9,6 +9,7 @@ pub(crate) mod held;
 mod keep;
 mod line;
 mod serve;
+mod wsl;
 
 pub use askpass::*;
 pub(crate) use call::{
@@ -18,6 +19,7 @@ pub use call::{hang_up_stalled, is_connected, list_remote_folders, upload};
 pub use connect::*;
 pub use held::{end_with_connection, parted_hosts};
 pub use serve::serve;
+pub use wsl::*;
 
 use gate::Gate;
 
@@ -125,7 +127,7 @@ pub fn remote_folder(target: &Target, given: &str) -> String {
 /// The folder as the user reads it, with its host.
 pub fn shown_folder(folder: &str) -> Cow<'_, str> {
     match host_of(folder) {
-        Some(host) => format!("{}:{}", host.as_str(), own_path(folder)).into(),
+        Some(host) => format!("{}:{}", host.display_name(), own_path(folder)).into(),
         None => folder.into(),
     }
 }
@@ -213,6 +215,16 @@ fn powershell_text(text: &str) -> String {
 /// The program for a terminal in a folder of a host, with a shell or with one command line.
 pub fn terminal_command(folder: &str, run: Option<&str>) -> Option<(String, Vec<String>)> {
     let at = winc_backend::locate(Path::new(folder))?;
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let unix = || {
+        let path = quoted(&String::from_utf8_lossy(&at.path));
+        let run = run.map_or("-l".into(), |run| format!("-ilc {}", quoted(run)));
+        format!("cd {path} && exec $SHELL {run}")
+    };
+    if let Some(distro) = at.target.distro() {
+        let args = ["~", "-d", distro, "--exec", "sh", "-c", &unix()].map(String::from);
+        return Some(("wsl.exe".into(), args.into()));
+    }
     let mut args: Vec<String> = winc_backend::remote::shared(&at.target)
         .into_iter()
         .flatten()
@@ -232,12 +244,7 @@ pub fn terminal_command(folder: &str, run: Option<&str>) -> Option<(String, Vec<
             let script = encode_powershell(&script);
             format!("powershell -NoLogo {option} -EncodedCommand {script}")
         }
-        None => {
-            let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
-            let path = quoted(&String::from_utf8_lossy(&at.path));
-            let run = run.map_or("-l".into(), |run| format!("-ilc {}", quoted(run)));
-            format!("cd {path} && exec $SHELL {run}")
-        }
+        None => unix(),
     };
     args.extend([
         "-t".into(),
@@ -286,5 +293,27 @@ mod tests {
             assert_eq!(args.last().unwrap(), &line)
         }
         assert_eq!(powershell_text("a'b’; c"), "'a''b’’; c'")
+    }
+
+    #[test]
+    fn a_folder_that_windows_shows_of_a_distribution_opens_on_it() {
+        for path in [
+            r"\\wsl.localhost\Ubuntu-24.04\home\me\my app",
+            r"\\WSL$\Ubuntu-24.04\home\me\my app\",
+            r"\\?\UNC\wsl.localhost\Ubuntu-24.04\home\me\my app",
+        ] {
+            let folder = wsl_folder(path).unwrap();
+            assert_eq!(shown_folder(&folder), "WSL: Ubuntu-24.04:/home/me/my app");
+            let (program, args) = terminal_command(&folder, None).unwrap();
+            assert_eq!((&*program, &*args[2]), ("wsl.exe", "Ubuntu-24.04"));
+            assert_eq!(args[6], "cd '/home/me/my app' && exec $SHELL -l");
+            let share = r"\\wsl.localhost\Ubuntu-24.04\home\me\my app";
+            assert_eq!(wsl_share(&folder).as_deref(), Some(share))
+        }
+        let root = wsl_folder(r"\\wsl$\Debian").unwrap();
+        assert_eq!(own_path(&root), "/");
+        for path in [r"\\nas\share\app", r"C:\app", "/home/me", r"\\wsl$"] {
+            assert_eq!(wsl_folder(path), None)
+        }
     }
 }

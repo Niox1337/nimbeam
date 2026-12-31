@@ -394,8 +394,11 @@ impl Work {
             match outcome {
                 FileDialogOutcome::Chosen(paths) => {
                     if let Some(path) = paths.first().and_then(|p| p.to_str()) {
-                        s.page.last_folder = path.into();
-                        s.choose_draft(path)
+                        let distro = nimbeam_core::wsl_folder(path);
+                        let folder = distro.unwrap_or_else(|| path.into());
+                        s.choose_draft(&folder);
+                        s.page.last_folder = folder;
+                        reach_host(s)
                     }
                 }
                 FileDialogOutcome::Unavailable => {

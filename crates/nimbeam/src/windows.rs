@@ -66,6 +66,13 @@ pub fn open_terminal(folder: &str) -> bool {
         .is_ok()
 }
 
+/// Runs a program in a console window of its own.
+pub fn open_console((program, args): (String, Vec<String>)) -> bool {
+    let mut command = Command::new(program);
+    command.args(args).creation_flags(CREATE_NEW_CONSOLE);
+    command.spawn().is_ok()
+}
+
 pub fn reveal(path: &str) -> bool {
     Command::new("explorer.exe")
         .raw_arg(format!("/select,\"{}\"", path.replace('/', "\\")))

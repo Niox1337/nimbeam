@@ -98,6 +98,7 @@ fn query(ui: &mut Ui<'_>, s: &State, look: &Look, room: f32) {
         let host = m.target.as_ref().map(|t| t.display_name().into_owned());
         let hint = match &host {
             Some(host) => t!("Folder on {host}", host),
+            None if cfg!(windows) => t!("Connect over SSH or to WSL").into(),
             None => t!("Connect to a host over SSH").into(),
         };
         let mut query = m.query.clone();

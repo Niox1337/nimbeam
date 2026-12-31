@@ -288,7 +288,16 @@ pub(super) fn attach(data: &str, id: &str) -> io::Result<i32> {
         .connect()
         .map_err(gone)?;
     let (mut input, mut to) = (standard_input()?, stream.try_clone()?);
-    thread::Builder::new().spawn(move || _ = io::copy(&mut input, &mut to))?;
+    thread::Builder::new().spawn(move || {
+        let mut part = vec![0; FRAME];
+        loop {
+            match input.read(&mut part) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Ok(count @ 1..) if to.write_all(&part[..count]).is_ok() => {}
+                _ => break,
+            }
+        }
+    })?;
     let mut out = io::stdout();
     let mut part = vec![0; FRAME];
     loop {

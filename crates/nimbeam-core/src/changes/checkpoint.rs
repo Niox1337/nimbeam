@@ -153,15 +153,14 @@ impl Repository {
             .try_exists()
             .map_err(|_| GitError::access(real))?
         {
-            // Git reads files again that changed in the second its index was written.
+            // Git reads files again that changed in the second its index was written. WSL 1 sometimes
+            // fails to copy a file in the kernel, as `fs::copy` does.
             fs::metadata(real)
                 .and_then(|m| m.modified())
                 .and_then(|time| {
-                    fs::copy(real, index)?;
-                    fs::File::options()
-                        .write(true)
-                        .open(index)?
-                        .set_modified(time)
+                    let mut copy = fs::File::create(index)?;
+                    copy.write_all(&fs::read(real)?)?;
+                    copy.set_modified(time)
                 })
                 .map_err(|_| GitError::access(real))?;
         } else {

@@ -162,6 +162,17 @@ pub fn locate(program: &str) -> Option<String> {
     locate_in(program, &dirs())
 }
 
+/// Whether WSL shows this folder of a Windows drive. The programs in it are for Windows.
+fn on_windows_drive(dir: &Path) -> bool {
+    let mut parts = dir.to_str().unwrap_or_default().split('/');
+    parts.next() == Some("")
+        && parts.next() == Some("mnt")
+        && parts
+            .next()
+            .is_some_and(|drive| drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic())
+        && env::var_os("WSL_DISTRO_NAME").is_some()
+}
+
 pub(crate) fn locate_in(program: &str, dirs: &[PathBuf]) -> Option<String> {
     if program == "git" {
         let joined = env::join_paths(dirs.iter().filter(|d| !d.as_os_str().is_empty())).ok()?;
@@ -180,7 +191,8 @@ pub(crate) fn locate_in(program: &str, dirs: &[PathBuf]) -> Option<String> {
     };
     #[cfg(not(windows))]
     let names = [program];
-    for dir in dirs.iter().filter(|d| !d.as_os_str().is_empty()) {
+    let usable = |dir: &&PathBuf| !dir.as_os_str().is_empty() && !on_windows_drive(dir);
+    for dir in dirs.iter().filter(usable) {
         for name in &names {
             let path = dir.join(name);
             if nimbeam_git::shell::is_executable(&path) {

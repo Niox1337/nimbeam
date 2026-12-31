@@ -624,7 +624,8 @@ pub fn settings_work(
         match outcome {
             FileDialogOutcome::Chosen(paths) => {
                 if let Some(path) = paths.first().and_then(|p| p.to_str()) {
-                    s.default_folder(path.into())
+                    let distro = nimbeam_core::wsl_folder(path);
+                    s.default_folder(distro.unwrap_or_else(|| path.into()))
                 }
             }
             FileDialogOutcome::Unavailable => {

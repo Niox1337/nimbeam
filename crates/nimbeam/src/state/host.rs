@@ -1,10 +1,10 @@
-//! Opens project folders on other computers over SSH.
+//! Opens project folders on other computers over SSH or in WSL.
 
 use super::*;
 use nimbeam_core::{
     Dial, DialEvent, Folders, QuestionKind, SshQuestion, Target, configured_hosts, dial,
-    hang_up_stalled, host_of, is_connected, is_remote, list_remote_folders, parted_hosts,
-    remote_folder, ssh_target, upload,
+    distributions, hang_up_stalled, host_of, is_connected, is_remote, list_remote_folders,
+    parted_hosts, remote_folder, ssh_target, upload,
 };
 
 pub enum HostMsg {
@@ -82,18 +82,27 @@ pub struct HostWork {
     upload: Option<Worker<Uploads>>,
 }
 
+pub const FAR_FOLDER: &str = if cfg!(windows) {
+    mark!("Open folder over SSH or in WSL")
+} else {
+    mark!("Open folder over SSH")
+};
+
 const COPYING: &str = mark!("Copying the files to the host");
 
 /// The files of a prompt, with their new places or the first that failed, if it is known.
 type Uploads = Result<Vec<(String, String)>, String>;
 
 impl State {
-    /// The hosts of the threads, and then those of the SSH settings.
+    /// The hosts of the threads, then the distributions of WSL and the hosts of the SSH settings.
     fn known_hosts(&self) -> Vec<Target> {
         let mut known: Vec<Target> = Vec::new();
         let used = self.stage.threads.iter().filter_map(|t| host_of(t.home()));
         let named = configured_hosts();
-        for host in used.chain(named.iter().filter_map(|n| ssh_target(n))) {
+        for host in used
+            .chain(distributions())
+            .chain(named.iter().filter_map(|n| ssh_target(n)))
+        {
             if !known.contains(&host) {
                 known.push(host)
             }
@@ -446,9 +455,15 @@ pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify, now: u64) -
                     }
                     Ok(()) if m.again => {
                         let HostState { next, target, .. } = take(&mut s.host);
+                        let lead = s.setup.lead();
                         s.connected();
                         s.focus(Focus::Composer);
                         let here = host_of(&s.setup.folder) == target;
+                        if here && next.is_some() && s.setup.lead() != lead {
+                            let agent = s.settings.label(lead);
+                            s.notice = t!("{agent} is not installed here.", agent);
+                            return None;
+                        }
                         return next
                             .filter(|(at, _)| here && *at == s.current)
                             .map(|(_, msg)| msg);

@@ -104,7 +104,7 @@ fn place(ui: &mut Ui<'_>, s: &State, look: &Look) {
         let r = folder_choice(ui, look, &name);
         on(s, r, || Msg::Folder);
         let remote = nimbeam_core::is_remote(&s.setup.folder);
-        let r = toggle(ui, look, "server", t!("Open folder over SSH"), remote, SOFT);
+        let r = toggle(ui, look, "server", tr(FAR_FOLDER), remote, SOFT);
         on(s, r, || Msg::Host(HostMsg::Open));
         own_copy(ui, s, look)
     })
@@ -206,7 +206,7 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
         return;
     }
     let lead = s.setup.lead();
-    if !s.stage.available.is_empty() {
+    if !s.stage.available.is_empty() || s.lead_offered() {
         let r = square(ui, look, s.settings.label(lead), s.choosing, |ui| {
             face(ui, s, look, lead.agent, 18.);
         });
