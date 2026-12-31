@@ -83,12 +83,13 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                             dragging(ui, s, t.id, item.id, &r);
                             reorder(ui, s, &t.queue, t.id, k, &r)
                         }
+                        let steers = s.stage.can_steer(t.id, item);
                         ui.row()
-                            .opacity(if show || held { 1. } else { 0. })
+                            .opacity(if show || held || steers { 1. } else { 0. })
                             .hover(|r| r.opacity(1.))
                             .focus_within(|r| r.opacity(1.))
                             .children(|ui| {
-                                if s.stage.can_steer(t.id, item) {
+                                if steers {
                                     let label = t!(
                                         "Steer {name}",
                                         name = s.settings.label(item.setup.lead())
