@@ -51,6 +51,11 @@ pub enum CueCheck {
 fn ready(s: &State) -> bool {
     s.ready() && !s.composer.composing && !s.composer.paste && s.git.first.is_none()
 }
+fn editing_cue(s: &State, i: usize) -> Option<usize> {
+    let (thread, id) = s.composer.editing_cue?;
+    let t = &s.stage.threads[i];
+    t.cues.iter().position(|c| t.id == thread && c.id == id)
+}
 pub fn cue_update(s: &mut State, action: CueMsg) {
     match action {
         CueMsg::Open => {
@@ -58,9 +63,17 @@ pub fn cue_update(s: &mut State, action: CueMsg) {
                 return;
             }
             s.composer.dismiss();
+            if s.flow.menu == Some(FlowMenu::Prompt) {
+                s.flow.dismiss()
+            }
             s.cue.open = true;
-            s.cue.repeat = Repetition::Once;
-            s.cue.skip = false;
+            (s.cue.repeat, s.cue.skip) = s
+                .at()
+                .and_then(|i| {
+                    let c = &s.stage.threads[i].cues[editing_cue(s, i)?];
+                    Some((c.repeat, c.skip.is_some()))
+                })
+                .unwrap_or_default();
             s.cue.field.clear();
             s.focus(Focus::Menu("time"))
         }
@@ -267,9 +280,14 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
     if copy.is_none()
         && let Some(i) = s.at()
     {
+        let original = editing_cue(s, i).map(|at| (at, s.stage.threads[i].cues.remove(at)));
         if !add_cue(s, dir, i, c) {
+            if let Some((at, cue)) = original {
+                s.stage.threads[i].cues.insert(at, cue)
+            }
             return;
         }
+        s.composer.editing_cue = None;
     } else {
         let Some(id) = s.next_thread_id() else { return };
         if let Some(w) = &copy {
@@ -324,7 +342,7 @@ fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
         return;
     }
     let mut c = s.stage.threads[i].cues[k].clone();
-    if c.fault.is_some() {
+    if action != CueAction::Take && c.fault.is_some() {
         s.guard.checks.remove(&s.stage.threads[i].id);
         if action == CueAction::Send {
             s.stage.threads[i].cues[k].trigger = Trigger::Instant(s.now_ms);
@@ -332,6 +350,9 @@ fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
         }
     }
     if action == CueAction::Take {
+        if s.composer.editing_cue == Some((id, c.id)) {
+            return;
+        }
         let draft = s.composer.prompt();
         let mut text = draft.text.clone();
         if !text.is_empty() && !c.prompt.text.is_empty() {
@@ -344,8 +365,10 @@ fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
         if s.composer.drafts.failed {
             s.composer.show(draft.text);
             s.composer.files = draft.files;
-            return;
+        } else {
+            s.composer.editing_cue = Some((id, c.id));
         }
+        return;
     }
     if action == CueAction::Send && c.repeat != Repetition::Once {
         let at = match c.trigger {

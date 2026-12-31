@@ -71,9 +71,15 @@ pub fn template_popup(ui: &mut Ui<'_>, s: &State, look: &Look, edit: &TemplateEd
         ui.column().w_fill().p(12).gap(10).children(|ui| {
             caption(ui, look, title, 14., Face::Semibold, INK)
                 .aria_role(cpui::accesskit::Role::Heading);
-            let r = text_box(ui, look, t!("Name"), &edit.name, 1, |name| {
-                s.send(Msg::Library(LibraryMsg::Name(name)))
-            });
+            let r = framed_box(
+                ui,
+                look,
+                (t!("Name"), t!("Name (optional)")),
+                &edit.name,
+                1,
+                Some(TEMPLATE_NAME_CHARS),
+                |name| s.send(Msg::Library(LibraryMsg::Name(name))),
+            );
             claim(ui, s, &r, Focus::Menu("template_name"));
             if r.submitted() {
                 s.send(Msg::Library(LibraryMsg::Save))

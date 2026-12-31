@@ -1,5 +1,9 @@
 use super::{index::conversations, is_companion, place::FILES};
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 pub struct ThreadSize {
     pub id: u64,
@@ -7,7 +11,7 @@ pub struct ThreadSize {
     pub title: String,
     pub folder: String,
     pub archived: bool,
-    /// The conversation with the pictures and media it names.
+    /// The conversation with the pictures and media only it names.
     pub bytes: u64,
 }
 
@@ -38,10 +42,17 @@ pub fn measure_store(dir: &str) -> Sizes {
             }
         }
     }
+    let entries = conversations(store).0;
+    let mut seen = HashSet::new();
+    for name in entries.values().flat_map(|known| &known.files) {
+        if !seen.insert(name) {
+            files.remove(name);
+        }
+    }
     for name in FILES {
         sizes.conversations += fs::metadata(store.join(name)).map_or(0, |m| m.len());
     }
-    for (key, known) in conversations(store).0 {
+    for (key, known) in entries {
         sizes.conversations += known.bytes;
         let Some((folder, name)) = key.split_once('/') else {
             continue;

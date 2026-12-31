@@ -90,7 +90,7 @@ pub fn spinner(ui: &mut Ui<'_>, look: &Look, size: f32, tone: Tone, label: &str)
     } else {
         beat(ui) as u32 % SPOKES
     };
-    let color = look.color(tone);
+    let color = look.foreground(tone);
     ui.canvas(size, size)
         .aria_role(cpui::accesskit::Role::ProgressIndicator)
         .aria_label(label)
@@ -264,7 +264,7 @@ pub fn field(
     text: &str,
     change: impl FnOnce(String),
 ) -> Response {
-    named_field(ui, look, hint, hint, text, change)
+    named_field(ui, look, hint, hint, text, None, change)
 }
 fn named_field(
     ui: &mut Ui<'_>,
@@ -272,6 +272,7 @@ fn named_field(
     label: &str,
     hint: &str,
     text: &str,
+    max: Option<usize>,
     change: impl FnOnce(String),
 ) -> Response {
     let mut own = text.to_owned();
@@ -282,7 +283,13 @@ fn named_field(
         ..ui.theme()
     };
     let r = ui.with_theme(theme, |ui| {
-        ui.text_input(&mut own)
+        let input = ui.text_input(&mut own);
+        let input = if let Some(n) = max {
+            input.max_length(n)
+        } else {
+            input
+        };
+        input
             .unframed()
             .placeholder(hint)
             .aria_label(label)
@@ -323,6 +330,17 @@ pub fn named_box(
     rows: u32,
     change: impl FnOnce(String),
 ) -> Response {
+    framed_box(ui, look, (label, hint), text, rows, None, change)
+}
+pub fn framed_box(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    (label, hint): (&str, &str),
+    text: &str,
+    rows: u32,
+    max: Option<usize>,
+    change: impl FnOnce(String),
+) -> Response {
     let frame = ui
         .row()
         .w_fill()
@@ -335,7 +353,7 @@ pub fn named_box(
         .focus_within(|s| s.ring(1, look.color(ACCENT)));
     frame.children(|ui| {
         if rows < 2 {
-            return named_field(ui, look, label, hint, text, change);
+            return named_field(ui, look, label, hint, text, max, change);
         }
         let mut own = text.to_owned();
         let f = look.font(13., Face::Regular, false);

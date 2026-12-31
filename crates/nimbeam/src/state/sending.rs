@@ -19,7 +19,7 @@ pub struct Copying {
 }
 /// Where a prompt goes that is not sent now.
 pub enum Storing {
-    Cue(Box<Cue>),
+    Cue(Box<Cue>, Option<(u64, u64)>),
     /// The ticket of a queued prompt.
     Revision(u64),
 }

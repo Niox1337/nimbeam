@@ -450,7 +450,7 @@ pub fn remove_copy(ui: &mut Ui<'_>, s: &State, look: &Look) {
             menu_text(ui, look, t!("Remove copy and branch"), FAULT, Face::Medium);
             action(ui, t!("Remove copy and branch"), false, MENU_H)
         });
-        on(s, r, || Msg::Git(GitMsg::Remove));
+        on_single(s, r, || Msg::Git(GitMsg::Remove));
         let r = menu_row(ui, look, false).children(|ui| {
             menu_text(ui, look, t!("Cancel"), INK, Face::Regular);
             action(ui, t!("Cancel"), false, MENU_H)
@@ -532,7 +532,7 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
                             t!("Restore")
                         };
                         let accept = main_button(ui, look, label, INK);
-                        on(s, accept, || Msg::Review(ReviewMsg::Restore));
+                        on_single(s, accept, || Msg::Review(ReviewMsg::Restore));
                     }
                 });
             });

@@ -445,9 +445,21 @@ pub fn keys(s: &State, ui: &mut Ui<'_>, terminal: bool) {
         let own = matches!(key.key, KeyCode::Char('a' | 'c' | 'f' | 'k' | 'v'));
         let msg = window_keys(s, key)
             .filter(|msg| !terminal || matches!(msg, Msg::Terminal) || key.mods.cmd && !own);
-        if let Some(msg) = msg
-            && ui.shortcut_pressed(key)
-        {
+        let Some(msg) = msg else { continue };
+        if key.mods.shift && primary(key.mods) {
+            let claimed = match key.key {
+                KeyCode::Char('a') => Some(Key::SelectAll),
+                KeyCode::Char('c') => Some(Key::Copy),
+                KeyCode::Char('x') => Some(Key::Cut),
+                _ => None,
+            };
+            if let Some(edit) = claimed {
+                ui.take_key(edit);
+                s.send(msg);
+                continue;
+            }
+        }
+        if ui.shortcut_pressed(key) {
             s.send(msg)
         }
     }

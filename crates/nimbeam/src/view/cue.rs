@@ -313,7 +313,8 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
             .items_center()
             .opacity(alpha)
             .children(|ui| {
-                let take = menu_item(ui, look, false, 8.)
+                let editing = s.composer.editing_cue == Some((thread, c.id));
+                let take = menu_item(ui, look, editing, 8.)
                     .w_fill()
                     .h_fill()
                     .gap(6)
@@ -326,7 +327,7 @@ pub fn cue_line(ui: &mut Ui<'_>, s: &State, look: &Look, thread: u64, c: &Cue) {
                         action(
                             ui,
                             &t!("Edit cue, {text}, {when}", text, when),
-                            false,
+                            editing,
                             QUEUE_H,
                         )
                     });

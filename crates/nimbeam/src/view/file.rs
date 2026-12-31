@@ -85,7 +85,7 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .items_center()
         .children(|ui| {
             if f.doc.dirty() {
-                let color = look.color(ACCENT);
+                let color = look.foreground(ACCENT);
                 ui.canvas(6., 6.)
                     .pointer_events_none()
                     .aria_label(t!("Unsaved changes"))
@@ -134,7 +134,7 @@ fn file_bar(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 let r = main_button(ui, look, t!("Save"), INK);
                 on(s, r, || Msg::File(FileMsg::Save));
                 let r = chip(ui, look, t!("Discard"), |_| {});
-                on(s, r, || Msg::File(FileMsg::Discard));
+                on_single(s, r, || Msg::File(FileMsg::Discard));
                 let r = chip(ui, look, t!("Cancel"), |_| {});
                 claim(ui, s, &r, Focus::Menu("cancel"));
                 on(s, r, || Msg::File(FileMsg::Cancel));

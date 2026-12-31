@@ -43,6 +43,21 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
         mark!("Show or hide terminal"),
         "ctrl+`",
     );
+    add(WORKSPACE, Window, "settings_usage", mark!("Usage"), "");
+    add(
+        WORKSPACE,
+        Window,
+        "settings_workflows",
+        mark!("Workflows"),
+        "",
+    );
+    add(
+        WORKSPACE,
+        Window,
+        "settings_routines",
+        mark!("Routines"),
+        "",
+    );
     add(WORKSPACE, Window, "toggle_theme", mark!("Switch theme"), "");
     add(
         WORKSPACE,
@@ -278,13 +293,6 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
     add(
         SETTINGS,
         Window,
-        "settings_usage",
-        mark!("Settings / Usage"),
-        "",
-    );
-    add(
-        SETTINGS,
-        Window,
         "settings_threads",
         mark!("Settings / Threads"),
         "",
@@ -294,13 +302,6 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
         Window,
         "settings_prompts",
         mark!("Settings / Prompts"),
-        "",
-    );
-    add(
-        SETTINGS,
-        Window,
-        "settings_workflows",
-        mark!("Settings / Workflows"),
         "",
     );
     add(

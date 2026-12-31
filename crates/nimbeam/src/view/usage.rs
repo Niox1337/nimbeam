@@ -204,7 +204,7 @@ fn usage_mark(
     let used = share.unwrap_or(100).min(100);
     let left = (100 - used) as f32 / 100.;
     let track = look.color(OFF);
-    let colour = look.color(warning(used as f32 / 100., ACCENT));
+    let colour = look.foreground(warning(used as f32 / 100., ACCENT));
     ui.canvas(16, 16).pointer_events_none().paint(|p| {
         let (center, radius) = ((8., 8.), 6.5);
         p.circle(center, radius, 2., track);
@@ -616,7 +616,26 @@ fn usage_limits(
                     out.push_str(&format!(" · {}", t!("Resets {date}", date = reset)));
                 }
             }
-            let bar = (ui.available_width() * 0.25).round().clamp(60., 140.);
+            let amount_font = look.font(12., Face::Semibold, false).tabular_nums();
+            let reset_font = look.font(12., Face::Regular, false).tabular_nums();
+            let amount_w = ui
+                .font_system()
+                .measure(amount_font, &amount)
+                .ceil()
+                .max(68.);
+            let reset_w = (ui.font_system().measure(reset_font, reset).ceil()
+                + symbol_box("clock", 11.)
+                + 4.)
+                .max(64.);
+            let name_w = ui
+                .font_system()
+                .measure(look.font(13., Face::Regular, false), name)
+                .ceil();
+            let room = ui.available_width();
+            let bar = (room * 0.25)
+                .round()
+                .clamp(60., 140.)
+                .min((room - amount_w - reset_w - 40. - name_w).max(16.));
             let tone = warning(l.used as f32 / 100., ACCENT);
             let (_, row) = meter_row(ui, MENU_H).children_with_response(|ui| {
                 caption(ui, look, name, 13., Face::Regular, INK).w_fill();
@@ -634,9 +653,9 @@ fn usage_limits(
                                 .children(|_| {});
                         }
                     });
-                digits(ui, look, &amount, 12., Face::Semibold, INK).w(68);
+                digits(ui, look, &amount, 12., Face::Semibold, INK).w(amount_w);
                 ui.row()
-                    .w(64)
+                    .w(reset_w)
                     .justify_end()
                     .items_center()
                     .gap(4)

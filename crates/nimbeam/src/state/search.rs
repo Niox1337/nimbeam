@@ -190,7 +190,21 @@ pub fn begin_search(s: &mut State) {
                     continue;
                 }
             }
-            let Some(found) = title_match(&item.title, &q.query) else {
+            let Some(found) = title_match(&item.title, &q.query).or_else(|| {
+                let Msg::Preference(Preference::Show(section)) = item.msg else {
+                    return None;
+                };
+                if item.name == "Settings" {
+                    return None;
+                }
+                let matches = |name: &str| match_at(name, &q.query).is_some();
+                (matches(&item.name)
+                    || section
+                        .controls()
+                        .iter()
+                        .any(|name| matches(name) || matches(tr(name))))
+                .then_some(Match::default())
+            }) else {
                 continue;
             };
             let mut hasher = std::collections::hash_map::DefaultHasher::new();

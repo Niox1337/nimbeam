@@ -410,6 +410,8 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             let Some(id) = t.menu else { return };
             t.close();
             let Some(i) = s.stage.find(id) else { return };
+            t.hidden = false;
+            t.reveal = Some(id);
             t.renaming = Some(id);
             t.field.clone_from(&s.stage.threads[i].title);
             s.focus(Focus::Thread(id, true))
@@ -452,7 +454,9 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
         }
         TimelineMsg::Number(n) => {
             if let Some(&i) = timeline(s).get(n) {
-                s.send(Msg::Open(s.stage.threads[i].id))
+                let id = s.stage.threads[i].id;
+                s.send(Msg::Open(id));
+                s.send(Msg::Timeline(TimelineMsg::Focus(id)))
             }
         }
         TimelineMsg::Next(forward) => {

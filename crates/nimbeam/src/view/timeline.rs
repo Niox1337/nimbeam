@@ -131,7 +131,7 @@ fn sidebar_items(s: &State) -> Vec<SidebarRow> {
 }
 
 /// Draws the thread sidebar with virtualized fixed-height rows and the footer.
-pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
+pub fn sidebar(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
     let items = sidebar_items(s);
     let item_h = look.spacing(32.).max(30.);
     let row_h = item_h + SIDEBAR_GAP;
@@ -262,10 +262,12 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &State, look: &Look) {
             );
 
             if let Some(id) = reveal_id
-                && !revealed_in_view
                 && let Some(target) = thread_position(&items, id)
             {
                 ui.scroll_to_row(&list, target);
+                if revealed_in_view || s.timeline.renaming != Some(id) {
+                    s.timeline.reveal = None
+                }
             }
             if let Some(id) = s.timeline.menu {
                 if menu_rect.is_none()

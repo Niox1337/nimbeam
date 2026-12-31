@@ -216,7 +216,7 @@ pub fn host_intercepts(s: &mut State, msg: &Msg) -> bool {
             let Some(cue) = chosen_cue(s, *choice) else {
                 return false;
             };
-            Some(Storing::Cue(cue.into()))
+            Some(Storing::Cue(cue.into(), s.composer.editing_cue))
         }
         Msg::Send => s
             .sending
@@ -559,6 +559,7 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
     };
     let same = folder == s.setup.folder
         && thread == s.current
+        && !matches!(store, Some(Storing::Cue(_, editing)) if editing != s.composer.editing_cue)
         && s.sending.revision.as_ref().map(|r| r.ticket) == ticket;
     s.notice.clear();
     let copied = match result {
@@ -591,7 +592,7 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
         place(&mut s.composer.files);
         s.composer.drafts.dirty = true;
         match store {
-            Storing::Cue(mut cue) => {
+            Storing::Cue(mut cue, _) => {
                 place(&mut cue.prompt.files);
                 s.cue.copied = Some((thread, *cue))
             }

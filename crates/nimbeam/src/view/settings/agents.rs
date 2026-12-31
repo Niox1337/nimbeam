@@ -323,7 +323,7 @@ fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 }
                 let del = main_button(ui, look, t!("Delete"), FAULT);
                 claim(ui, s, &del, Focus::Menu("delete"));
-                on(s, del, || Msg::Keys(KeyMsg::Delete));
+                on_single(s, del, || Msg::Keys(KeyMsg::Delete));
             } else if s.keys.status == KeyStatus::Stored {
                 ui.row().w_fill().h(1).children(|_| {});
                 caption(ui, look, key_place(), 12., Face::Regular, SOFT);

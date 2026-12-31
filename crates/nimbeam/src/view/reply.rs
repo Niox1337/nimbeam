@@ -55,7 +55,7 @@ fn line_text<'a>(
                     } else {
                         rich.link(piece, &*run.link).underline()
                     };
-                    let mut span = span.text_color(look.color(run.style));
+                    let mut span = span.text_color(look.foreground(run.style));
                     if run.marks != Marks::default() {
                         let font = run.marks.font(t.font);
                         span = span.font_weight(font.weight);
@@ -75,7 +75,7 @@ fn line_text<'a>(
         .w_fill()
         .text_size(t.font.size)
         .line_height(height)
-        .text_color(look.color(tone))
+        .text_color(look.foreground(tone))
         .key_with_response();
     (opened, r.hovered())
 }
@@ -142,7 +142,7 @@ fn rich_line<'a>(
         }
         if !range.is_empty() {
             let run = body.runs.iter().find(|r| r.range.start == range.start);
-            let ink = look.color(run.map_or(tone, |r| r.style));
+            let ink = look.foreground(run.map_or(tone, |r| r.style));
             let k = ((ui.available_width() - x).max(1.) / drawing.width.max(1.)).min(1.);
             ui.row().absolute().left(x - 2.).top(0).children(|ui| {
                 let baseline = formulas.above + formulas.baseline;
@@ -410,9 +410,9 @@ impl<'a> Row<'a, '_> {
                         .size(font.size.ceil(), height)
                         .center()
                         .children(|ui| {
-                            ui.canvas(14, 14)
-                                .aria_label(name)
-                                .paint(|p| draw(p, mark, 14., look.color(tone), look.color(PAPER)));
+                            ui.canvas(14, 14).aria_label(name).paint(|p| {
+                                draw(p, mark, 14., look.foreground(tone), look.color(PAPER))
+                            });
                         });
                     if let Some(item) = block.cells.get(1) {
                         self.node.cell = 1;

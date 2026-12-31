@@ -358,7 +358,7 @@ fn spans(
                     .iter()
                     .any(|s| span.link.starts_with(s));
                 let mut run = if web {
-                    t.link(&span.text, i).text_color(look.color(ACCENT))
+                    t.link(&span.text, i).text_color(look.foreground(ACCENT))
                 } else {
                     t.text(&span.text)
                 };
@@ -377,7 +377,9 @@ fn spans(
             }
         });
         let text = text.w_fill().text_size(font.size).line_height(height);
-        text.text_color(look.color(tone)).selectable().clicked_key()
+        text.text_color(look.foreground(tone))
+            .selectable()
+            .clicked_key()
     });
     clicked.map(|i: usize| spans[i].link.clone())
 }

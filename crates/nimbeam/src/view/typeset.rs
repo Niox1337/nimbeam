@@ -322,7 +322,7 @@ pub fn diagram(
     let paper = Paper {
         ink: look.color(INK),
         soft: look.color(SOFT),
-        accent: look.color(ACCENT),
+        accent: look.foreground(ACCENT),
         surface: look.color(PAPER),
         dark: look.dark,
     };

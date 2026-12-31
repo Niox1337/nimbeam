@@ -136,6 +136,13 @@ uint64_t nimbeam_font_families(uint8_t *out, size_t cap) {
                 if (len >= cap - n) continue;
                 memcpy(out + n, s, len);
                 n += len;
+                for (int j = 1; get(set->fonts[i], "family", j, &s) == 0 && s; j++) {
+                    len = strlen((char *)s);
+                    if (!len || len + 1 >= cap - n) continue;
+                    out[n++] = '\t';
+                    memcpy(out + n, s, len);
+                    n += len;
+                }
                 out[n++] = '\n';
             }
             free_list(set);

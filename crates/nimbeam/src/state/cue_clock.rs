@@ -261,7 +261,7 @@ pub fn run_cues(s: &mut State, dir: &str, now_ns: u64) -> bool {
     s.cue.local = local;
     let first = s.git.first.as_mut().and_then(|w| w.cue.as_mut());
     let copying = s.sending.copy.as_mut().and_then(|c| match &mut c.store {
-        Some(Storing::Cue(c)) => Some(&mut c.trigger),
+        Some(Storing::Cue(c, _)) => Some(&mut c.trigger),
         _ => None,
     });
     let held = s.project.copies.iter_mut().filter_map(|c| c.cue.as_mut());

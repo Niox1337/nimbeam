@@ -177,7 +177,7 @@ fn thread_actions(s: &State, i: usize, add: &mut impl FnMut(&str, &'static str, 
     if !s.stage.busy(t.id) && s.git.thread != Some(t.id) {
         add(mark!("Archive thread"), "archivebox", Msg::Archive(t.id))
     }
-    if !s.timeline.hidden && timeline(s).contains(&i) {
+    if timeline(s).contains(&i) {
         add(
             mark!("Rename"),
             "pencil",

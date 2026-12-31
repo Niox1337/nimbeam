@@ -281,7 +281,7 @@ pub fn symbol_box(name: &str, size: f32) -> f32 {
     ((size + if name == "orchestra" { 0. } else { 2. }) * 0.5).ceil() * 2.
 }
 pub fn symbol(ui: &mut Ui<'_>, look: &Look, name: &str, size: f32, tone: Tone) {
-    symbol_in(ui, look, name, size, look.color(tone))
+    symbol_in(ui, look, name, size, look.foreground(tone))
 }
 pub fn symbol_in(ui: &mut Ui<'_>, look: &Look, name: &str, size: f32, ink: Color) {
     let side = symbol_box(name, size);

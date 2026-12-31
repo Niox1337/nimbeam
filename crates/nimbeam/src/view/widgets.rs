@@ -49,17 +49,17 @@ pub fn landing<T: 'static>(
     }
     None
 }
-fn disc(ui: &mut Ui<'_>, color: Color, size: f32) {
+pub(super) fn disc(ui: &mut Ui<'_>, color: Color, size: f32) {
     ui.canvas(size, size)
         .pointer_events_none()
         .paint(|p| p.rounded(Rect::new(0., 0., size, size), size / 2., color));
 }
 pub fn dot(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
-    disc(ui, look.color(c), size)
+    disc(ui, look.foreground(c), size)
 }
 /// A dot with a pale ring that comes and goes.
 pub fn halo(ui: &mut Ui<'_>, look: &Look, c: Tone) {
-    let mut ring = look.color(c);
+    let mut ring = look.foreground(c);
     ring.a *= 0.25 * swell(ui, look, true);
     ui.stack().size(14, 14).children(|ui| {
         disc(ui, ring, 14.);
@@ -92,7 +92,7 @@ pub fn beat(ui: &mut Ui<'_>) -> u64 {
     (passed / BEAT) as u64
 }
 pub fn pulse(ui: &mut Ui<'_>, look: &Look, c: Tone, size: f32) {
-    let mut color = look.color(c);
+    let mut color = look.foreground(c);
     color.a *= swell(ui, look, c == WAIT);
     disc(ui, color, size);
 }
@@ -211,10 +211,12 @@ pub fn hint_at(
         .delay(Duration::from_nanos(HINT_NS))
         .children(|ui| {
             let f = look.font(11.5, Face::Medium, false);
+            let width = ui.font_system().measure(f, text).ceil().min(304.);
             ui.text(text)
                 .font(f.kind)
                 .text_size(f.size)
                 .font_weight(f.weight)
+                .w(width)
                 .text_color(look.color(PAPER));
         })
         .is_some()

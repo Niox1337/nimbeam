@@ -104,7 +104,7 @@ pub fn value_row(ui: &mut Ui<'_>, look: &Look, label: &str, value: &str, open: b
             .gap(6)
             .children(|ui| {
                 if label == t!("Accent") {
-                    dot(ui, look, ACCENT, 12.)
+                    disc(ui, look.color(ACCENT), 12.)
                 }
                 caption(ui, look, value, 13., Face::Regular, INK)
                     .tabular_nums(true)
@@ -447,22 +447,29 @@ pub fn appearance_menu(
     let mut selected = option_row(ui, look, t!("System"), chosen.is_empty())
         .clicked()
         .then(String::new);
-    let filter = field.to_ascii_lowercase();
+    let filter = field.to_lowercase();
     let end = first.saturating_add((ui.window_size().1 / MENU_H) as usize + 8);
     let mut count = 0;
-    for name in families {
-        if !filter.is_empty() && !name.to_ascii_lowercase().contains(&filter) {
+    for family in families {
+        let (name, aliases) = family.split_once('\t').unwrap_or((family, ""));
+        if !filter.is_empty() && !family.to_lowercase().contains(&filter) {
             continue;
         }
         if count == first {
             space(ui, first)
         }
-        if (first..end).contains(&count)
-            && ui
-                .key(name, |ui| option_row(ui, look, name, name == chosen))
+        if (first..end).contains(&count) {
+            let alias = aliases
+                .split('\t')
+                .find(|a| a.to_lowercase().contains(&filter))
+                .filter(|_| !name.to_lowercase().contains(&filter));
+            let label = &alias.map_or_else(|| name.to_owned(), |a| format!("{a}  {name}"));
+            if ui
+                .key(name, |ui| option_row(ui, look, label, name == chosen))
                 .clicked()
-        {
-            selected = Some(name.clone());
+            {
+                selected = Some(name.to_owned());
+            }
         }
         count += 1;
     }
@@ -500,12 +507,13 @@ pub fn confirm_popup(
             .items_center()
             .children(|ui| {
                 super::theme::ink(ui, look, title, 14., Face::Semibold, INK, false)
-                    .w_fill()
+                    .w(width - 24.)
                     .aria_role(cpui::accesskit::Role::Heading);
             });
         if !warning.is_empty() {
             ui.column().w_fill().px(12).children(|ui| {
-                super::theme::ink(ui, look, warning, 13., Face::Regular, SOFT, false).w_fill();
+                super::theme::ink(ui, look, warning, 13., Face::Regular, SOFT, false)
+                    .w(width - 24.);
             });
         }
         ui.row()

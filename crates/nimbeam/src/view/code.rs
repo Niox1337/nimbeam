@@ -311,7 +311,7 @@ pub fn command(ui: &mut cpui::Ui<'_>, look: &crate::Look, body: &Inline, compact
     let rich = ui
         .rich_text::<()>(|row| {
             for r in &body.runs {
-                let mut colour = look.color(r.style);
+                let mut colour = look.foreground(r.style);
                 if compact {
                     colour = colour.mix(look.color(SOFT), 0.42)
                 }

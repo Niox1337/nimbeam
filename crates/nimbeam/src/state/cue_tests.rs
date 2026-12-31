@@ -32,6 +32,43 @@ fn a_cue_is_consumed_on_disk_before_dispatch_and_cannot_run_twice() -> Result {
     Ok(())
 }
 #[test]
+fn editing_a_cue_keeps_the_original_until_the_replacement_is_saved() -> Result {
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    let mut s = sample();
+    s.now_ms = DAY_MS;
+    let cue = Cue {
+        prompt: prompt("Original"),
+        repeat: Repetition::Daily,
+        skip: Some(Skip::default()),
+        ..Default::default()
+    };
+    assert!(add_cue(&mut s, dir, 0, cue));
+    s.update(Msg::Cue(CueMsg::Item {
+        thread: 7,
+        id: DAY_MS,
+        action: CueAction::Take,
+    }));
+    assert!(cue_work(&mut s, dir));
+    assert_eq!(load(dir)[0].cues[0].prompt.text, "Original");
+    s.composer.insert(" edited");
+    s.update(Msg::Cue(CueMsg::Open));
+    assert!(s.cue.repeat == Repetition::Daily && s.cue.skip);
+    s.update(Msg::Cue(CueMsg::Choose(CueChoice::Hour)));
+    let blocked = format!("{}/blocked", temp.0);
+    fs::write(&blocked, "")?;
+    assert!(cue_work(&mut s, &blocked));
+    assert_eq!(s.stage.threads[0].cues[0].prompt.text, "Original");
+    s.update(Msg::Cue(CueMsg::Open));
+    s.update(Msg::Cue(CueMsg::Choose(CueChoice::Hour)));
+    assert!(cue_work(&mut s, dir));
+    let threads = load(dir);
+    assert_eq!(threads[0].cues.len(), 1);
+    assert!(threads[0].cues[0].repeat == Repetition::Daily && threads[0].cues[0].skip.is_some());
+    assert_eq!(threads[0].cues[0].prompt.text, "Original edited");
+    Ok(())
+}
+#[test]
 fn a_repeated_cue_is_skipped_only_when_it_is_of_no_use() -> Result {
     let temp = TempDir::new()?;
     let dir = &temp.timeline();

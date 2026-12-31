@@ -53,12 +53,42 @@ uint32_t nimbeam_still(void) {
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <stdint.h>
+#import <CoreText/SFNTTypes.h>
+
+// Include family names in languages other than the current system language.
+static NSString *familyNames(NSString *family) {
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)family, 12, NULL);
+    if (!font) return family;
+    NSData *data = CFBridgingRelease(CTFontCopyTable(font, kCTFontTableName, kCTFontTableOptionNoOptions));
+    CFRelease(font);
+    if (data.length < sizeof_sfntNameHeader) return family;
+    const sfntNameHeader *header = data.bytes;
+    size_t count = CFSwapInt16BigToHost(header->count);
+    if (count > (data.length - sizeof_sfntNameHeader) / sizeof_sfntNameRecord) return family;
+    NSMutableOrderedSet *names = [NSMutableOrderedSet orderedSetWithObject:family];
+    for (size_t i = 0; i < count; i++) {
+        const sfntNameRecord *record = &header->rec[i];
+        int platform = CFSwapInt16BigToHost(record->platformID);
+        int kind = CFSwapInt16BigToHost(record->nameID);
+        if (platform != kFontMicrosoftPlatform && platform != kFontUnicodePlatform) continue;
+        if (kind != kFontFamilyName && kind != kFontPreferredFamilyName) continue;
+        size_t start = CFSwapInt16BigToHost(header->stringOffset) + CFSwapInt16BigToHost(record->offset);
+        size_t length = CFSwapInt16BigToHost(record->length);
+        if (start + length > data.length) continue;
+        NSString *name = [[NSString alloc] initWithBytes:(const uint8_t *)data.bytes + start
+            length:length encoding:NSUTF16BigEndianStringEncoding];
+        if (name.length && [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound)
+            [names addObject:name];
+    }
+    return [names.array componentsJoinedByString:@"\t"];
+}
+
 uint64_t nimbeam_font_families(uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSArray *families = CFBridgingRelease(CTFontManagerCopyAvailableFontFamilyNames());
         size_t n = 0;
         for (NSString *family in families) {
-            NSData *bytes = [family dataUsingEncoding:NSUTF8StringEncoding];
+            NSData *bytes = [familyNames(family) dataUsingEncoding:NSUTF8StringEncoding];
             if (bytes.length == 0 || bytes.length >= cap - n) continue;
             memcpy(out + n, bytes.bytes, bytes.length);
             n += bytes.length;

@@ -157,6 +157,13 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
             n => t!("{n} conversations could not be saved.", n),
         },
         Confirmation::Archive(id) => programs(s.running_programs(Some(id))),
+        Confirmation::Delete(id) => s
+            .page
+            .archive
+            .as_ref()
+            .and_then(|list| list.iter().find(|t| t.id == id))
+            .map(|t| format!("{}\n{}", t.title, project_name(&s.settings, t.home())))
+            .unwrap_or_default(),
         Confirmation::Store => {
             let folder = if s.page.target.is_empty() {
                 &s.page.data
@@ -202,8 +209,16 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
         Confirmation::Store => (t!("Move conversations?"), t!("Move"), &*running),
         Confirmation::DeleteAfter(_) => (t!("Delete archived threads?"), t!("Delete"), &*running),
         Confirmation::Archive(_) => (t!("Archive this thread?"), t!("Archive"), &*running),
-        Confirmation::Delete(_) => (t!("Permanently delete this thread?"), t!("Delete"), ""),
-        Confirmation::Template => (t!("Remove this prompt?"), t!("Remove"), ""),
+        Confirmation::Delete(_) => (
+            t!("Permanently delete this thread?"),
+            t!("Delete"),
+            &*running,
+        ),
+        Confirmation::Template => (
+            t!("Remove this prompt?"),
+            t!("Remove"),
+            s.library.removing.as_str(),
+        ),
         Confirmation::Workflow => (t!("Remove this workflow?"), t!("Remove"), ""),
         Confirmation::Remove => {
             let title = s.page.removing.as_ref().map_or("", |(title, _)| title);
@@ -666,7 +681,7 @@ fn archive_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
             let t = &archive[i];
             let folder = project_name(&s.settings, t.home());
             let (restore, delete) = archived_row(ui, look, t.id, &t.title, &folder);
-            on(s, restore, || Msg::Preference(Preference::Restore(t.id)));
+            on_single(s, restore, || Msg::Preference(Preference::Restore(t.id)));
             on(s, delete, || {
                 Msg::Preference(Preference::Ask(Confirmation::Delete(t.id)))
             });
@@ -709,6 +724,13 @@ fn storage_page(ui: &mut Ui<'_>, s: &State, look: &Look) {
         let total = size_label(sizes.conversations + sizes.files);
         digits(ui, look, &total, 13., Face::Semibold, INK).w(72);
     });
+    let total = sizes.conversations + sizes.files;
+    let other = total.saturating_sub(sizes.threads.iter().map(|t| t.bytes).sum());
+    if other > 0 {
+        setting_row(ui, look, t!("Other data"), |ui| {
+            digits(ui, look, &size_label(other), 13., Face::Regular, SOFT).w(72);
+        });
+    }
     if sizes.threads.is_empty() {
         ui.row().w_fill().px(8).py(6).children(|ui| {
             caption(ui, look, t!("No stored threads"), 13., Face::Regular, FAINT);

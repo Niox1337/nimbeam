@@ -73,12 +73,65 @@ pub fn installed_families() -> Vec<String> {
     };
     let mut list: Vec<_> = names
         .lines()
-        .filter(|n| !n.is_empty() && n.len() <= 256)
+        .filter(|n| {
+            n.split('\t')
+                .all(|name| !name.is_empty() && name.len() <= 256)
+        })
         .map(str::to_owned)
         .collect();
     list.sort_unstable();
     list.dedup();
+    #[cfg(windows)]
+    let _ = add_aliases(&mut list);
     list
+}
+/// Adds the names of each family in other languages, separated by tabs.
+#[cfg(windows)]
+fn add_aliases(list: &mut [String]) -> ::windows::core::Result<()> {
+    use ::windows::Win32::Graphics::{DirectWrite::*, Gdi::LOGFONTW};
+    // SAFETY: Creates the shared factory, the returned interfaces count their references.
+    let gdi = unsafe {
+        DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED)?.GetGdiInterop()?
+    };
+    let names = |family: &str| -> ::windows::core::Result<Vec<String>> {
+        let mut font = LOGFONTW::default();
+        for (to, from) in font.lfFaceName[..31].iter_mut().zip(family.encode_utf16()) {
+            *to = from
+        }
+        let (mut strings, mut exists) = (None, Default::default());
+        // SAFETY: The structure is filled in and its name ends with zero, the outputs are locals.
+        unsafe {
+            gdi.CreateFontFromLOGFONT(&font)?.GetInformationalStrings(
+                DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES,
+                &mut strings,
+                &mut exists,
+            )?
+        }
+        let Some(strings) = strings else {
+            return Ok(Vec::new());
+        };
+        // SAFETY: Each index is below the count and each buffer has room for the final zero.
+        unsafe {
+            (0..strings.GetCount())
+                .map(|i| {
+                    let mut text = vec![0; strings.GetStringLength(i)? as usize + 1];
+                    strings.GetString(i, &mut text)?;
+                    text.pop();
+                    Ok(String::from_utf16_lossy(&text))
+                })
+                .collect()
+        }
+    };
+    for line in list {
+        let mut known = vec![line.clone()];
+        for name in names(line).unwrap_or_default() {
+            if !name.is_empty() && !name.contains(char::is_control) && !known.contains(&name) {
+                known.push(name)
+            }
+        }
+        *line = known.join("\t")
+    }
+    Ok(())
 }
 fn font_path(spec: &str) -> bool {
     spec.contains('/') || cfg!(windows) && spec.contains('\\')

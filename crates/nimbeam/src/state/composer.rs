@@ -24,7 +24,11 @@ impl Composer {
         &self.field
     }
     pub fn show(&mut self, text: impl Into<String>) {
+        self.pending = None;
         self.field = text.into();
+        if self.field.is_empty() {
+            self.editing_cue = None
+        }
         let n = self.field.len();
         self.selection = n..n;
         self.composing = false;
@@ -57,6 +61,9 @@ impl Composer {
         self.show("")
     }
     pub fn edited(&mut self) {
+        if !self.has_prompt() {
+            self.editing_cue = None
+        }
         self.composing = false;
         self.voice = None;
         self.drafts.dirty = true;
@@ -153,6 +160,9 @@ fn remove_item(s: &mut State, item: Removal) {
         }
         Removal::File(path) => {
             s.composer.files.retain(|file| file != &path);
+            if !s.composer.has_prompt() {
+                s.composer.editing_cue = None
+            }
             s.composer.drafts.dirty = true
         }
     }
@@ -212,6 +222,7 @@ pub fn send_prompt(s: &mut State) {
             s.current = Some(id);
             s.git.own = false
         }
+        s.composer.editing_cue = None;
         s.page.last_folder.clone_from(&s.setup.folder);
         s.setup.workflow.clear();
         if s.current != Some(id) || s.stage.plans.get(&id) != Some(&prompt) {

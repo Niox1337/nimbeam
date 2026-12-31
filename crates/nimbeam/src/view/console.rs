@@ -818,7 +818,7 @@ fn console_line<'a>(
                                         run.line_through();
                                     }
                                 } else {
-                                    run.text_color(look.color(r.style));
+                                    run.text_color(look.foreground(r.style));
                                 }
                             }
                         }

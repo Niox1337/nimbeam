@@ -8,6 +8,7 @@ use cpui::{Key, Rect, Response, Ui};
 use nimbeam_core::{DAY_MS, HOUR_MS, News, Place};
 use nimbeam_locale::t;
 
+const DELETE_WIDTH: f32 = 360.;
 const EVENING_MS: u64 = 18 * HOUR_MS;
 
 /// Inline rename field for a thread row in the sidebar.
@@ -25,7 +26,9 @@ pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
             let r = field(ui, look, t!("Thread title"), &s.timeline.field, |text| {
                 s.send(Msg::Timeline(TimelineMsg::Edit(text)));
             });
-            claim(ui, s, &r, Focus::Thread(id, true));
+            if s.timeline.reveal == Some(id) || s.focus == Some(Focus::Thread(id, true)) {
+                ui.focus(&r)
+            }
             if r.focused() {
                 if r.submitted() || pressed(ui, s, "field_confirm") {
                     s.send(Msg::Timeline(TimelineMsg::Save));
@@ -41,7 +44,7 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
     let Some(i) = s.stage.find(id) else { return };
     let (win_w, win_h) = ui.window_size();
     let width = if s.timeline.confirm {
-        360.
+        DELETE_WIDTH
     } else {
         super::menus::CHOICE_W
     };
@@ -184,7 +187,7 @@ fn confirm_delete(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, busy: boo
     let title = t!("Delete “{name}”?", name);
     ui.row().w_fill().p(8).children(|ui| {
         super::theme::ink(ui, look, &title, 14., Face::Semibold, INK, false)
-            .w_fill()
+            .w(DELETE_WIDTH - 16.)
             .aria_role(cpui::accesskit::Role::Heading);
     });
     let r = thread_action(ui, s, look, ActionRow::new("xmark", t!("Cancel")), || {
@@ -267,7 +270,11 @@ fn thread_action(
         }
         action(ui, row.label, false, MENU_H)
     });
-    on(s, r, msg);
+    if s.timeline.confirm && row.mark == "trash" {
+        on_single(s, r, msg);
+    } else {
+        on(s, r, msg);
+    }
     Some(r)
 }
 

@@ -235,6 +235,16 @@ impl Look {
     pub fn color(&self, tone: Tone) -> Color {
         colour(self.palette.rgba[tone.slot as usize])
     }
+    pub fn foreground(&self, tone: Tone) -> Color {
+        let color = self.color(tone);
+        if tone == ACCENT {
+            let paper = self.color(PAPER);
+            if contrast(paper, paper.mix(color, color.a)) < 3. {
+                return self.color(INK);
+            }
+        }
+        color
+    }
     /// The ground of a chosen or pressed row, which is LINE unless text is unreadable on it.
     pub fn chosen(&self) -> Tone {
         let line = self.color(LINE);
@@ -356,7 +366,7 @@ pub fn caption<'u, 'a>(
         .font(f.kind)
         .font_weight(f.weight)
         .text_size(f.size)
-        .text_color(look.color(tone))
+        .text_color(look.foreground(tone))
         .truncate()
 }
 pub fn ink<'u, 'a>(
@@ -375,5 +385,5 @@ pub fn ink<'u, 'a>(
         .font_weight(f.weight)
         .text_size(f.size)
         .line_height(height)
-        .text_color(look.color(tone))
+        .text_color(look.foreground(tone))
 }

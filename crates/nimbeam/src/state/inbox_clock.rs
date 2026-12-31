@@ -50,6 +50,7 @@ fn undo_inbox(s: &mut State, item: Undo, dir: &str) {
     } else {
         item.before.place
     };
+    s.held = None;
     s.place(i, place);
     if let Some(mark) = news {
         s.remind(i, mark)

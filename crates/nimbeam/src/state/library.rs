@@ -2,6 +2,7 @@ use super::*;
 use nimbeam_core::Template;
 use nimbeam_locale::t;
 
+pub const TEMPLATE_NAME_CHARS: usize = 48;
 const TEMPLATE_BYTES: usize = 32 << 10;
 const INPUT: &str = "{input}";
 
@@ -23,6 +24,7 @@ pub struct TemplateEdit {
     pub name: String,
     pub text: String,
     pub changed: bool,
+    pub required: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +40,8 @@ impl TemplateEdit {
     pub fn problem(&self) -> &'static str {
         if self.text.len() > TEMPLATE_BYTES {
             t!("The text is too long")
+        } else if self.required && self.text.trim().is_empty() {
+            t!("Enter a prompt")
         } else {
             ""
         }
@@ -72,6 +76,7 @@ pub fn update_library(s: &mut State, msg: LibraryMsg) {
                         name: t.name,
                         text: t.text,
                         changed: false,
+                        required: false,
                     },
                 )
             }
@@ -112,9 +117,12 @@ pub fn remove_template(s: &mut State) {
 }
 
 fn save_template(s: &mut State) {
-    let Some(edit) = &s.library.edit else { return };
+    let Some(edit) = &mut s.library.edit else {
+        return;
+    };
     let text = edit.text.replace("\r\n", "\n").trim().to_owned();
     if text.is_empty() {
+        edit.required = true;
         return s.focus(Focus::Menu("template_text"));
     }
     if !edit.problem().is_empty() {
@@ -140,7 +148,12 @@ fn save_template(s: &mut State) {
     let mut free = name.clone();
     let mut n = 2;
     while taken(&free) {
-        free = format!("{name}-{n}");
+        let suffix = format!("-{n}");
+        free = name
+            .chars()
+            .take(TEMPLATE_NAME_CHARS - suffix.chars().count())
+            .collect();
+        free.push_str(&suffix);
         n += 1
     }
     let new = Template { name: free, text };
@@ -165,7 +178,9 @@ fn template_name(text: &str) -> String {
             name.push('-')
         }
     }
-    name.truncate(name.floor_char_boundary(48));
+    if let Some((end, _)) = name.char_indices().nth(TEMPLATE_NAME_CHARS) {
+        name.truncate(end)
+    }
     name.trim_end_matches('-').into()
 }
 

@@ -281,7 +281,7 @@ fn search_row(
         }
     };
     let folder_w = 160.0_f32.min(measure(&hit.folder));
-    let time_w = if ago.is_empty() { 0. } else { 34. };
+    let time_w = ui.font_system().measure(font.tabular_nums(), &ago).ceil();
     let used = if folder_w > 0. { folder_w + 8. } else { 0. }
         + if time_w > 0. { time_w + 8. } else { 0. }
         + if hit.news.is_some() { 24. } else { 0. };

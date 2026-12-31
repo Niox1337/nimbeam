@@ -169,6 +169,7 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         "settings_appearance" => show(Section::Appearance),
         "settings_agents" => show(Section::Agents),
         "settings_usage" => show(Section::Usage),
+        "settings_routines" => show(Section::Routines),
         "settings_prompts" => show(Section::Prompts),
         "settings_workflows" => show(Section::Workflows),
         "settings_servers" => show(Section::Servers),

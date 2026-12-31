@@ -230,6 +230,17 @@ fn timeline_sidebar_shots() {
 }
 
 #[test]
+fn double_clicking_delete_does_not_confirm_permanent_deletion() {
+    let mut s = rich_timeline(Theme::Light);
+    s.timeline.menu = Some(5);
+    let mut h = window_of(s, 760., 460.);
+    h.double_click(cpui_test::Role::Button, "Delete");
+    h.frame();
+    assert!(h.app.s.timeline.confirm);
+    assert!(h.app.s.timeline.deleting.is_none());
+}
+
+#[test]
 fn timeline_menu_and_rename_shots() {
     for (tag, theme, w, h) in CASES {
         for (kind, times, confirm) in [
