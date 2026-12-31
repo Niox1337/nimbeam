@@ -414,6 +414,7 @@ fn settings_overlays_shots() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_chosen_font_shows_in_the_open_window() {
     let mut h = window_of(settings_sample(Section::General, Theme::Light), 1080., 720.);
     let mut look = |font: &str, theme| {

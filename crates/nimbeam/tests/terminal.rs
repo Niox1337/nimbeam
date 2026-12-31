@@ -270,12 +270,20 @@ fn real_shell_in_tmpdir_respects_folder_env_running_title_and_clean_exit() {
 
     let tab_named = |h: &Harness<TermApp>, name: &str| h.find(Role::Button, name).is_some();
     wait_for(&mut h, |h| tab_named(h, "nimbeam-ok"));
+    let copy = if cfg!(target_os = "macos") {
+        Shortcut::command('c')
+    } else {
+        Shortcut::new('c').ctrl().shift()
+    };
     let deadline = Instant::now() + Duration::from_secs(5);
     let text = loop {
         h.app.terminals.poll();
         h.frame();
-        h.shortcut(Shortcut::command('a'));
-        let copied = h.shortcut(Shortcut::command('c')).clipboard;
+        h.drag_at(
+            (grid.x + 2.0, grid.y + 2.0),
+            (grid.x + grid.w - 2.0, grid.y + grid.h - 2.0),
+        );
+        let copied = h.shortcut(copy).clipboard;
         let text = copied.unwrap_or_default();
         if text.contains("L::::nimbeam") || Instant::now() >= deadline {
             break text;

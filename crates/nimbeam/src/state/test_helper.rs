@@ -7,9 +7,10 @@ pub(crate) struct TempDir(pub String);
 impl TempDir {
     pub fn new() -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::var("TMPDIR").map_err(io::Error::other)?;
+        let root = std::env::temp_dir();
         let path = format!(
-            "{root}/nimbeam-state-{}-{}",
+            "{}/nimbeam-state-{}-{}",
+            root.display(),
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
