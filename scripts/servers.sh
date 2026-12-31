@@ -1,0 +1,67 @@
+#!/bin/sh
+# Builds the programs for Linux and Windows hosts into the folder given as the argument.
+set -eu
+servers=$(cd "$1" && pwd)
+cd "$(dirname "$0")/.."
+mkdir -p target
+# The ar of macOS leaves out the object files of other systems.
+ar="$PWD/target/zig-ar"
+printf '#!/bin/sh\nexec zig ar "$@"\n' > "$ar"
+chmod +x "$ar"
+for arch in x86_64 aarch64; do
+    target=$arch-unknown-linux-gnu
+    if ! command -v zig >/dev/null || ! rustup target list --installed | grep -qx "$target"; then
+        echo "Skipped $arch Linux hosts: zig and the Rust target $target are needed." >&2
+        continue
+    fi
+    # zig names targets in another way than rustc and the cc crate.
+    cc="$PWD/target/zig-cc-$arch"
+    cat > "$cc" <<EOF
+#!/bin/sh
+for a do
+    shift
+    case \$a in --target=* | -Wl,--fix-cortex-a53-843419) ;; *) set -- "\$@" "\$a" ;; esac
+done
+exec zig cc -target $arch-linux-gnu.2.17 "\$@"
+EOF
+    chmod +x "$cc"
+    name=$(echo "$target" | tr - _)
+    env "CC_$name=$cc" "AR_$name=$ar" "CARGO_TARGET_$(echo "$name" | tr a-z A-Z)_LINKER=$cc" \
+        cargo build --release -p nimbeam-server --target "$target"
+    cp "target/$target/release/nimbeam-server" "$servers/Linux-$arch"
+done
+target=x86_64-pc-windows-gnu
+if command -v zig >/dev/null && rustup target list --installed | grep -qx "$target"; then
+    tools="$PWD/target/zig-windows"
+    mkdir -p "$tools"
+    cat > "$tools/synchronization.def" <<EOF
+LIBRARY api-ms-win-core-synch-l1-2-0.dll
+EXPORTS
+WaitOnAddress
+WakeByAddressSingle
+WakeByAddressAll
+EOF
+    zig dlltool -m i386:x86-64 -d "$tools/synchronization.def" -l "$tools/libsynchronization.a"
+    printf '#!/bin/sh\nexec zig dlltool "$@"\n' > "$tools/x86_64-w64-mingw32-dlltool"
+    # zig brings the C runtime that rustc names one by one.
+    cat > "$tools/zig-cc" <<EOF
+#!/bin/sh
+for a do
+    shift
+    case \$a in
+        --target=* | -lgcc | -lgcc_eh | -lgcc_s | -l:libpthread.a | -Wl,-Bdynamic | -Wl,-Bstatic) ;;
+        -lmsvcrt | -lmingw32 | -lmingwex | -nodefaultlibs | *rsbegin.o | *rsend.o) ;;
+        -Wl,--disable-auto-image-base) ;;
+        *) set -- "\$@" "\$a" ;;
+    esac
+done
+exec zig cc -target x86_64-windows-gnu "\$@" -lunwind -L "$tools"
+EOF
+    chmod +x "$tools/zig-cc" "$tools/x86_64-w64-mingw32-dlltool"
+    env "PATH=$tools:$PATH" "CC_x86_64_pc_windows_gnu=$tools/zig-cc" "AR_x86_64_pc_windows_gnu=$ar" \
+        "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$tools/zig-cc" \
+        cargo build --release -p nimbeam-server --target "$target"
+    cp "target/$target/release/nimbeam-server.exe" "$servers/Windows-x86_64"
+else
+    echo "Skipped Windows hosts: zig and the Rust target $target are needed." >&2
+fi

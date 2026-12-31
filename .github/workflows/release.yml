@@ -32,46 +32,81 @@ jobs:
           echo "new=$new" >> "$GITHUB_OUTPUT"
           echo "$tag, new: $new" >> "$GITHUB_STEP_SUMMARY"
 
-  ci:
+  servers:
     needs: version
     if: needs.version.outputs.new == 'true'
-    uses: ./.github/workflows/ci.yml
-
-  macos:
-    needs: ci
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: Install the tools
         run: |
-          brew install zig zstd
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
+          curl -fsSL -o zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c
+          tar -xJf zig.tar.xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
           rustup default "$RUST_VERSION"
       - name: Build
         run: |
-          sh scripts/bundle.sh
-          cargo build --release --locked -p nimbeam -p nimbeam-server --target x86_64-apple-darwin
+          mkdir servers
+          sh scripts/servers.sh servers
+          zstd -19 -q --rm servers/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: servers-hosts
+          path: servers
+
+  macos:
+    needs: servers
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONPATH: ${{ github.workspace }}/cross
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: owngoal-dev/xcodebuild-linux-action-arm64
+          ref: 06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+          path: cross
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          python3 -m cross_macos setup --accept-apple-sdk-license --deployment-target 15.0
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default "$RUST_VERSION"
+      - name: Build
+        run: |
+          mkdir -p dist/arm64 dist/x64
+          sh scripts/bundle.sh aarch64-apple-darwin
+          mv dist/Nimbeam.app dist/arm64/
+          sh scripts/bundle.sh x86_64-apple-darwin
+          mv dist/Nimbeam.app dist/x64/
+      - uses: actions/download-artifact@v8
+        with:
+          name: servers-hosts
+          path: hosts
       - name: Pack
         run: |
-          built=target/x86_64-apple-darwin/release
-          servers=Contents/Resources/servers
-          mkdir -p out dist/arm64 dist/x64
-          mv dist/Nimbeam.app dist/arm64/
-          zstd -19 -q "$built/nimbeam-server" -o "dist/arm64/Nimbeam.app/$servers/Darwin-x86_64.zst"
-          ls dist/arm64/Nimbeam.app/$servers
-          test "$(ls dist/arm64/Nimbeam.app/$servers | wc -l)" -eq 5
-          ditto dist/arm64/Nimbeam.app dist/x64/Nimbeam.app
-          cp "$built/nimbeam" dist/x64/Nimbeam.app/Contents/MacOS/Nimbeam
-          cp -R "dist/arm64/Nimbeam.app/$servers" servers
+          servers=Nimbeam.app/Contents/Resources/servers
+          mkdir out servers
+          cp dist/*/$servers/* servers/
           for arch in arm64 x64; do
+            cp servers/* hosts/* "dist/$arch/$servers/"
+            ls "dist/$arch/$servers"
+            test "$(ls "dist/$arch/$servers" | wc -l)" -eq 5
             codesign --force --sign - "dist/$arch/Nimbeam.app"
-            codesign --verify --strict "dist/$arch/Nimbeam.app"
-            ln -s /Applications "dist/$arch/Applications"
-            hdiutil create -quiet -volname Nimbeam -srcfolder "dist/$arch" -format UDZO "out/Nimbeam-macos-$arch.dmg"
+            python3 - "dist/$arch" "out/Nimbeam-macos-$arch.dmg" <<'EOF'
+          import sys
+          from pathlib import Path
+          from cross_macos.dmg import create_udzo_dmg
+          create_udzo_dmg(Path(sys.argv[1]), Path(sys.argv[2]), volume_name="Nimbeam")
+          EOF
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: servers
+          name: servers-macos
           path: servers
       - uses: actions/upload-artifact@v7
         with:
@@ -102,7 +137,8 @@ jobs:
           cargo build --release --locked -p nimbeam --target ${{ matrix.target }}
       - uses: actions/download-artifact@v8
         with:
-          name: servers
+          pattern: servers-*
+          merge-multiple: true
           path: Nimbeam/servers
       - name: Pack
         run: |
@@ -134,7 +170,8 @@ jobs:
           cargo build --release --locked -p nimbeam -p nimbeam-relay
       - uses: actions/download-artifact@v8
         with:
-          name: servers
+          pattern: servers-*
+          merge-multiple: true
           path: nimbeam/servers
       - name: Pack
         run: |
@@ -171,7 +208,8 @@ jobs:
           path: out
 
   android:
-    needs: ci
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -219,4 +257,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-        run: gh release create "$TAG" out/* --target "$GITHUB_SHA" --prerelease --title "Nimbeam ${TAG#v}" --notes-file .github/release.md --generate-notes
+        run: gh release create "$TAG" out/* --target "$GITHUB_SHA" --draft --prerelease --title "Nimbeam ${TAG#v}" --notes-file .github/release.md --generate-notes
