@@ -56,65 +56,84 @@ jobs:
           name: servers-hosts
           path: servers
 
-  macos:
-    needs: servers
+  servers-macos:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-24.04
     env:
       PYTHONPATH: ${{ github.workspace }}/cross
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - &cross
+        uses: actions/checkout@v7
         with:
           repository: owngoal-dev/xcodebuild-linux-action-arm64
           ref: 06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
           path: cross
           persist-credentials: false
-      - name: Install the tools
+      - &tools
+        name: Install the tools
         run: |
           python3 -m cross_macos setup --accept-apple-sdk-license --deployment-target 15.0
           rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
           rustup default "$RUST_VERSION"
       - name: Build
         run: |
-          mkdir -p dist/arm64 dist/x64
-          sh scripts/bundle.sh aarch64-apple-darwin
-          mv dist/Nimbeam.app dist/arm64/
-          sh scripts/bundle.sh x86_64-apple-darwin
-          mv dist/Nimbeam.app dist/x64/
+          cargo build --release --locked -p nimbeam-server --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir servers
+          cp target/aarch64-apple-darwin/release/nimbeam-server servers/Darwin-arm64
+          cp target/x86_64-apple-darwin/release/nimbeam-server servers/Darwin-x86_64
+          zstd -19 -q --rm servers/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: servers-macos
+          path: servers
+
+  macos:
+    needs: [servers, servers-macos]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, target: aarch64-apple-darwin }
+          - { arch: x64, target: x86_64-apple-darwin }
+    env:
+      PYTHONPATH: ${{ github.workspace }}/cross
+    steps:
+      - *checkout
+      - *cross
+      - *tools
+      - name: Build
+        run: sh scripts/bundle.sh ${{ matrix.target }}
       - uses: actions/download-artifact@v8
         with:
-          name: servers-hosts
-          path: hosts
+          pattern: servers-*
+          merge-multiple: true
+          path: dist/Nimbeam.app/Contents/Resources/servers
       - name: Pack
         run: |
-          servers=Nimbeam.app/Contents/Resources/servers
-          mkdir out servers
-          cp dist/*/$servers/* servers/
-          for arch in arm64 x64; do
-            cp servers/* hosts/* "dist/$arch/$servers/"
-            ls "dist/$arch/$servers"
-            test "$(ls "dist/$arch/$servers" | wc -l)" -eq 5
-            codesign --force --sign - "dist/$arch/Nimbeam.app"
-            python3 - "dist/$arch" "out/Nimbeam-macos-$arch.dmg" <<'EOF'
+          servers=dist/Nimbeam.app/Contents/Resources/servers
+          ls $servers
+          test "$(ls $servers | wc -l)" -eq 5
+          codesign --force --sign - dist/Nimbeam.app
+          mkdir out
+          python3 - dist out/Nimbeam-macos-${{ matrix.arch }}.dmg <<'EOF'
           import sys
           from pathlib import Path
           from cross_macos.dmg import create_udzo_dmg
           create_udzo_dmg(Path(sys.argv[1]), Path(sys.argv[2]), volume_name="Nimbeam")
           EOF
-          done
       - uses: actions/upload-artifact@v7
         with:
-          name: servers-macos
-          path: servers
-      - uses: actions/upload-artifact@v7
-        with:
-          name: package-macos
+          name: package-macos-${{ matrix.arch }}
           path: out
 
   windows:
-    needs: macos
+    needs: [servers, servers-macos]
     runs-on: windows-2022
     strategy:
       fail-fast: false
@@ -151,7 +170,7 @@ jobs:
           path: out
 
   linux:
-    needs: macos
+    needs: [servers, servers-macos]
     strategy:
       fail-fast: false
       matrix:
