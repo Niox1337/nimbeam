@@ -534,15 +534,17 @@ pub(crate) fn flow(
         let end = piece_end(text, from);
         let piece = &text[from..end];
         let w = measure(from..end);
-        let fits = x + w <= limit
-            || (piece.ends_with(' ')
-                && x + measure(from..from + piece.trim_end_matches(' ').len()) <= limit);
-        if !fits && from > start {
+        let fits = |x: f32| {
+            x + w <= limit
+                || (piece.ends_with(' ')
+                    && x + measure(from..from + piece.trim_end_matches(' ').len()) <= limit)
+        };
+        if !fits(x) && from > start {
             rows.push(start..from);
             start = from;
             x = 0.
         }
-        if w > limit && !fits {
+        if !fits(x) {
             let mut separator = None;
             for (i, g) in piece.grapheme_indices(true) {
                 let advance = measure(from + i..from + i + g.len());
@@ -591,4 +593,6 @@ fn chinese_text_beside_a_link_breaks_between_characters_and_keeps_its_punctuatio
             "完"
         ]
     );
+    let rows = flow("aa bbbbbb cc", 0, 7., |range| range.len() as f32);
+    assert_eq!(rows, [0..3, 3..10, 10..12]);
 }
