@@ -352,7 +352,12 @@ impl State {
                 }
                 self.pull.dismiss();
                 let over_prompt = self.library.edit.is_some() || self.import.open || self.host.open;
-                if self.models.open || over_prompt && !self.in_settings {
+                let menu = self.models.open
+                    || self.permissions.open
+                    || self.choosing
+                    || self.meters.open.is_some()
+                    || self.flow.menu == Some(FlowMenu::Prompt);
+                if menu || over_prompt && !self.in_settings {
                     self.focus(Focus::Composer)
                 }
                 self.models.open = false;

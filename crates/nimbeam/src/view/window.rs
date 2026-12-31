@@ -109,6 +109,7 @@ pub fn window(s: &mut State, ui: &mut Ui<'_>, scene: &mut Scene) {
         if s.own_buttons {
             window_buttons(ui, look)
         }
+        leave_menus(ui, s)
     });
 }
 

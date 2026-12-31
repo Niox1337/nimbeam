@@ -460,9 +460,33 @@ pub(super) fn veil_color(look: &Look) -> Color {
         look.color(INK).alpha(0.1)
     }
 }
-/// Takes the clicks beside a menu.
-pub fn outside(ui: &mut Ui<'_>) -> bool {
-    cover(ui, 0., Color::hex(0).alpha(0.), t!("Close menu")).clicked() || ui.take_key(Key::Escape)
+/// Declares a menu as the only thing that takes keys, clicks and assistive technology.
+/// `body` learns whether Escape or a click beside the menu closes it.
+pub fn menu_layer<R: Default>(
+    ui: &mut Ui<'_>,
+    name: &str,
+    body: impl FnOnce(&mut Ui<'_>, bool) -> R,
+) -> R {
+    let escape = ui.take_key(Key::Escape);
+    if !ui.is_dialog_open(name) {
+        ui.open_dialog(name)
+    }
+    let theme = ui.theme();
+    let bare = cpui::Theme {
+        scrim: Color::hex(0).alpha(0.),
+        motion: 0.,
+        ..theme
+    };
+    let shown = ui.with_theme(bare, |ui| {
+        let layer = ui.dialog(name).panel(|_| cpui::Style::default());
+        layer.children(|ui| {
+            ui.with_theme(theme, |ui| {
+                let beside = cover(ui, 0., Color::hex(0).alpha(0.), t!("Close menu"));
+                body(ui, escape || beside.clicked())
+            })
+        })
+    });
+    shown.unwrap_or_default()
 }
 /// Like `outside`, for a dialog.
 pub fn outside_dialog(ui: &mut Ui<'_>, look: &Look) -> bool {

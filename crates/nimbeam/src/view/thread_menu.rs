@@ -58,97 +58,98 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
         }
         None => ((win_w - width) / 2., MENU_TOP, false),
     };
-    beside(ui, s);
-    popup(ui, look, left, edge, width, up, |ui| {
-        let busy = s.stage.busy(id) || s.git.thread == Some(id);
-        if s.timeline.times {
-            snooze_choices(ui, s, look);
-            return;
-        }
-        if s.timeline.confirm {
-            confirm_delete(ui, s, look, &s.stage.threads[i].title, busy);
-            return;
-        }
-        let pin = s.stage.threads[i].pinned;
-        let r = thread_action(
-            ui,
-            s,
-            look,
-            ActionRow::new(
-                if pin { "pin.slash" } else { "pin" },
-                if pin { t!("Unpin") } else { t!("Pin") },
-            ),
-            || Msg::Timeline(TimelineMsg::Pin),
-        );
-        if let Some(r) = r {
-            claim(ui, s, &r, Focus::Menu("pin"));
-        }
-        let place = s.stage.threads[i].inbox.place;
-        if matches!(place, Place::Snoozed(_)) {
-            thread_action(ui, s, look, ActionRow::new("clock", t!("Wake")), || {
-                Msg::Inbox(InboxMsg::Wake(id))
-            });
-        } else {
-            if matches!(place, Place::Settled(_)) {
-                thread_action(
-                    ui,
-                    s,
-                    look,
-                    ActionRow::new("arrow.uturn.backward", t!("Reopen")),
-                    || Msg::Inbox(InboxMsg::Reopen(id)),
-                );
+    menu(ui, s, |ui| {
+        popup(ui, look, left, edge, width, up, |ui| {
+            let busy = s.stage.busy(id) || s.git.thread == Some(id);
+            if s.timeline.times {
+                snooze_choices(ui, s, look);
+                return;
+            }
+            if s.timeline.confirm {
+                confirm_delete(ui, s, look, &s.stage.threads[i].title, busy);
+                return;
+            }
+            let pin = s.stage.threads[i].pinned;
+            let r = thread_action(
+                ui,
+                s,
+                look,
+                ActionRow::new(
+                    if pin { "pin.slash" } else { "pin" },
+                    if pin { t!("Unpin") } else { t!("Pin") },
+                ),
+                || Msg::Timeline(TimelineMsg::Pin),
+            );
+            if let Some(r) = r {
+                claim(ui, s, &r, Focus::Menu("pin"));
+            }
+            let place = s.stage.threads[i].inbox.place;
+            if matches!(place, Place::Snoozed(_)) {
+                thread_action(ui, s, look, ActionRow::new("clock", t!("Wake")), || {
+                    Msg::Inbox(InboxMsg::Wake(id))
+                });
             } else {
-                let keys = shortcut(s, "Settle");
-                let row = ActionRow::new("checkmark", t!("Settle"))
-                    .disabled(!can_settle(s, id))
+                if matches!(place, Place::Settled(_)) {
+                    thread_action(
+                        ui,
+                        s,
+                        look,
+                        ActionRow::new("arrow.uturn.backward", t!("Reopen")),
+                        || Msg::Inbox(InboxMsg::Reopen(id)),
+                    );
+                } else {
+                    let keys = shortcut(s, "Settle");
+                    let row = ActionRow::new("checkmark", t!("Settle"))
+                        .disabled(!can_settle(s, id))
+                        .hint(&keys);
+                    thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Settle(id)));
+                }
+                let keys = shortcut(s, "Snooze");
+                let row = ActionRow::new("clock", t!("Snooze"))
+                    .disabled(s.stage.question(id).is_some())
                     .hint(&keys);
-                thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Settle(id)));
+                let snooze_r = thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Times));
+                if snooze_r.is_some_and(|r| r.focused()) && pressed(ui, s, "menu_expand") {
+                    s.send(Msg::Inbox(InboxMsg::Times));
+                }
             }
-            let keys = shortcut(s, "Snooze");
-            let row = ActionRow::new("clock", t!("Snooze"))
-                .disabled(s.stage.question(id).is_some())
+            thread_action(
+                ui,
+                s,
+                look,
+                ActionRow::new("circle", t!("Mark as unread")),
+                || Msg::Inbox(InboxMsg::Unread(id)),
+            );
+            thread_action(ui, s, look, ActionRow::new("pencil", t!("Rename")), || {
+                Msg::Timeline(TimelineMsg::Rename)
+            });
+            let fork = ActionRow::new("arrow.triangle.branch", t!("Fork"))
+                .disabled(s.stage.threads[i].entry_count() == 0);
+            thread_action(ui, s, look, fork, || Msg::Fork(id, None));
+            let apart = ActionRow::new("square.on.square", t!("Fork into own copy"))
+                .disabled(s.stage.threads[i].entry_count() == 0 || s.git.busy());
+            thread_action(ui, s, look, apart, || Msg::ForkApart(id));
+            thread_action(
+                ui,
+                s,
+                look,
+                ActionRow::new("square.and.arrow.down", t!("Export")),
+                || Msg::Timeline(TimelineMsg::Export),
+            );
+            let keys = shortcut(s, "Archive thread");
+            let archive = ActionRow::new("archivebox", t!("Archive"))
+                .disabled(busy)
                 .hint(&keys);
-            let snooze_r = thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Times));
-            if snooze_r.is_some_and(|r| r.focused()) && pressed(ui, s, "menu_expand") {
-                s.send(Msg::Inbox(InboxMsg::Times));
-            }
-        }
-        thread_action(
-            ui,
-            s,
-            look,
-            ActionRow::new("circle", t!("Mark as unread")),
-            || Msg::Inbox(InboxMsg::Unread(id)),
-        );
-        thread_action(ui, s, look, ActionRow::new("pencil", t!("Rename")), || {
-            Msg::Timeline(TimelineMsg::Rename)
+            thread_action(ui, s, look, archive, || Msg::Archive(id));
+            thread_action(
+                ui,
+                s,
+                look,
+                ActionRow::new("trash", t!("Delete")).disabled(busy),
+                || Msg::Timeline(TimelineMsg::Delete),
+            );
         });
-        let fork = ActionRow::new("arrow.triangle.branch", t!("Fork"))
-            .disabled(s.stage.threads[i].entry_count() == 0);
-        thread_action(ui, s, look, fork, || Msg::Fork(id, None));
-        let apart = ActionRow::new("square.on.square", t!("Fork into own copy"))
-            .disabled(s.stage.threads[i].entry_count() == 0 || s.git.busy());
-        thread_action(ui, s, look, apart, || Msg::ForkApart(id));
-        thread_action(
-            ui,
-            s,
-            look,
-            ActionRow::new("square.and.arrow.down", t!("Export")),
-            || Msg::Timeline(TimelineMsg::Export),
-        );
-        let keys = shortcut(s, "Archive thread");
-        let archive = ActionRow::new("archivebox", t!("Archive"))
-            .disabled(busy)
-            .hint(&keys);
-        thread_action(ui, s, look, archive, || Msg::Archive(id));
-        thread_action(
-            ui,
-            s,
-            look,
-            ActionRow::new("trash", t!("Delete")).disabled(busy),
-            || Msg::Timeline(TimelineMsg::Delete),
-        );
-    });
+    })
 }
 
 fn snooze_choices(ui: &mut Ui<'_>, s: &State, look: &Look) {

@@ -21,14 +21,36 @@ pub fn on(s: &State, r: Response, msg: impl FnOnce() -> Msg) {
         s.send(msg())
     }
 }
-/// Closes the open menu on Escape or a click beside it.
-pub fn beside(ui: &mut Ui<'_>, s: &State) {
-    let renamed = s.naming.is_some() && ui.take_key(cpui::Key::Escape);
-    if outside(ui) {
-        s.send(Msg::Dismiss)
-    } else if renamed {
-        s.send(Msg::Rename(None))
+pub fn on_single(s: &State, r: Response, msg: impl FnOnce() -> Msg) {
+    if r.clicks() == 1 {
+        s.send(msg())
     }
+}
+pub const MENU: &str = "menu";
+pub const INNER_MENU: &str = "inner menu";
+/// Gives the focus back to where it was once a menu is gone, unless the state asks for another place.
+pub fn leave_menus(ui: &mut Ui<'_>, s: &State) {
+    let drawn = s.menus.take();
+    let before = ui.local("menus", Vec::<&str>::new);
+    for name in before {
+        if !drawn.contains(&name) && s.focus.is_none() {
+            ui.close_dialog(name)
+        }
+    }
+    ui.local_mut("menus", Vec::new, |menus| *menus = drawn)
+}
+/// Draws a menu that closes on Escape or a click beside it.
+pub fn menu<R: Default>(ui: &mut Ui<'_>, s: &State, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let renamed = s.naming.is_some() && ui.take_key(cpui::Key::Escape);
+    s.menus.borrow_mut().push(MENU);
+    menu_layer(ui, MENU, |ui, closed| {
+        if closed {
+            s.send(Msg::Dismiss)
+        } else if renamed {
+            s.send(Msg::Rename(None))
+        }
+        body(ui)
+    })
 }
 /// Dims the window behind a dialog, which closes like a menu.
 pub fn behind(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -37,7 +59,7 @@ pub fn behind(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
 }
 /// A menu at a control, above it in the lower half of the window and below it otherwise.
-pub fn menu_at<R>(
+pub fn menu_at<R: Default>(
     ui: &mut Ui<'_>,
     s: &State,
     look: &Look,
@@ -47,8 +69,7 @@ pub fn menu_at<R>(
 ) -> R {
     let up = at.y > ui.window_size().1 / 2.;
     let edge = if up { at.y - 4. } else { at.y + at.h + 4. };
-    beside(ui, s);
-    popup(ui, look, at.x, edge, width, up, body).0
+    menu(ui, s, |ui| popup(ui, look, at.x, edge, width, up, body).0)
 }
 /// A row of a menu with a mark, a label and a faint hint at its end.
 pub fn menu_line(ui: &mut Ui<'_>, look: &Look, mark: &str, label: &str, hint: &str) -> Response {

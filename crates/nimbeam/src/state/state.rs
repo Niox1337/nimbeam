@@ -261,6 +261,8 @@ pub struct State {
     pub now_ms: u64,
     pub messages: std::cell::RefCell<VecDeque<Msg>>,
     pub focus: Option<Focus>,
+    /// The menus drawn in this pass.
+    pub menus: std::cell::RefCell<Vec<&'static str>>,
     pub quit: bool,
     /// Whether the user gives up the threads that could not be saved.
     pub leave_unsaved: bool,
@@ -348,6 +350,7 @@ impl Default for State {
             still: Default::default(),
             now_ms: Default::default(),
             messages: Default::default(),
+            menus: Default::default(),
             focus: Default::default(),
             quit: false,
             leave_unsaved: false,

@@ -288,26 +288,27 @@ fn appearance_choices_and_confirmed_reset_at_the_smallest_window_leave_other_pre
                 }
                 return;
             }
-            if outside(ui) {
-                self.menu = None;
-                return;
-            }
-            let value = popup(ui, l, 192., 124., 248., false, |ui| {
-                if menu == "Light theme" {
-                    theme_menu(ui, l, false, &self.a.light_theme, &[], 0)
-                } else {
-                    appearance_menu(
-                        ui,
-                        l,
-                        &mut self.field,
-                        menu == "Accent",
-                        &self.a.interface_font,
-                        &self.families,
-                        0,
-                    )
+            let value = menu_layer(ui, "menu", |ui, closed| {
+                if closed {
+                    self.menu = None
                 }
-            })
-            .0;
+                popup(ui, l, 192., 124., 248., false, |ui| {
+                    if menu == "Light theme" {
+                        theme_menu(ui, l, false, &self.a.light_theme, &[], 0)
+                    } else {
+                        appearance_menu(
+                            ui,
+                            l,
+                            &mut self.field,
+                            menu == "Accent",
+                            &self.a.interface_font,
+                            &self.families,
+                            0,
+                        )
+                    }
+                })
+                .0
+            });
             if let Some(value) = value {
                 match menu {
                     "Light theme" => self.a.light_theme = value,

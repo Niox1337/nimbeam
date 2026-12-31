@@ -838,12 +838,15 @@ fn inner_menu(
     width: f32,
     body: impl FnOnce(&mut Ui<'_>),
 ) {
-    if outside(ui) {
-        s.send(Msg::Flow(FlowMsg::Menu(None)))
-    }
     let up = at.y > ui.window_size().1 / 2.;
     let edge = if up { at.y - 4. } else { at.bottom() + 4. };
-    popup(ui, look, at.x, edge, width, up, body);
+    s.menus.borrow_mut().push(INNER_MENU);
+    menu_layer(ui, INNER_MENU, |ui, closed| {
+        if closed {
+            s.send(Msg::Flow(FlowMsg::Menu(None)))
+        }
+        popup(ui, look, at.x, edge, width, up, body);
+    })
 }
 
 fn choice_row(ui: &mut Ui<'_>, look: &Look, name: &str, chosen: bool) -> Response {
