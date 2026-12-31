@@ -11,9 +11,10 @@ use std::{
 
 /// The folders with conversations and their files.
 const FOLDERS: [&str; 4] = ["attachments", "media", "timeline", "archive"];
-pub(super) const FILES: [&str; 6] = [
+pub(super) const FILES: [&str; 7] = [
     "drafts.json",
     "usage.json",
+    "activity.json",
     "commands.json",
     "models.json",
     "index.json",
@@ -291,7 +292,7 @@ fn copy_all(from: &str, to: &str, made: &mut Vec<PathBuf>) -> io::Result<(Vec<Pa
         }
         let bytes = moved_text(&path, &links)?;
         if !copy_file(&path, &to, bytes.as_deref(), made)?
-            && matches!(name, "drafts.json" | "usage.json")
+            && matches!(name, "drafts.json" | "usage.json" | "activity.json")
         {
             let mut rows: Vec<Value> = serde_json::from_slice(&fs::read(&to)?)?;
             let bytes = bytes.map_or_else(|| fs::read(&path), Ok)?;

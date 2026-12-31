@@ -1,7 +1,6 @@
 use crate::view::{common::member_key, usage::*, widgets::*};
 use crate::*;
 use cpui::Ui;
-use nimbeam_locale::t;
 
 /// The limits, resets and costs of every account in use.
 pub(super) fn usage_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
@@ -19,7 +18,5 @@ pub(super) fn usage_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             account_usage(ui, s, look, m, false, totals)
         });
     }
-    if empty {
-        meter_note(ui, look, t!("No usage data yet"));
-    }
+    super::activity::activity(ui, s, look, empty);
 }

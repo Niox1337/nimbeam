@@ -57,9 +57,12 @@ fn codex_and_antigravity_distinguish_used_from_remaining_limits() -> serde_json:
         r#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":40}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1798929120},"secondary":null}}}"#,
     )?);
     assert!(r.limits.len() == 1 && r.limits[0].name == "Week" && r.tightest("") == Some(40));
-    let event = codex_tokens(&from_str(
-        r#"{"tokenUsage":{"last":{"totalTokens":42},"total":{"totalTokens":500},"modelContextWindow":100}}"#,
-    )?);
+    let event = codex_tokens(
+        &from_str(
+            r#"{"tokenUsage":{"last":{"totalTokens":42},"total":{"totalTokens":500},"modelContextWindow":100}}"#,
+        )?,
+        "",
+    );
     let Some(Event::Meter(data)) = event else {
         panic!("Expected Meter")
     };

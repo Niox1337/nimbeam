@@ -1,4 +1,5 @@
 use super::*;
+use nimbeam_core::{ACTIVITY_DAYS, DAY_MS};
 use nimbeam_locale::{mark, t, tr};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Meter {
@@ -175,6 +176,19 @@ pub fn local_date(ms: u64) -> String {
         t.tm_mday
     )
 }
+/// The dates of the days whose activity is kept, today first.
+pub fn past_days(now_ms: u64) -> impl DoubleEndedIterator<Item = String> {
+    // Noon stays on its date where the clocks change.
+    let hour = civil(now_ms, true).map_or(12, |t| t.tm_hour as u64);
+    let noon = (now_ms + DAY_MS / 2).saturating_sub(hour * DAY_MS / 24);
+    (0..ACTIVITY_DAYS as u64).map(move |n| local_date(noon.saturating_sub(n * DAY_MS)))
+}
+pub fn save_activity(s: &mut State, dir: &str) {
+    let oldest = past_days(s.now_ms).next_back().unwrap_or_default();
+    if !s.stage.usage.save_activity(dir, &oldest) {
+        s.notice = t!("Usage costs could not be saved.").into()
+    }
+}
 /// The time of a moment today, the weekday within six days, else the date.
 pub fn reset_label(seconds: i64, day: &str, now_ms: u64) -> String {
     if !(1..=9223372036).contains(&seconds) {
@@ -295,6 +309,8 @@ pub fn poll_meters(
         }
     }
     s.meters.check_age = false;
+    save_activity(s, dir);
+    let u = &mut s.stage.usage;
     if u.unreadable {
         if s.notice.is_empty() {
             s.notice = t!("Usage costs could not be read.").into()

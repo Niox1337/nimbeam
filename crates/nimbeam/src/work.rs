@@ -819,12 +819,15 @@ impl Work {
         self.phones.finish(s, &self.dir);
         self.titles.clear();
         self.suggesting = None;
+        self.sides.clear();
         s.stage.resting.clear();
         self.errands.clear();
         self.setups.clear();
         self.step_setups.clear();
         self.tasks.clear();
         s.stage.cut();
+        s.stage.usage.retry_activity();
+        save_activity(s, &self.dir);
         if let Some(git) = self.git.take() {
             finish_history(s, &git.requests, &git.replies, self.path.as_deref());
             git.finish()

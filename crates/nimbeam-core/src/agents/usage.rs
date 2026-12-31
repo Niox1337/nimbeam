@@ -70,6 +70,8 @@ pub struct Reading {
     pub context: Option<Context>,
     pub cost: Option<u64>,
     pub session: String,
+    /// The tokens since the last report without those from a cache.
+    pub fresh: u64,
 }
 
 impl Commands {
@@ -361,13 +363,12 @@ pub(crate) fn claude_result(v: &Value, out: &mut Vec<Event>) {
     };
     let usage = &v["usage"];
     if let Some(mut tokens) = count_at(usage, "input_tokens") {
-        for field in [
-            "output_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-        ] {
+        for field in ["output_tokens", "cache_creation_input_tokens"] {
             tokens = tokens.saturating_add(count_at(usage, field).unwrap_or_default())
         }
+        r.fresh = tokens;
+        tokens =
+            tokens.saturating_add(count_at(usage, "cache_read_input_tokens").unwrap_or_default());
         r.context = Some(Context {
             tokens: Some(tokens),
             ..Default::default()

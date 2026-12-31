@@ -28,6 +28,19 @@ pub(crate) struct Charge {
     pub(crate) micros: u64,
 }
 
+/// What an agent did on one day.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+pub struct DayUse {
+    pub day: String,
+    pub agent: Agent,
+    pub turns: u64,
+    pub tokens: u64,
+}
+
+/// How many days of activity are kept.
+pub const ACTIVITY_DAYS: usize = 30;
+
 #[derive(Default)]
 pub struct Usage {
     pub accounts: HashMap<u64, Allowance>,
@@ -49,6 +62,13 @@ pub struct Usage {
     pub(crate) ledger: Vec<Charge>,
     pub(crate) pending: Vec<Charge>,
     pub(crate) dirty: bool,
+    /// The activity of the last days, the oldest first.
+    pub activity: Vec<DayUse>,
+    noted: bool,
+    /// Whether stored activity could not be read and must not be replaced.
+    blocked: bool,
+    /// Whether the last save of the activity failed.
+    failed: bool,
     pub unreadable: bool,
 }
 
@@ -159,6 +179,27 @@ impl Usage {
         self.dirty = true;
     }
 
+    /// Adds to what an agent did today.
+    pub(crate) fn note(&mut self, agent: Agent, turns: u64, tokens: u64) {
+        if self.day.is_empty() || turns + tokens == 0 {
+            return;
+        }
+        let today = |a: &&mut DayUse| a.day == self.day && a.agent == agent;
+        if let Some(a) = self.activity.iter_mut().rev().find(today) {
+            a.turns += turns;
+            a.tokens = a.tokens.saturating_add(tokens)
+        } else {
+            self.activity.push(DayUse {
+                day: self.day.clone(),
+                agent,
+                turns,
+                tokens,
+            })
+        }
+        // What a turn has used is stored once it ends.
+        self.noted |= turns > 0
+    }
+
     pub fn totals(&self, m: Member, thread: Option<u64>) -> Option<(u64, u64, u64)> {
         if self.unreadable {
             return None;
@@ -191,6 +232,14 @@ impl Usage {
                 }
             }
         }
+        let activity = format!("{dir}/../activity.json");
+        match fs::read(&activity).map(|bytes| serde_json::from_slice(&bytes)) {
+            Ok(Ok(rows)) => self.activity = rows,
+            Ok(Err(_)) => {
+                self.blocked = fs::rename(&activity, format!("{activity}.unreadable")).is_err()
+            }
+            Err(e) => self.blocked = e.kind() != std::io::ErrorKind::NotFound,
+        }
         let path = format!("{dir}/../usage.json");
         if matches!(fs::symlink_metadata(&path),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
             return;
@@ -202,6 +251,25 @@ impl Usage {
             self.ledger = rows;
             self.unreadable = false;
         }
+    }
+
+    /// Lets a save that failed be tried again.
+    pub fn retry_activity(&mut self) {
+        self.noted |= self.failed
+    }
+
+    /// Saves the activity since `oldest` and forgets the rest.
+    pub fn save_activity(&mut self, dir: &str, oldest: &str) -> bool {
+        if !self.noted {
+            return true;
+        }
+        self.activity.retain(|a| *a.day >= *oldest);
+        let path = format!("{dir}/../activity.json");
+        let text = serde_json::to_string(&self.activity).unwrap_or_default();
+        self.noted = false;
+        self.failed =
+            self.blocked || fs::create_dir_all(dir).is_err() || write_whole(&path, &text).is_err();
+        !self.failed
     }
 
     pub fn save_costs(&mut self, dir: &str) -> bool {
@@ -224,6 +292,7 @@ pub(crate) fn measure_usage(g: &mut Stage, seat: Seat, mut r: Reading) {
     let m = seat.member();
     let t = &mut g.threads[i];
     let u = &mut g.usage;
+    u.note(m.agent, 0, r.fresh);
     if seat.part.is_none()
         && let Some(mut c) = r.context.take()
     {

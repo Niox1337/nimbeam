@@ -531,6 +531,7 @@ impl Stage {
         self.live.retain(|&s| s != seat);
         self.prompts.held.remove(&id);
         let handed = self.handed.remove(&seat) || done;
+        self.usage.note(seat.agent, u64::from(handed), 0);
         if !self.busy(id) {
             self.began_ns.remove(&id);
             self.heard_ns.remove(&id);

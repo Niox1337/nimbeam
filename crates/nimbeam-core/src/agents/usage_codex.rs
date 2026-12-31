@@ -78,7 +78,8 @@ pub(crate) fn codex_usage(v: &Value) -> Reading {
     r
 }
 
-pub(crate) fn codex_tokens(v: &Value) -> Option<Event> {
+/// `turn` is the one that runs. Codex also reports an earlier one when it opens a session.
+pub(crate) fn codex_tokens(v: &Value, turn: &str) -> Option<Event> {
     let u = v.get("tokenUsage")?;
     let c = Context {
         size: count_at(u, "modelContextWindow").unwrap_or_default(),
@@ -86,8 +87,12 @@ pub(crate) fn codex_tokens(v: &Value) -> Option<Event> {
         tokens: count_at(&u["total"], "totalTokens"),
         ..Default::default()
     };
+    let last = |name| count_at(&u["last"], name).unwrap_or_default();
+    let new = last("inputTokens").saturating_sub(last("cachedInputTokens"));
+    let own = !turn.is_empty() && text_at(v, "turnId") == turn;
     Some(Event::Meter(Reading {
         context: Some(c),
+        fresh: if own { new + last("outputTokens") } else { 0 },
         ..Default::default()
     }))
 }

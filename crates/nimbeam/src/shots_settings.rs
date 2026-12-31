@@ -113,6 +113,21 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
     if section == Section::Usage {
         s.offer();
         s.now_ms = 1_798_500_000_000;
+        for n in 0..24u64 {
+            let day = local_date(s.now_ms - n * nimbeam_core::DAY_MS);
+            for (agent, turns, tokens) in [
+                (Agent::Claude, n * 7 % 23, n * 41_000),
+                (Agent::Codex, n * 5 % 11, n * 90_000),
+                (Agent::Antigravity, n % 4, 0),
+            ] {
+                s.stage.usage.activity.push(nimbeam_core::DayUse {
+                    day: day.clone(),
+                    agent,
+                    turns,
+                    tokens,
+                })
+            }
+        }
         s.stage.usage.now_ms = s.now_ms;
         let limit = |name: &str, used, reset| nimbeam_core::Limit {
             name: name.into(),
