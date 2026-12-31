@@ -334,9 +334,11 @@ fn form() -> Card {
 fn picture(h: &Harness<Remote>, name: &str) {
     let width = if name.contains("wide") { 1024. } else { 390. };
     for text in h.all(Role::Label) {
+    // Elements report only what a scrolled page shows of them, and a tall window shows all.
+    let tall = h.snapshot().height > 3000;
         let r = text.rect();
         assert!(
-            r.x >= 0. && r.x + r.w <= width + 0.1,
+            r.x > 0. && r.x + r.w < width,
             "{name}: {:?} {r:?}",
             text.name()
         );
@@ -345,7 +347,7 @@ fn picture(h: &Harness<Remote>, name: &str) {
         let r = button.rect();
         let line = button.name().is_some_and(|n| n.contains("\n> "));
         assert!(
-            (line || r.h >= 43.9) && r.w >= 43.9 && r.x >= 0. && r.x + r.w <= width + 0.1,
+            (line || !tall || r.h >= 43.9) && r.w >= 43.9 && r.x >= 0. && r.x + r.w <= width + 0.1,
             "{name}: {:?} {r:?}",
             button.name()
         );
@@ -417,10 +419,14 @@ fn a_request_is_read_and_answered() {
 
 #[test]
 fn every_page_fits() {
-    for dark in [false, true] {
-        let tag = if dark { "dark" } else { "light" };
+    for (tag, dark, height) in [
+        ("light", false, 780),
+        ("dark", true, 780),
+        ("tall", true, 6000),
+    ] {
         let (mut h, _folder, _) = app(&format!("pages-{tag}"), dark, 2.);
         hear(&mut h, threads());
+        h.resize(390, height);
         picture(&h, &format!("list-{tag}"));
         h.app.session.show(Some(3));
         hear(&mut h, page(None, &["Then update the notes"]));
@@ -954,11 +960,12 @@ fn screens(h: &mut Harness<Remote>, tag: &str) {
 
 #[test]
 fn inbox_and_sheets_fit() {
-    for (tag, dark, width, scale) in [
-        ("dark", true, 390, 1.),
-        ("light", false, 390, 1.),
-        ("large", true, 390, 1.6),
-        ("wide", false, 1024, 1.),
+    for (tag, dark, width, height, scale) in [
+        ("dark", true, 390, 844, 1.),
+        ("light", false, 390, 844, 1.),
+        ("large", true, 390, 844, 1.6),
+        ("wide", false, 1024, 844, 1.),
+        ("tall", false, 390, 4000, 1.),
     ] {
         let (mut h, _dir, desk) = app(tag, dark, 1.);
         desk.picker.set(true);
@@ -968,7 +975,7 @@ fn inbox_and_sheets_fit() {
             bottom: 22.,
             ..cpui::Edges::all(0)
         });
-        h.resize(width, 844);
+        h.resize(width, height);
         screens(&mut h, tag)
     }
 }

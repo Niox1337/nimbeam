@@ -171,6 +171,7 @@ fn step(
         .items_center()
         .min_h(TOUCH)
         .children(|ui| {
+            let room = ui.available_width() - 2. * (PAD + SMALL);
             if running {
                 ring(ui, l, None)
             } else {
@@ -203,6 +204,7 @@ fn step(
                 .text_color(l.color(tone))
                 .line_height(MONO)
                 .w_fill()
+                .when(group, |w| w.w(room))
                 .when(!group, |w| w.truncate())
                 .aria_label(&label);
             }
