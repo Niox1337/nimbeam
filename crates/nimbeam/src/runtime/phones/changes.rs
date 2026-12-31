@@ -1,7 +1,8 @@
 use super::*;
+use crate::listed_path;
 use nimbeam_core::{
-    Change, GitError, GitReply, GitRequest, GitWork, LineKind, Report, Sources, git_worker,
-    list_changes, load_change, load_marks,
+    Change, GitError, GitReply, GitRequest, GitWork, LineKind, Report, Sources, below, git_worker,
+    load_change, load_marks,
 };
 use nimbeam_link::{Changes, File, Line, Place};
 use std::sync::mpsc;
@@ -62,6 +63,8 @@ fn mark(marks: &RandomState, folder: &str, thread: u64, report: &Report) -> Stri
 /// The changes as a phone has seen them. The files have no lines, but the marks of what is in them.
 pub(super) struct Snapshot {
     folder: String,
+    /// The repository below the folder, if the folder is in none itself.
+    repo: String,
     report: Report,
     changes: Changes,
 }
@@ -71,20 +74,25 @@ fn read(marks: &RandomState, folder: String, thread: u64) -> Result<Snapshot, Gi
         thread,
         ..Sources::default()
     };
-    let mut report = list_changes(&folder, &sources)?;
+    let listed = crate::list_folder(&folder, "", |_| sources.clone())?;
+    let (mut report, repo) = (listed.report, listed.repo);
+    let place = below(&folder, &repo);
     if !report.changes.is_empty() {
-        report.changes = load_marks(&folder, &report.comparison, &report.changes)?
+        report.changes = load_marks(&place, &report.comparison, &report.changes)?
     }
     let file = |f: &Change| File {
-        path: f.path.clone(),
+        path: listed_path(&repo, &f.path),
         added: f.added,
         removed: f.removed,
     };
     let changes = Changes {
         thread,
         ready: true,
-        seen: mark(marks, &folder, thread, &report),
-        branch: report.branch.clone(),
+        seen: mark(marks, &place, thread, &report),
+        branch: match &*repo {
+            "" => report.branch.clone(),
+            name => format!("{name} · {}", report.branch),
+        },
         files: report.changes.iter().map(file).collect(),
         blocked: if report.tracked {
             ""
@@ -95,6 +103,7 @@ fn read(marks: &RandomState, folder: String, thread: u64) -> Result<Snapshot, Gi
     };
     Ok(Snapshot {
         folder,
+        repo,
         report,
         changes,
     })
@@ -240,14 +249,23 @@ fn places(file: &Change) -> Vec<Place> {
 }
 
 impl Snapshot {
+    /// The path of a file as phones know it.
+    fn listed(&self, file: &Change) -> String {
+        listed_path(&self.repo, &file.path)
+    }
+
     /// Reads a file with its lines, unless something else is in it by now.
     fn load(&self, path: &str) -> Result<Change, Outcome> {
-        let listed = self.report.changes.iter().find(|f| f.path == path);
+        let listed = self.report.changes.iter().find(|f| self.listed(f) == path);
         let listed = listed.ok_or(Outcome::Changed)?;
-        load_change(&self.folder, &self.report.comparison, listed)
-            .ok()
-            .filter(|f| f.selection() == listed.selection())
-            .ok_or(Outcome::Changed)
+        load_change(
+            &below(&self.folder, &self.repo),
+            &self.report.comparison,
+            listed,
+        )
+        .ok()
+        .filter(|f| f.selection() == listed.selection())
+        .ok_or(Outcome::Changed)
     }
 
     pub fn file(&self, path: &str) -> Found {
@@ -265,7 +283,7 @@ impl Snapshot {
             Action::Commit { paths, message, .. } => {
                 let wanted: HashSet<_> = paths.iter().collect();
                 let files = report.changes.iter();
-                let files = files.filter(|f| wanted.contains(&f.path));
+                let files = files.filter(|f| wanted.contains(&self.listed(f)));
                 let files: Vec<_> = files.map(Change::selection).collect();
                 if files.is_empty() || files.len() != paths.len() {
                     return Err(Outcome::Changed);
@@ -323,7 +341,7 @@ pub(super) fn write(
         if live.strong_count() == 0 {
             return Err(Outcome::Gone);
         }
-        git(&snap.folder, work, login.as_deref())?;
+        git(&below(&snap.folder, &snap.repo), work, login.as_deref())?;
         Ok(None)
     })
     .map_err(|_| refused(mark!("Could not start Git.")))
@@ -350,6 +368,7 @@ mod tests {
             };
             Snapshot {
                 folder: "folder".into(),
+                repo: String::new(),
                 report,
                 changes,
             }

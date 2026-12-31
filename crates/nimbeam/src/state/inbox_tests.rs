@@ -15,6 +15,8 @@ fn settling_leaves_the_thread_searchable_and_a_cue_returns_it_to_the_timeline() 
         path: "/copy".into(),
         base: "base".into(),
         branch: "nimbeam/fix".into(),
+        inside: String::new(),
+        repos: vec![],
     });
     search(&mut s, "", "NIMBEAM/FIX")?;
     assert_eq!(s.timeline.search.hits[0].id, 7);

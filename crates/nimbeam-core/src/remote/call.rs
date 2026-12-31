@@ -1,7 +1,7 @@
 use super::{Host, hang_up, host_of, hosts, is_remote, known, own_path, remote_folder};
 use crate::{
     Change, Comparison, Disk, FileJob, Folders, GitError, GitReply, GitWork, MergeResult,
-    PullBranch, PullText, Sources, Untrusted,
+    PullBranch, PullReport, PullText, Sources, Untrusted,
     changes::trusted_on,
     checkpoint_now,
     runtime::{HostProxy, PROXY_OFF, host_proxy},
@@ -30,12 +30,18 @@ pub enum Call {
         kept: Vec<String>,
     },
     Git(GitWork),
+    /// The state of the files, for the run of a thread with this checkpoint.
+    State(u64, u64),
+    /// The repositories below the folder.
+    Repositories,
     Changes(Sources),
     Change(Comparison, Change),
     Marks(Comparison, Vec<Change>),
     Find(Comparison, String, u64, Vec<Change>),
     Pull,
     CreatePull(PullBranch, PullText),
+    /// Reads the pull request with this number of a repository.
+    ReadPull(String, u64),
     Files,
     Names,
     Links(Vec<String>),
@@ -160,13 +166,14 @@ pub(super) fn ask<R: DeserializeOwned>(
     let mut request = json!({"folder": folder, "trusted": trusted_on(target), "call": call});
     localize(&mut request);
     let root = winc_backend::virtual_path(target, b"/");
-    use GitWork::{Commit, Create, Merge, Push};
+    use GitWork::{Commit, Create, Fork, Merge, Push};
     // Hooks, signing programs and the GitHub CLI find their settings and keys in the variables.
     let login = matches!(
         call,
-        Call::Git(Commit { .. } | Create(_) | Merge(_) | Push { .. })
+        Call::Git(Commit { .. } | Create(_) | Fork(_) | Merge(_) | Push { .. })
             | Call::Pull
             | Call::CreatePull(..)
+            | Call::ReadPull(..)
     );
     let mut exec = program(host, login, "call").keep_stdin();
     if login || matches!(call, Call::Git(_)) {
@@ -255,6 +262,10 @@ pub(crate) fn git(folder: &str, work: &GitWork) -> io::Result<Vec<GitReply>> {
         },
         GitReply::Untrusted(found) => GitReply::Untrusted(found.on(&target)),
         GitReply::Created(mut copy) => {
+            for copy in copy.repos.iter_mut() {
+                copy.path = remote_folder(&target, &copy.path);
+                copy.origin = remote_folder(&target, &copy.origin)
+            }
             copy.path = remote_folder(&target, &copy.path);
             copy.origin = remote_folder(&target, &copy.origin);
             GitReply::Created(copy)
@@ -275,6 +286,10 @@ pub(crate) fn pull(folder: &str) -> Result<PullBranch, GitError> {
     let mut branch: PullBranch = call::<Result<_, GitError>>(folder, &Call::Pull)??;
     branch.root = remote_folder(&target, &branch.root);
     Ok(branch)
+}
+
+pub(crate) fn read_pull(folder: &str, repo: &str, number: u64) -> Result<PullReport, GitError> {
+    call::<Result<_, GitError>>(folder, &Call::ReadPull(repo.into(), number))?
 }
 
 pub(crate) fn create_pull(branch: &PullBranch, text: &PullText) -> Result<(), GitError> {

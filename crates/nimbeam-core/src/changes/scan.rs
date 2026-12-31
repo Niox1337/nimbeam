@@ -26,11 +26,21 @@ pub enum Scope {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Comparison {
     pub root: String,
+    /// The folder of the project below the root.
     pub prefix: String,
+    /// Whether changes outside of that folder count too.
+    whole: bool,
     base: String,
     target: String,
     cached: bool,
     ignore: bool,
+}
+
+impl Comparison {
+    /// The compared folder, seen from the root.
+    fn folder(&self) -> String {
+        format!("./{}", if self.whole { "" } else { &self.prefix })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -74,6 +84,9 @@ pub struct Sources {
     pub original: String,
     pub scope: Scope,
     pub ignore: bool,
+    /// Set for one of several repositories in a folder.
+    #[serde(default)]
+    pub space: String,
 }
 
 pub fn reader(folder: &str) -> Result<Repository, GitError> {
@@ -193,7 +206,7 @@ impl Repository {
                 }
             }
         }
-        let last = if refs.contains_key(checkpoint_ref(src.thread, src.last).as_str()) {
+        let last = if refs.contains_key(checkpoint_ref(src.thread, &src.space, src.last).as_str()) {
             src.last
         } else {
             0
@@ -209,7 +222,7 @@ impl Repository {
         }
         let mut next = "";
         for &n in &src.prompts {
-            let Some(&start) = refs.get(checkpoint_ref(src.thread, n).as_str()) else {
+            let Some(&start) = refs.get(checkpoint_ref(src.thread, &src.space, n).as_str()) else {
                 continue;
             };
             if n != last {
@@ -218,7 +231,7 @@ impl Repository {
             if number == n {
                 cmp.base = start.to_owned();
                 cmp.target = refs
-                    .get(end_ref(src.thread, n).as_str())
+                    .get(end_ref(src.thread, &src.space, n).as_str())
                     .copied()
                     .unwrap_or(next)
                     .to_owned();
@@ -227,12 +240,12 @@ impl Repository {
         }
         if number == last && last != 0 && cmp.base.is_empty() {
             cmp.base = refs
-                .get(checkpoint_ref(src.thread, last).as_str())
+                .get(checkpoint_ref(src.thread, &src.space, last).as_str())
                 .copied()
                 .unwrap_or_default()
                 .to_owned();
             cmp.target = refs
-                .get(end_ref(src.thread, last).as_str())
+                .get(end_ref(src.thread, &src.space, last).as_str())
                 .copied()
                 .unwrap_or_default()
                 .to_owned();
@@ -345,7 +358,9 @@ impl Repository {
             .git()
             .inspect(&root.trust_root())
             .map_err(GitError::new)?;
-        let folder = format!("./{}", report.comparison.prefix);
+        // A copy is merged and removed as a whole.
+        report.comparison.whole = !src.original.is_empty();
+        let folder = report.comparison.folder();
         root.branches(&mut report, &src.original)?;
         report.staged = !root
             .names(&[
@@ -472,7 +487,7 @@ impl Repository {
         let alone = |f: &Change| f.replaced || f.path.bytes().any(quoted);
         let mut found = HashMap::new();
         if files.iter().any(|f| !f.extra) {
-            let folder = format!("./{}", c.prefix);
+            let folder = c.folder();
             let mut args = diff_args(c, false, false, &c.base);
             args.push(&folder);
             root.read_marks(&args, "", &mut found)?;

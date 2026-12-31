@@ -1,23 +1,26 @@
 use super::{
     GitError, GitReply, Repository,
-    git::TempFile,
+    git::{TempFile, git_command},
     process::{read_bytes, read_text},
 };
+use crate::remote::{Call, there};
 use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
+    io::Write,
     path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
 };
 
-pub fn checkpoint_ref(thread: u64, number: u64) -> String {
-    format!("refs/nimbeam/{thread}/{number}")
+/// `space` tells the repositories of one folder apart, which can be worktrees that share their refs.
+pub fn checkpoint_ref(thread: u64, space: &str, number: u64) -> String {
+    format!("refs/nimbeam/{thread}/{space}{number}")
 }
-pub(super) fn end_ref(thread: u64, number: u64) -> String {
-    format!("refs/nimbeam/{thread}/end-{number}")
+pub(super) fn end_ref(thread: u64, space: &str, number: u64) -> String {
+    format!("refs/nimbeam/{thread}/{space}end-{number}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,9 +42,44 @@ pub struct Preview {
     pub number: u64,
     pub count: u64,
     pub files: Vec<RestoreFile>,
+    /// What changes in each repository, if the folder holds several.
+    #[serde(default)]
+    pub parts: Vec<(String, Preview)>,
     before: String,
     target: String,
     prefix: String,
+}
+
+impl Preview {
+    pub(super) fn of(thread: u64, number: u64) -> Self {
+        Self {
+            thread,
+            number,
+            count: 0,
+            files: Vec::new(),
+            parts: Vec::new(),
+            before: String::new(),
+            target: String::new(),
+            prefix: String::new(),
+        }
+    }
+}
+
+/// What is in the files of a folder. Both are empty when it is not known.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderState {
+    pub now: String,
+    /// At the end of a run.
+    pub ended: String,
+}
+
+/// Reads the state of a folder, and the one at the end of the run with this checkpoint.
+pub fn folder_state(folder: &str, thread: u64, number: u64) -> Result<FolderState, GitError> {
+    there(
+        folder,
+        || Call::State(thread, number),
+        || git_command(folder, None)?.states(thread, number),
+    )?
 }
 
 /// Monotonic nanoseconds for checkpoint deadlines.
@@ -53,7 +91,7 @@ pub fn checkpoint_now() -> u64 {
 /// The state of a folder, and the paths whose files are not in it.
 pub(super) struct Snapshot {
     pub tree: String,
-    skipped: Vec<Vec<u8>>,
+    pub(super) skipped: Vec<Vec<u8>>,
 }
 
 /// A path that differs between two trees, with its entry in the first one.
@@ -238,9 +276,9 @@ impl Repository {
         }
         let commit = self.commit_tree(&snapshot.tree, &[], &message, until)?;
         let name = if end {
-            end_ref(thread, number)
+            end_ref(thread, &self.space, number)
         } else {
-            checkpoint_ref(thread, number)
+            checkpoint_ref(thread, &self.space, number)
         };
         self.within(until, &["update-ref", "--no-deref", &name, &commit, ""], "")?;
         Ok(())
@@ -279,6 +317,48 @@ impl Repository {
         })
     }
 
+    /// The state of the folder with those of the repositories below it.
+    fn states(&self, thread: u64, number: u64) -> Result<FolderState, GitError> {
+        let names = self.parts()?;
+        if names.is_empty() {
+            return self.state(thread, number);
+        }
+        let states = self.each(&names, |r| r.state(thread, number))?;
+        let known = states.iter().all(|(_, state)| !state.ended.is_empty());
+        let all = |of: fn(&FolderState) -> &str| {
+            let lines = states.iter().map(|(name, s)| format!("{name} {}\n", of(s)));
+            lines.collect::<String>()
+        };
+        Ok(FolderState {
+            now: all(|s| &s.now),
+            ended: if known {
+                all(|s| &s.ended)
+            } else {
+                String::new()
+            },
+        })
+    }
+
+    fn state(&self, thread: u64, number: u64) -> Result<FolderState, GitError> {
+        if !self.tracked(0)? {
+            return Ok(FolderState::default());
+        }
+        let prefix = self.run(&["rev-parse", "--show-prefix"], "")?;
+        let prefix = prefix.trim_end_matches('/');
+        let temp = TempFile::create()?;
+        let [real, objects] = self.git_paths(0)?;
+        let (staged, _staging) = self.staged(&objects)?;
+        let snapshot = staged.snapshot(&real, &temp.path, 0)?;
+        let tree = |repo: &Self, of: &str| {
+            let name = format!("{of}:{prefix}");
+            repo.run(&["rev-parse", "-q", "--verify", &name], "")
+        };
+        Ok(FolderState {
+            now: tree(&staged, &snapshot.tree)?,
+            ended: tree(self, &end_ref(thread, &self.space, number)).unwrap_or_default(),
+        })
+    }
+
     /// Restore only if both trees still match the confirmed preview.
     pub fn compare(
         &self,
@@ -298,7 +378,7 @@ impl Repository {
         let (staged, staging) = self.staged(&objects)?;
         let root = staged.at(top.cwd.clone());
         let mut now = staged.snapshot(&real, index, 0)?;
-        let name = checkpoint_ref(thread, number);
+        let name = checkpoint_ref(thread, &self.space, number);
         let mut target = root.run(&["rev-parse", "--verify", &format!("{name}^{{tree}}")], "")?;
         now.skipped.extend(root.skipped(&name)?);
         let mut args = vec![
@@ -344,13 +424,12 @@ impl Repository {
             })
             .collect();
         let preview = Preview {
-            thread,
-            number,
             count: files.len() as u64,
             files,
             before: now.tree.clone(),
             target,
             prefix,
+            ..Preview::of(thread, number)
         };
         if expected != Some(&preview) || preview.count == 0 {
             return Ok(GitReply::Compared(preview));
@@ -483,7 +562,7 @@ impl Repository {
             return Ok(GitReply::Pruned(String::new()));
         }
         self.remove_copies(thread)?;
-        let prefix = format!("refs/nimbeam/{thread}/");
+        let prefix = format!("refs/nimbeam/{thread}/{}", self.space);
         let refs = self.run(&["for-each-ref", "--format=%(refname)", &prefix], "")?;
         let names: Vec<_> = refs.lines().filter(|n| n.starts_with(&prefix)).collect();
         if !names.is_empty() {

@@ -142,14 +142,11 @@ fn scan_request(s: &mut State, i: usize) -> Option<ReviewRequest> {
     if std::mem::take(&mut r.wanted) {
         r.loading = true;
         let t = &s.stage.threads[i];
-        let original = s
-            .stage
-            .threads
-            .iter()
-            .filter_map(|t| t.worktree.as_ref())
-            .find(|c| c.path == t.folder)
-            .map(|c| c.base.clone())
-            .unwrap_or_default();
+        let mut copies = s.stage.threads.iter().filter_map(|t| t.worktree.as_ref());
+        let copy = copies.find(|c| c.folder() == t.folder);
+        let original = copy.map(|c| c.base.clone()).unwrap_or_default();
+        let parts = copy.iter().flat_map(|c| &c.repos);
+        let bases = parts.map(|c| (c.path.clone(), c.base.clone())).collect();
         let prompts = t
             .entries
             .iter()
@@ -202,9 +199,19 @@ fn scan_request(s: &mut State, i: usize) -> Option<ReviewRequest> {
     ))
 }
 pub fn scanned(s: &mut State, result: ReviewResult) {
+    let Some(i) = s.at() else { return };
     let r = &mut s.review;
     match result {
-        ReviewResult::List(report) => s.show_report(report),
+        ReviewResult::List(listed, seen) => {
+            r.seen = seen;
+            if r.repo != listed.repo {
+                r.undo = None;
+                r.marking.clear()
+            }
+            (r.repo, r.repos) = (listed.repo, listed.repos);
+            s.show_report(listed.report)
+        }
+        ReviewResult::Mark(k, change) => s.file_marked(k, &change),
         ReviewResult::File(k, change, mut grid) => {
             if r.selected != Some(k) {
                 return;
@@ -280,7 +287,10 @@ pub fn look(s: &mut State, scans: &mut Option<Worker<ReviewResult>>, notify: &No
     let Some(action) = scan_request(s, i) else {
         return;
     };
-    let folder = s.stage.threads[i].folder.clone();
+    let folder = match action {
+        ReviewRequest::List(..) => s.stage.threads[i].folder.clone(),
+        _ => s.review_folder(i),
+    };
     match Worker::start(notify, move || read_changes(folder, action)) {
         Ok(worker) => {
             s.review.scanning = true;

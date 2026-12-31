@@ -13,6 +13,10 @@ pub struct Review {
     /// Whether the last attempt to list the changes has failed.
     pub failed: bool,
     pub report: Report,
+    /// The repository below the folder whose changes are shown, if the folder is in none itself.
+    pub repo: String,
+    /// All of those repositories with the number of files changed in each.
+    pub repos: Vec<(String, usize)>,
     pub loading: bool,
     pub load: Option<usize>,
     pub selected: Option<usize>,
@@ -319,20 +323,24 @@ pub fn decide(s: &mut State, file: usize, hunk: usize, id: &str, reject: bool) {
                 text: change.patch(h),
                 reverse: true,
                 thread: s.stage.threads[i].id,
+                repo: s.review.repo.clone(),
             })
         }
     } else {
+        let id = s.review.mark_of(id);
         let t = &mut s.stage.threads[i];
-        if t.accepted.iter().any(|x| x == id) {
-            t.accepted.retain(|x| x != id)
+        if t.accepted.contains(&id) {
+            t.accepted.retain(|x| *x != id)
         } else {
-            t.accepted.push(id.into())
+            t.accepted.push(id)
         }
-        s.stage.saves.push(t.id)
+        s.stage.saves.push(t.id);
+        s.count_hunks(file)
     }
 }
 pub enum Inspect {
     Menu,
+    Repository(String),
     Scope(Scope),
     Whitespace,
     Split,
@@ -355,6 +363,11 @@ pub fn inspect(s: &mut State, action: Inspect) {
                 s.focus = Some(Focus::Menu("working"))
             }
             return;
+        }
+        Inspect::Repository(name) => {
+            r.repo = name;
+            r.undo = None;
+            r.resume = true
         }
         Inspect::Scope(scope) => r.scope = scope,
         Inspect::Whitespace => r.ignore = !r.ignore,

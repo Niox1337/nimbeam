@@ -84,7 +84,7 @@ impl State {
         let (place, branch) = self.pull.found.as_ref()?;
         let report = &self.review.report;
         (self.review.open
-            && self.stage.threads[self.at()?].folder == place.folder
+            && self.review_folder(self.at()?) == place.folder
             && (!report.tracked || report.branch == place.branch))
             .then_some(branch)
     }
@@ -379,7 +379,7 @@ pub fn pull_work(
         return None;
     }
     let place = PullPlace {
-        folder: s.stage.threads[i].folder.clone(),
+        folder: s.review_folder(i),
         branch: report.branch.clone(),
         head: report.head.clone(),
         ahead: report.ahead,

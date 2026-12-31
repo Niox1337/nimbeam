@@ -165,7 +165,7 @@ impl State {
         else {
             return;
         };
-        let path = &file.path;
+        let path = &*self.listed_path(&file.path);
         if self.review.scope == Scope::Working
             && let Some(thread) = self.current
         {

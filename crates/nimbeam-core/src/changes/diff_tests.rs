@@ -45,6 +45,7 @@ pub(super) fn test_git(dir: &str) -> Repository {
         cwd: dir.to_owned(),
         asked: false,
         staging: None,
+        space: String::new(),
     }
 }
 

@@ -133,7 +133,7 @@ pub fn checkpoint_ends(s: &mut State, requests: &Sender<GitRequest>, path: Optio
             || s.stage
                 .jobs
                 .iter()
-                .any(|j| j.seat.thread == thread && j.seat.part.is_some())
+                .any(|j| j.seat.thread == thread && (j.checked || j.seat.part.is_some()))
             || s.stage.preparations.iter().any(|w| w.thread == thread)
         {
             return true;

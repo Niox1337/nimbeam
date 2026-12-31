@@ -123,6 +123,11 @@ impl GitError {
             untrusted: None,
         }
     }
+    /// Names the repository that an error is about.
+    pub(super) fn within(mut self, name: &str) -> Self {
+        self.message = format!("{name}: {}", self.message);
+        self
+    }
     pub(super) fn access(path: &str) -> Self {
         Self {
             message: t!("Git could not access {path}.", path),
@@ -154,6 +159,8 @@ pub struct Repository {
     pub(super) asked: bool,
     /// The folder for new objects and the one with the others, while they are kept apart.
     pub(super) staging: Option<(String, String)>,
+    /// What tells its checkpoints from those of the other repositories of a folder.
+    pub(super) space: String,
 }
 
 fn build_shell(path: Option<&str>) -> Result<Shell, GitError> {
@@ -200,6 +207,7 @@ pub(super) fn git_command(folder: &str, path: Option<&str>) -> Result<Repository
         cwd: folder.to_owned(),
         asked: false,
         staging: None,
+        space: String::new(),
     })
 }
 
@@ -380,8 +388,8 @@ fn perform(mut repo: Repository, folder: &str, work: &GitWork) -> Result<GitRepl
             repo.push(branch, to)?;
             GitReply::Pushed
         }
-        Merge(copy) => repo.finish_copy(copy, false)?,
-        Remove(copy) => repo.finish_copy(copy, true)?,
+        Merge(copy) => repo.finish_copy(copy, false, false)?,
+        Remove(copy) => repo.finish_copy(copy, true, false)?,
         Join(work) => GitReply::Joined(repo.merge_copies(work)?),
         Probe => GitReply::Folder(repo.tracked(0).unwrap_or(false)),
     })

@@ -69,6 +69,8 @@ pub(super) fn review_sample() -> State {
         path: "/work/worktrees/parser-cache".into(),
         base: "refs/heads/main".into(),
         branch: "nimbeam/cache".into(),
+        inside: String::new(),
+        repos: vec![],
     });
     let changes = read_diff(SAMPLE_DIFF.as_bytes(), false);
     if let Some(h) = changes[0].hunks.get(1) {
@@ -260,6 +262,7 @@ fn review_split_and_scope_shots() {
         s.review.find.open = false;
         s.review.writing = None;
         s.review.excluded.push("src/parser.rs".into());
+        s.review.seen.insert("src/cache.rs".into());
         s
     });
     check_cases("review-scope", |theme, _, _| {
@@ -267,6 +270,12 @@ fn review_split_and_scope_shots() {
         s.settings.prefs.theme = theme;
         s.review.menu = true;
         s.review.find.open = false;
+        s.review.repo = "libs/web".into();
+        s.review.repos = vec![
+            ("api".into(), 12),
+            ("libs/web".into(), 3),
+            ("tools".into(), 0),
+        ];
         s.review.writing = None;
         s.layout_review();
         s

@@ -1,5 +1,5 @@
-use super::{GitError, GitReply, Repository};
-use crate::{archive::archived, data_dir, timeline_dir};
+use super::{GitError, GitReply, Repository, below, copies_folder};
+use crate::{archive::archived, timeline_dir};
 use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -10,6 +10,19 @@ pub struct Worktree {
     pub path: String,
     pub base: String,
     pub branch: String,
+    /// The folder of the project below the root of the repository.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub inside: String,
+    /// The copies of the repositories below a folder that is in none itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<Worktree>,
+}
+
+impl Worktree {
+    /// The folder of the project in the copy.
+    pub fn folder(&self) -> String {
+        below(&self.path, &self.inside)
+    }
 }
 
 pub fn copy_name(prompt: &str) -> String {
@@ -42,41 +55,48 @@ pub(super) fn unused(copy: &str) -> Result<(), GitError> {
     if skipped {
         return Err(GitError::new(t!("Could not check all archived threads.")));
     }
-    let inside = |folder: &str| {
-        let rest = folder.strip_prefix(copy);
-        rest.is_some_and(|s| s.is_empty() || s.starts_with('/'))
-    };
-    if threads.iter().any(|t| inside(&t.folder)) {
+    if threads
+        .iter()
+        .any(|t| Path::new(&t.folder).starts_with(copy))
+    {
         return Err(GitError::new(t!("An archived thread uses this copy.")));
     }
     Ok(())
 }
 
 impl Repository {
-    pub fn create_copy(&self, folder: &str, name: &str) -> Result<Worktree, GitError> {
+    /// Creates a copy at `place`, or in the folder for copies.
+    pub fn create_copy(
+        &self,
+        folder: &str,
+        name: &str,
+        place: Option<&str>,
+    ) -> Result<Worktree, GitError> {
         self.require_trust()?;
         let base = self.run(&["symbolic-ref", "HEAD"], "")?;
         let head = self.run(&["rev-parse", "--verify", "HEAD"], "")?;
-        let parent = format!("{}/worktrees", data_dir());
-        fs::create_dir_all(&parent).map_err(|_| GitError::access(&parent))?;
         let repo = Path::new(&self.cwd)
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("repository");
-        let resolved = fs::canonicalize(&parent).map_err(|_| GitError::access(&parent))?;
-        let resolved = resolved.to_str().ok_or_else(|| GitError::access(&parent))?;
-        let place = Path::new(&*crate::plain(resolved)).join(format!("{repo}-{name}"));
-        let place = place.to_str().ok_or_else(|| GitError::access(&parent))?;
-        let mut path = place.to_owned();
+        let fixed = place.is_some();
+        let place = match place {
+            Some(place) => place.to_owned(),
+            None => below(&copies_folder()?, &format!("{repo}-{name}")),
+        };
+        let mut path = place.clone();
         let mut branch = format!("nimbeam/{name}");
         let mut n = 1u64;
-        while Path::new(&path)
-            .try_exists()
-            .map_err(|_| GitError::access(&path))?
+        while !fixed
+            && Path::new(&path)
+                .try_exists()
+                .map_err(|_| GitError::access(&path))?
             || !self.run(&["branch", "--list", &branch], "")?.is_empty()
         {
             n += 1;
-            path = format!("{place}-{n}");
+            if !fixed {
+                path = format!("{place}-{n}")
+            }
             branch = format!("nimbeam/{name}-{n}");
         }
         let add = ["worktree", "add", "-b", &branch, "--", &path, &head];
@@ -86,6 +106,8 @@ impl Repository {
             path,
             base,
             branch,
+            inside: String::new(),
+            repos: Vec::new(),
         })
     }
 

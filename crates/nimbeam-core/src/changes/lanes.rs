@@ -1,5 +1,5 @@
 use super::{
-    GitError, GitReply, Repository,
+    GitError, GitReply, Repository, Worktree,
     git::TempFile,
     process::{read_bytes, read_text},
 };
@@ -95,7 +95,7 @@ fn copy_mark(thread: u64) -> String {
     format!("-{thread}-step")
 }
 
-fn copies_folder() -> Result<String, GitError> {
+pub(super) fn copies_folder() -> Result<String, GitError> {
     let parent = format!("{}/worktrees", data_dir());
     fs::create_dir_all(&parent).map_err(|_| GitError::access(&parent))?;
     let place = fs::canonicalize(&parent).map_err(|_| GitError::access(&parent))?;
@@ -391,6 +391,46 @@ impl Repository {
             }
         }
         Ok(())
+    }
+
+    /// Creates a copy with the files of this folder as they are now. What is staged or not committed
+    /// here is so there too.
+    pub(super) fn fork_copy(
+        &self,
+        folder: &str,
+        name: &str,
+        place: Option<&str>,
+    ) -> Result<Worktree, GitError> {
+        self.require_trust()?;
+        let temp = TempFile::create()?;
+        let _lock = TempFile {
+            path: format!("{}.lock", temp.path),
+        };
+        let [real, objects] = self.git_paths(0)?;
+        let (staged, staging) = self.staged(&objects)?;
+        let now = staged.snapshot(&real, &temp.path, 0)?;
+        if let Some(path) = now.skipped.first() {
+            let path = String::from_utf8_lossy(path);
+            return Err(GitError::new(t!("Git could not read {path}.", path)));
+        }
+        // An index with conflicts has no tree.
+        let index = self.run(&["write-tree"], "");
+        let index = index.map_err(|_| GitError::new(t!("Resolve the conflicts first.")))?;
+        staging.keep()?;
+        let copy = self.create_copy(folder, name, place)?;
+        let there = self.copy(&copy.path);
+        let filled = there.write("HEAD", &now.tree, false);
+        if let Err(e) = filled.and_then(|()| there.run(&["read-tree", &index], "")) {
+            self.discard_copy(&copy);
+            return Err(e);
+        }
+        Ok(copy)
+    }
+
+    /// Takes back a copy that was just created.
+    pub(super) fn discard_copy(&self, copy: &Worktree) {
+        let _ = self.run(&["worktree", "remove", "--force", "--", &copy.path], "");
+        let _ = self.run(&["branch", "-D", "--", &copy.branch], "");
     }
 
     /// Gives a copy with the files of `from` those of `head`.

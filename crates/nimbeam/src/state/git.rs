@@ -1,7 +1,7 @@
 use crate::*;
 use nimbeam_core::{
-    Cue, GitReply, GitRequest, GitWork, Prompt, Scope, Setup, Untrusted, checkpoint_now, copy_name,
-    git_worker, hang_up_stalled, headline, trust_repository,
+    Cue, GitReply, GitRequest, GitWork, Prompt, Scope, Setup, Thread, Untrusted, Worktree,
+    checkpoint_now, copy_name, git_worker, hang_up_stalled, headline, trust_repository,
 };
 use nimbeam_locale::{t, tr};
 use std::{
@@ -27,9 +27,13 @@ pub struct GitState {
     pub own: bool,
     pub confirm: bool,
     pub pending: Option<GitWork>,
+    /// The repository below the folder of the thread that a commit, a push or a patch is for.
+    pub repo: String,
     pub running: bool,
     pub thread: Option<u64>,
     pub first: Option<FirstPrompt>,
+    /// The fork that waits for its copy of the folder, and the thread that was open.
+    pub fork: Option<(Box<Thread>, Option<u64>)>,
     /// The repositories the user is asked to trust, one after the other.
     pub untrusted: Vec<Untrusted>,
     /// Repositories whose question was closed, with the settings they had.
@@ -201,6 +205,7 @@ pub fn git_update(s: &mut State, action: GitMsg) {
         GitMsg::Own | GitMsg::Message(_) | GitMsg::Trust => return,
         GitMsg::Draft => s.review.message = headline(&t.title, 72),
         GitMsg::Include(path) => {
+            let path = s.listed_path(&path);
             if s.review.excluded.contains(&path) {
                 s.review.excluded.retain(|p| *p != path)
             } else {
@@ -215,7 +220,7 @@ pub fn git_update(s: &mut State, action: GitMsg) {
             let files: Vec<_> = report
                 .changes
                 .iter()
-                .filter(|f| !s.review.excluded.contains(&f.path))
+                .filter(|f| s.included(&f.path))
                 .map(|f| f.selection())
                 .collect();
             if files.is_empty() || message.is_empty() {
@@ -276,7 +281,8 @@ pub fn git_update(s: &mut State, action: GitMsg) {
         }
     }
     if s.git.pending.is_some() {
-        s.git.thread = s.current
+        s.git.thread = s.current;
+        s.git.repo.clone_from(&s.review.repo)
     }
 }
 pub struct GitThread {
@@ -383,6 +389,7 @@ pub fn git_tick(
     if let Some(p) = s.review.pending.take() {
         if s.current == Some(p.thread) && s.can_apply() {
             s.git.thread = s.current;
+            s.git.repo.clone_from(&p.repo);
             s.git.pending = Some(GitWork::Apply {
                 text: p.text.clone(),
                 reverse: p.reverse,
@@ -459,7 +466,7 @@ fn patched(s: &mut State, ok: bool) {
         }
         .into()
     }
-    if !s.review.open || s.current != Some(p.thread) {
+    if !s.review.open || s.current != Some(p.thread) || s.review.repo != p.repo {
         return;
     }
     if ok {

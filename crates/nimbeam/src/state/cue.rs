@@ -273,7 +273,7 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
     } else {
         let Some(id) = s.next_thread_id() else { return };
         if let Some(w) = &copy {
-            c.setup.folder.clone_from(&w.path)
+            c.setup.folder = w.folder()
         }
         let mut held = None;
         if let Some(w) = &copy

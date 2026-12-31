@@ -39,9 +39,12 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) -> bool {
         .gap(4)
         .items_center()
         .children(|ui| {
-            let label = scope_name(s.review.scope, &s.stage.threads[i]);
+            let mut label = scope_name(s.review.scope, &s.stage.threads[i]);
+            if !s.review.repo.is_empty() {
+                label = format!("{} · {label}", s.review.repo)
+            }
             let max_w = if s.review.find.open { 154. } else { 300. };
-            let tracked = s.review.report.tracked;
+            let tracked = s.review.report.tracked || !s.review.repos.is_empty();
             let source = menu_item(ui, look, s.review.menu, 8.)
                 .max_w(max_w)
                 .h(26)
@@ -83,6 +86,7 @@ pub fn review_scope(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) -> bool {
                 );
                 on(s, r, || Msg::Inspect(Inspect::Split));
             }
+            review_progress(ui, s, look);
             ui.row().w_fill().children(|_| {});
             if !s.review.find.open || look.page >= 900. {
                 pull_status(ui, s, look);
@@ -168,6 +172,13 @@ fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) -> bo
     let t = &s.stage.threads[i];
     let report = &s.review.report;
     menu_at(ui, s, look, at, 334., |ui| {
+        for (name, count) in &s.review.repos {
+            let r = ui.key(name, |ui| repository_item(ui, s, look, name, *count));
+            on(s, r, || Msg::Inspect(Inspect::Repository(name.clone())))
+        }
+        if !s.review.repos.is_empty() {
+            menu_rule(ui, look)
+        }
         let r = scope_item(ui, s, look, Scope::Working, t);
         claim(ui, s, &r, Focus::Menu("working"));
         if report.staged {
@@ -206,6 +217,18 @@ fn scope_menu(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, at: Rect) -> bo
         }
     });
     copy
+}
+
+fn repository_item(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, count: usize) -> Response {
+    let active = name == s.review.repo;
+    menu_row(ui, look, active).children(|ui| {
+        menu_check(ui, look, active);
+        menu_text(ui, look, name, INK, Face::Regular);
+        if count > 0 {
+            digits(ui, look, &count.to_string(), 12., Face::Regular, SOFT);
+        }
+        action(ui, name, active, MENU_H)
+    })
 }
 
 fn scope_item(ui: &mut Ui<'_>, s: &State, look: &Look, scope: Scope, t: &Thread) -> Response {
@@ -268,10 +291,7 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let report = &s.review.report;
     let ready = s.can_apply()
         && !s.review.message.trim().is_empty()
-        && report
-            .changes
-            .iter()
-            .any(|f| !s.review.excluded.contains(&f.path));
+        && report.changes.iter().any(|f| s.included(&f.path));
     let alpha = arriving(ui);
     ui.row()
         .w_fill()

@@ -317,7 +317,7 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
                 {
                     let r = icon_button(ui, look, "square.and.pencil", t!("Open in editor"));
                     on(s, r, || {
-                        Msg::Read(Read::Open(Destination::Link(path.into())))
+                        Msg::Read(Read::Open(Destination::Link(s.listed_path(path))))
                     });
                 }
             });
@@ -330,6 +330,7 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
         ui.window_size().1
     };
     let bottom = top + view_h;
+    let path = &*s.listed_path(&change.path);
     let mut start = grid.rows.partition_point(|r| r.top + r.height <= top);
     let mut y = grid.rows.get(start).map_or(grid.height, |r| r.top);
     if y > 0. {
@@ -363,15 +364,7 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
                                     };
                                     ui.column().w_fill().min_w(0).h_fill().children(|ui| {
                                         if let Some(ix) = at {
-                                            diff_cell(
-                                                ui,
-                                                s,
-                                                &change.path,
-                                                row,
-                                                (ix, right),
-                                                look,
-                                                pick,
-                                            );
+                                            diff_cell(ui, s, path, row, (ix, right), look, pick);
                                         }
                                     });
                                     if !right {
@@ -385,7 +378,7 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
                             });
                         });
                     } else {
-                        diff_cell(ui, s, &change.path, row, (row.line, true), look, pick);
+                        diff_cell(ui, s, path, row, (row.line, true), look, pick);
                     }
                 }
             });
@@ -469,7 +462,7 @@ fn export_patch(
             (report.changes.as_slice(), None)
         };
         if files.iter().any(needs_patch) {
-            let folder = thread.folder.clone();
+            let folder = s.review_folder(i);
             let comparison = report.comparison.clone();
             let files = files.to_vec();
             let waker = ui.waker();
@@ -491,7 +484,10 @@ fn export_patch(
             }
             return;
         }
-        (patch_text(&thread.folder, &report.comparison, files), save)
+        (
+            patch_text(&s.review_folder(i), &report.comparison, files),
+            save,
+        )
     } else {
         let Some(job) = pending.filter(|job| job.context == context) else {
             return;

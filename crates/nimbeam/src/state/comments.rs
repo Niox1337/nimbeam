@@ -72,7 +72,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
             }
             let line = ReviewLine {
                 thread,
-                path: path.clone(),
+                path: s.listed_path(path),
                 number: source.number(),
                 removed: source.kind == LineKind::Removed,
                 text: text.into(),

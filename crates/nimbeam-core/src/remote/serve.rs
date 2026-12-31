@@ -204,6 +204,8 @@ fn answer(
             json(&host)?
         }
         Call::Git(work) => json(&changes::do_git_work(folder, work, None))?,
+        Call::State(thread, number) => json(&changes::folder_state(folder, thread, number))?,
+        Call::Repositories => json(&changes::repositories(folder))?,
         Call::Changes(sources) => json(&changes::list_changes(folder, &sources))?,
         Call::Change(c, file) => json(&changes::load_change(folder, &c, &file))?,
         Call::Marks(c, files) => json(&changes::load_marks(folder, &c, &files))?,
@@ -212,6 +214,7 @@ fn answer(
         }
         Call::Pull => json(&changes::look_up_pull(folder, None))?,
         Call::CreatePull(branch, text) => json(&changes::create_pull(&branch, &text, None))?,
+        Call::ReadPull(repo, n) => json(&changes::read_pull(folder, &repo, n, None))?,
         Call::Files => json(&files::list_files(folder))?,
         Call::Names => json(&files::file_names(folder))?,
         Call::Links(names) => json(&files::existing_links(folder, names))?,
