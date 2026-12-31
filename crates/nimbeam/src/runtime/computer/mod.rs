@@ -3,21 +3,23 @@
 
 use super::{Notify, Worker};
 use crate::{ComputerSetup, ComputerWork, Section, State};
+use cpui::{Shortcut, Waker};
+use cpui_desktop::{Event, GlobalShortcuts};
 use nimbeam_core::{
-    Act, Ask, Deed, Reach, SCREEN, Seat, ServiceCall, Spot, data_dir, reach, use_proxy,
+    Act, Ask, Deed, Mode, Reach, SCREEN, Seat, ServiceCall, Spot, curl, data_dir, reach, use_proxy,
 };
 use nimbeam_locale::{mark, t, tr};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
     io::{self, Read, Write},
-    os::unix::{fs::DirBuilderExt, net::UnixStream},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
@@ -26,141 +28,107 @@ use std::{
 };
 
 const VERSION: &str = "0.88.2";
-const SOURCE: &str = "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.2/cua-driver-rs-0.88.2-darwin-universal.tar.gz";
-const BYTES: u64 = 59_573_835;
-const SHA256: &str = "65a1c85a7399368c820e4e02510d7434d82521a7108ac2ed00ac68a770f0ceac";
+const SOURCE: &str =
+    "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.2/cua-driver-rs-0.88.2-";
+/// The end of the name, the size and the checksum of the download.
+type Package = (&'static str, u64, &'static str);
+/// Applications that show the files of the user, and those with the settings of the system.
+const FILES: [&str; 8] = [
+    "com.apple.finder",
+    "explorer",
+    "nautilus",
+    "dolphin",
+    "nemo",
+    "thunar",
+    "caja",
+    "pcmanfm",
+];
+const PROTECTION: [&str; 4] = [
+    "com.apple.systempreferences",
+    "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+    "systemsettings",
+    "gnome-control-center",
+];
 const FOLDER: &str = "nimbeam-computer-";
 /// How much of a window an answer shows.
 const SHOWN: usize = 24 << 10;
 /// How long an application or the driver may take to start.
 const START: Duration = Duration::from_secs(10);
+/// How long a browser may take to tell the text of a page.
+const PAGE: Duration = Duration::from_secs(3);
 /// How long the user has for the permissions of the system.
 const GRANT: Duration = Duration::from_secs(600);
 
-mod system {
-    use super::App;
-    use std::{
-        ffi::{CStr, CString, c_char},
-        sync::{
-            Mutex,
-            atomic::{AtomicBool, Ordering},
-        },
-    };
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos")), path = "linux.rs")]
+mod system;
 
-    static APPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-    static PRESSED: AtomicBool = AtomicBool::new(false);
-    static NOTIFY: Mutex<Option<super::Notify>> = Mutex::new(None);
-
-    unsafe extern "C" {
-        fn nimbeam_find_app(
-            name: *const c_char,
-            id: *mut c_char,
-            label: *mut c_char,
-            size: usize,
-        ) -> u32;
-        fn nimbeam_open_apps(add: extern "C" fn(*const c_char, *const c_char));
-        fn nimbeam_app_pid(id: *const c_char) -> i32;
-        fn nimbeam_stop_key(report: Option<extern "C" fn()>);
-    }
-
-    pub fn find(name: &str) -> Option<App> {
-        let name = CString::new(name).ok()?;
-        let (mut id, mut label) = ([0; 512], [0; 512]);
-        // SAFETY: Both buffers have the given size and get a zero byte at the end.
-        unsafe {
-            let kind = nimbeam_find_app(name.as_ptr(), id.as_mut_ptr(), label.as_mut_ptr(), 512);
-            let text = |of: &[c_char]| CStr::from_ptr(of.as_ptr()).to_string_lossy().into_owned();
-            let label = text(&label);
-            (kind > 0).then(|| App {
-                id: text(&id),
-                name: label.strip_suffix(".app").unwrap_or(&label).into(),
-                browser: kind == 2,
-            })
-        }
-    }
-
-    extern "C" fn add(name: *const c_char, id: *const c_char) {
-        // SAFETY: The caller passes strings that end with a zero byte and outlive the call.
-        let text = |of| unsafe { CStr::from_ptr(of) }.to_string_lossy().into_owned();
-        if let Ok(mut apps) = APPS.lock() {
-            apps.push((text(name), text(id)))
-        }
-    }
-
-    pub fn open_apps() -> Vec<(String, String)> {
-        // SAFETY: The callback is a function that lives as long as the program.
-        unsafe { nimbeam_open_apps(add) }
-        APPS.lock()
-            .map(|mut a| std::mem::take(&mut *a))
-            .unwrap_or_default()
-    }
-
-    pub fn pid(id: &str) -> Option<i32> {
-        let id = CString::new(id).ok()?;
-        // SAFETY: The string ends with a zero byte and outlives the call.
-        Some(unsafe { nimbeam_app_pid(id.as_ptr()) }).filter(|&pid| pid > 0)
-    }
-
-    extern "C" fn press() {
-        PRESSED.store(true, Ordering::Relaxed);
-        if let Ok(notify) = NOTIFY.lock()
-            && let Some(notify) = &*notify
-        {
-            notify()
-        }
-    }
-
-    /// Listens for the keys that stop an agent, or no longer.
-    pub fn stop_key(notify: Option<super::Notify>) {
-        let on = notify.is_some();
-        if let Ok(mut kept) = NOTIFY.lock() {
-            *kept = notify
-        }
-        PRESSED.store(false, Ordering::Relaxed);
-        // SAFETY: The callback is a function that lives as long as the program.
-        unsafe { nimbeam_stop_key(on.then_some(press as extern "C" fn())) }
-    }
-
-    pub fn stop_pressed() -> bool {
-        PRESSED.swap(false, Ordering::Relaxed)
-    }
-}
-
-struct App {
-    id: String,
+pub struct App {
+    /// What names it for good: a bundle identifier, the name of a desktop file or a path.
+    pub id: String,
     name: String,
+    /// The name of its program in lower case, where the identifier alone does not tell it.
+    program: String,
     browser: bool,
+    /// What opens it.
+    open: String,
 }
 
-fn bundle() -> PathBuf {
-    let dir = Path::new(&data_dir()).join("computer");
-    dir.join(VERSION).join("CuaDriver.app")
+impl App {
+    fn is_browser(&self) -> bool {
+        reach(&self.id, &self.program, self.browser, Reach::See) == Reach::See
+    }
 }
 
-/// A run of the driver, with its socket and rules in a folder only the user can open.
+/// Where windows of an application are: a process, or a single window of a process that also
+/// holds those of others.
+struct Place {
+    pid: u32,
+    window: Option<u64>,
+    program: String,
+}
+
+impl Place {
+    fn holds(&self, window: &Value) -> bool {
+        window["pid"] == self.pid && self.window.is_none_or(|id| window["window_id"] == id)
+    }
+}
+
+fn folder() -> PathBuf {
+    Path::new(&data_dir()).join("computer").join(VERSION)
+}
+
+/// The size of the download in megabytes.
+pub fn computer_download() -> u64 {
+    system::PACKAGE.1.div_ceil(1_000_000)
+}
+
+/// A run of the driver, with its rules in a folder only the user can open.
 #[derive(Clone)]
-struct Driver(PathBuf);
+struct Driver {
+    dir: PathBuf,
+    /// The other side of its input. It ends when this closes, also when Nimbeam crashes.
+    life: Arc<Mutex<Option<system::Life>>>,
+}
 
 impl Driver {
     fn new() -> Self {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let run = RUNS.fetch_add(1, Ordering::Relaxed);
         let name = format!("{FOLDER}{}-{run}", std::process::id());
-        Self(std::env::temp_dir().join(name))
+        Self {
+            dir: std::env::temp_dir().join(name),
+            life: Arc::default(),
+        }
     }
 
-    /// Starts it for these applications. `guide` lets it first ask for the permissions it lacks.
-    fn start(&self, apps: &[String], guide: bool) -> Result<(), String> {
+    /// Starts it for what `resources` names. `guide` lets it first ask for the permissions it
+    /// lacks.
+    fn start(&self, resources: Value, guide: bool) -> Result<(), String> {
         let failed = |_| mark!("The driver could not be started.").to_owned();
         self.stop();
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&self.0)
-            .map_err(failed)?;
-        let apps: Vec<_> = apps
-            .iter()
-            .map(|id| json!({"bundle_id":id,"launch":false,"windows":"all"}))
-            .collect();
+        system::create_private(&self.dir).map_err(failed)?;
         let tools = json!([
             "check_permissions",
             "list_windows",
@@ -168,6 +136,7 @@ impl Driver {
             "click",
             "type_text",
             "press_key",
+            "set_value",
             "scroll",
             "invoke_menu"
         ]);
@@ -176,34 +145,33 @@ impl Driver {
                 "delivery_mode":{"optional":true,"allowed":["background"]}
             }})
         };
-        let rules = ["click", "type_text", "press_key", "scroll", "invoke_menu"].map(background);
+        let rules = [
+            "click",
+            "type_text",
+            "press_key",
+            "set_value",
+            "scroll",
+            "invoke_menu",
+        ]
+        .map(background);
         let bounds = json!({
             "version": 3,
             "expires_after": "8h",
             "idle_timeout": "10m",
             "allow": {"tools": tools},
-            "resources": {"apps": apps, "desktop": {"display": false}}
+            "resources": resources
         });
         let policy = json!({"allow": {
             "tools": ["check_permissions", "list_windows", "get_window_state"],
             "rules": rules
         }});
-        fs::write(self.0.join("bounds.json"), bounds.to_string()).map_err(failed)?;
-        fs::write(self.0.join("policy.json"), policy.to_string()).map_err(failed)?;
-        let mut cmd = Command::new("/usr/bin/open");
-        cmd.args(["-n", "-g"]);
-        for (name, value) in self.variables() {
-            let mut pair = std::ffi::OsString::from(name);
-            pair.push("=");
-            pair.push(value);
-            cmd.arg("--env").arg(pair);
-        }
-        cmd.arg(bundle()).args(["--args", "serve", "--socket"]);
-        cmd.arg(self.socket())
-            .arg("--pid-file")
-            .arg(self.0.join("pid"));
+        fs::write(self.dir.join("bounds.json"), bounds.to_string()).map_err(failed)?;
+        fs::write(self.dir.join("policy.json"), policy.to_string()).map_err(failed)?;
+        let mut cmd = system::server(&self.dir, &self.variables());
+        cmd.args(["serve", "--socket"]).arg(self.socket());
+        cmd.arg("--pid-file").arg(self.dir.join("pid"));
         cmd.args(["--permission-mode", "bounded", "--capability-manifest"]);
-        cmd.arg(self.0.join("bounds.json"));
+        cmd.arg(self.dir.join("bounds.json"));
         cmd.args([
             "--approve-capability-manifest",
             "--no-automation-prompts",
@@ -212,11 +180,10 @@ impl Driver {
         if !guide {
             cmd.arg("--no-permissions-gate");
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if !cmd.status().map_err(failed)?.success() {
-            return Err(mark!("The driver could not be started.").into());
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        let life = system::serve(cmd, &self.dir, guide).map_err(failed)?;
+        if let Ok(mut kept) = self.life.lock() {
+            *kept = Some(life)
         }
         let started = Instant::now();
         while !guide && !self.up() {
@@ -230,27 +197,27 @@ impl Driver {
 
     fn variables(&self) -> [(&'static str, PathBuf); 5] {
         [
-            ("HOME", self.0.clone()),
-            ("CUA_DRIVER_RS_HOME", self.0.join("home")),
+            ("HOME", self.dir.clone()),
+            ("CUA_DRIVER_RS_HOME", self.dir.join("home")),
             ("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0".into()),
             ("CUA_TELEMETRY_ENABLED", "0".into()),
-            ("CUA_DRIVER_POLICY_FILE", self.0.join("policy.json")),
+            ("CUA_DRIVER_POLICY_FILE", self.dir.join("policy.json")),
         ]
     }
 
     fn socket(&self) -> PathBuf {
-        self.0.join("s")
+        system::socket(&self.dir)
     }
 
     fn up(&self) -> bool {
-        UnixStream::connect(self.socket()).is_ok()
+        system::answers(&self.socket())
     }
 
     /// Calls one of its tools. The arguments go through standard input, where other programs do not
     /// see them.
     fn call(&self, tool: &str, arguments: &Value, picture: Option<&Path>) -> Result<Value, String> {
         let failed = |_| mark!("The driver does not answer.").to_owned();
-        let mut cmd = Command::new(bundle().join("Contents/MacOS/cua-driver"));
+        let mut cmd = system::client(&folder());
         cmd.args(["call", tool, "--socket"]).arg(self.socket());
         if let Some(path) = picture {
             cmd.arg("--screenshot-out-file").arg(path);
@@ -275,41 +242,28 @@ impl Driver {
         Err(if why.is_empty() {
             mark!("This did not work.").into()
         } else {
-            why
+            plain(&why)
         })
     }
 
+    /// Whether the system lets it work.
     fn granted(&self) -> Result<bool, String> {
+        let Some(granted) = system::GRANTED else {
+            return Ok(true);
+        };
         let state = self.call("check_permissions", &json!({}), None)?;
-        Ok(state["accessibility"] == true && state["screen_recording"] == true)
+        Ok(granted(&state))
     }
 
     /// Ends it in the middle of whatever it does.
-    fn kill(&self) {
-        let pid = fs::read_to_string(self.0.join("pid"));
-        if let Some(pid) = pid.ok().and_then(|text| text.trim().parse::<i32>().ok())
-            && is_driver(pid)
-        {
-            // SAFETY: The process is the driver.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-    }
-
     fn stop(&self) {
-        self.kill();
-        let _ = fs::remove_dir_all(&self.0);
+        let life = self.life.lock().ok().and_then(|mut life| life.take());
+        system::end_server(life, &self.dir.join("pid"));
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
-fn is_driver(pid: i32) -> bool {
-    let mut path = [0u8; 4096];
-    // SAFETY: The buffer has the given size.
-    let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    let len = usize::try_from(len).unwrap_or(0);
-    path[..len].ends_with(b"/CuaDriver.app/Contents/MacOS/cua-driver")
-}
-
-/// Ends the drivers of a Nimbeam that no longer runs.
+/// Ends the drivers of a Nimbeam that no longer runs, and removes their folders.
 fn clear() {
     for entry in fs::read_dir(std::env::temp_dir())
         .into_iter()
@@ -320,10 +274,13 @@ fn clear() {
         let owner = name
             .to_str()
             .and_then(|n| n.strip_prefix(FOLDER)?.split_once('-'));
-        // SAFETY: Signal 0 only asks whether the process exists.
-        let lives = |pid| unsafe { libc::kill(pid, 0) == 0 };
-        if owner.is_some_and(|(pid, _)| pid.parse().is_ok_and(|pid| !lives(pid))) {
-            Driver(entry.path()).stop()
+        if owner.is_some_and(|(pid, _)| pid.parse().is_ok_and(|pid| !system::lives(pid))) {
+            let dir = entry.path();
+            Driver {
+                dir,
+                life: Arc::default(),
+            }
+            .stop()
         }
     }
 }
@@ -331,6 +288,7 @@ fn clear() {
 struct Job {
     act: Act,
     app: App,
+    browsers: Reach,
     allowed: Vec<String>,
     call: ServiceCall,
 }
@@ -341,43 +299,88 @@ struct Session {
     stopped: Arc<AtomicBool>,
     driver: Driver,
     jobs: Sender<Job>,
+    /// The keys that stop the agent, where the system lets Nimbeam have them.
+    keys: Option<GlobalShortcuts>,
+    /// Whether the user has been told that there are no such keys.
+    told: bool,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
-        self.driver.stop();
-        system::stop_key(None)
+        self.driver.stop()
     }
+}
+
+/// The application of a call, and how far agents may go in it.
+type Found = Result<(App, Reach), String>;
+
+/// A call whose application is looked up, so that the interface does not wait for the system.
+struct Sought {
+    worker: Worker<Found>,
+    from: (Seat, Mode),
+    act: Act,
+    call: ServiceCall,
 }
 
 /// The hands of the agents, with the applications the user has allowed in each thread.
 #[derive(Default)]
 pub struct Computer {
+    sought: Vec<Sought>,
     session: Option<Session>,
     allowed: Vec<(u64, String)>,
+    /// Whether agents may click and type in browsers.
+    browsers: bool,
 }
 
-fn find(act: &Act) -> Result<(App, Reach), String> {
+fn find(act: &Act, browsers: Reach) -> Found {
     let app = system::find(&act.app)
         .ok_or_else(|| format!("There is no app {}. do apps lists the open ones.", act.app))?;
-    let reach = reach(&app.id, app.browser);
+    let reach = check(&app, &app.program, &act.deed, browsers)?;
+    Ok((app, reach))
+}
+
+/// How far agents may go in an application that runs this program, if that is enough for `deed`.
+fn check(app: &App, program: &str, deed: &Deed, browsers: Reach) -> Result<Reach, String> {
+    let reach = reach(&app.id, program, app.browser, browsers);
     let why = match reach {
         Reach::Nothing => "is closed to agents",
-        _ if reach >= act.deed.needs() => return Ok((app, reach)),
-        Reach::See => "can only be looked at and scrolled",
+        _ if reach >= deed.needs() => return Ok(reach),
+        Reach::See => {
+            "can only be looked at and scrolled, unless the user allows more in Settings → Threads"
+        }
         _ => "takes clicks, but no keys, text or menus",
     };
     Err(format!("{} {why}. The user has to do this.", app.name))
 }
 
+/// Takes the keys that stop an agent from every application.
+fn stop_keys(notify: Notify) -> Option<GlobalShortcuts> {
+    if !system::has_stop_keys() {
+        return None;
+    }
+    let shortcuts = GlobalShortcuts::new("dev.nimbeam.app").ok()?;
+    shortcuts.wake_with(Waker::new(move || notify()));
+    shortcuts
+        .register(Shortcut::parse(system::STOP_KEYS)?, "Stop the agent")
+        .ok()?;
+    Some(shortcuts)
+}
+
 impl Computer {
     /// Ends the driver with the turn of its agent, and at once when the user presses the stop keys.
     pub fn tick(&mut self, s: &mut State) {
-        let Some(session) = &self.session else {
+        let Some(session) = &mut self.session else {
             return;
         };
-        let pressed = system::stop_pressed();
+        if session.keys.is_none() && system::has_stop_keys() && !session.told {
+            session.told = true;
+            s.notice = t!("The stop button in Nimbeam ends it at once.").into()
+        }
+        let pressed = session.keys.as_ref().is_some_and(|keys| {
+            keys.events()
+                .any(|event| matches!(event, Event::Pressed(_)))
+        });
         if pressed {
             s.stage.stops.push(session.seat.thread)
         }
@@ -386,15 +389,77 @@ impl Computer {
         }
     }
 
-    /// What the user has to allow before an action, if anything.
-    pub fn approval(&self, seat: Seat, act: &Act) -> Result<Option<Ask>, String> {
+    /// Looks up the application of a call. A question about all of them is answered at once.
+    pub fn seek(&mut self, from: (Seat, Mode), act: Act, call: ServiceCall, notify: &Notify) {
         if act.deed == Deed::Apps {
-            return Ok(None);
+            let answer = move || {
+                let apps = system::open_apps().into_iter();
+                let apps: Vec<_> = apps.map(|(name, id)| format!("{name} ({id})")).collect();
+                call.reply(&apps.join("\n"), false)
+            };
+            let _ = thread::Builder::new().spawn(answer);
+            return;
         }
+        let (wanted, browsers) = (act.clone(), self.in_browsers());
+        match Worker::start(notify, move || find(&wanted, browsers)) {
+            Ok(worker) => self.sought.push(Sought {
+                worker,
+                from,
+                act,
+                call,
+            }),
+            Err(_) => call.reply("The app could not be looked up.", true),
+        }
+    }
+
+    /// The calls whose application has been looked up.
+    pub fn sought(&mut self) -> Vec<((Seat, Mode), Act, ServiceCall, Found)> {
+        let mut done = Vec::new();
+        let mut at = 0;
+        while let Some(sought) = self.sought.get(at) {
+            let found = match sought.worker.result() {
+                Err(TryRecvError::Empty) => {
+                    at += 1;
+                    continue;
+                }
+                found => found.unwrap_or_else(|_| Err("The app could not be looked up.".into())),
+            };
+            let Sought {
+                from, act, call, ..
+            } = self.sought.remove(at);
+            done.push((from, act, call, found))
+        }
+        done
+    }
+
+    fn in_browsers(&self) -> Reach {
+        if self.browsers {
+            Reach::Full
+        } else {
+            Reach::See
+        }
+    }
+
+    /// Takes over whether agents may click and type in browsers. What the user allowed while they
+    /// could not is asked again.
+    pub fn let_browsers(&mut self, on: bool) {
+        if on && !self.browsers {
+            self.allowed.clear()
+        }
+        self.browsers = on
+    }
+
+    /// Lets the agents of a thread use an application.
+    pub fn allow(&mut self, seat: Seat, app: &str) {
+        self.allowed.push((seat.thread, app.into()))
+    }
+
+    /// What the user has to allow before an agent uses an application, if anything. The question
+    /// ends with the identifier of the application.
+    pub fn approval(&self, seat: Seat, app: &App, reach: Reach) -> Result<Option<Ask>, String> {
         if self.session.as_ref().is_some_and(|s| s.seat != seat) {
             return Err("Another thread operates the computer. Try again later.".into());
         }
-        let (app, reach) = find(act)?;
         if self
             .allowed
             .iter()
@@ -417,13 +482,25 @@ impl Computer {
                 agent
             ),
         };
-        let risk = match app.id.as_str() {
-            "com.apple.finder" => t!("Finder can move and delete files."),
-            "com.apple.systempreferences" => t!("Its switches decide how this Mac is protected."),
-            _ => "",
+        let known = |names: &[&str]| {
+            let named = |name: &&str| app.id.eq_ignore_ascii_case(name) || app.program == *name;
+            names.iter().any(named)
         };
-        let stop = t!("Control-Option-Command-Period stops it from anywhere.");
-        for line in [risk, stop, &app.id] {
+        let risk = if known(&FILES) {
+            t!("{name} can move and delete files.", name = app.name)
+        } else if known(&PROTECTION) {
+            t!("Its switches decide how this computer is protected.").into()
+        } else if reach == Reach::Full && app.is_browser() {
+            t!("It can act as you on every site you are signed in to.").into()
+        } else {
+            String::new()
+        };
+        let stop = if system::has_stop_keys() {
+            system::stop_text()
+        } else {
+            t!("The stop button in Nimbeam ends it at once.")
+        };
+        for line in [&risk, stop, &app.id] {
             if !line.is_empty() {
                 detail.push('\n');
                 detail.push_str(line)
@@ -438,20 +515,8 @@ impl Computer {
     }
 
     /// Does what `approval` has let through.
-    pub fn run(&mut self, seat: Seat, act: Act, call: ServiceCall, notify: &Notify) {
-        if act.deed == Deed::Apps {
-            let apps = system::open_apps().into_iter();
-            let apps: Vec<_> = apps.map(|(name, id)| format!("{name} ({id})")).collect();
-            return call.reply(&apps.join("\n"), false);
-        }
-        let app = match find(&act) {
-            Ok((app, _)) => app,
-            Err(why) => return call.reply(&why, true),
-        };
-        let allowance = (seat.thread, app.id.clone());
-        if !self.allowed.contains(&allowance) {
-            self.allowed.push(allowance)
-        }
+    pub fn run(&mut self, seat: Seat, app: App, act: Act, call: ServiceCall, notify: &Notify) {
+        let browsers = self.in_browsers();
         let own = self.allowed.iter().filter(|(t, _)| *t == seat.thread);
         let allowed = own.map(|(_, id)| id.clone()).collect();
         if self.session.is_none() {
@@ -461,24 +526,28 @@ impl Computer {
                 driver: driver.clone(),
                 stopped: stopped.clone(),
                 apps: vec![],
+                places: vec![],
+                vain: HashSet::new(),
                 snapshots: HashMap::new(),
                 pictured: HashSet::new(),
             };
             if thread::Builder::new().spawn(move || hand.work(rx)).is_err() {
                 return call.reply("The driver could not be started.", true);
             }
-            system::stop_key(Some(notify.clone()));
             self.session = Some(Session {
                 seat,
                 stopped,
                 driver,
                 jobs,
+                keys: stop_keys(notify.clone()),
+                told: false,
             })
         }
         if let Some(session) = &self.session {
             let _ = session.jobs.send(Job {
                 act,
                 app,
+                browsers,
                 allowed,
                 call,
             });
@@ -490,8 +559,11 @@ impl Computer {
 struct Hand {
     driver: Driver,
     stopped: Arc<AtomicBool>,
-    /// The applications the driver was started for.
+    /// The applications the driver was started for, and where they were then.
     apps: Vec<String>,
+    places: Vec<Place>,
+    /// The applications that were opened and showed no window.
+    vain: HashSet<String>,
     /// The last reading of each window. The numbers of its rows only count together with it.
     snapshots: HashMap<u64, String>,
     /// The windows with a picture, whose points can be used.
@@ -526,30 +598,46 @@ impl Hand {
         if stopped { Err(String::new()) } else { Ok(()) }
     }
 
+    /// Starts the driver for the applications that are allowed.
+    fn begin(&mut self, allowed: &[String]) -> Result<(), String> {
+        self.snapshots.clear();
+        self.pictured.clear();
+        self.apps = allowed.to_vec();
+        self.places = allowed.iter().flat_map(|id| system::places(id)).collect();
+        let resources = system::resources(&self.apps, &self.places);
+        self.driver.start(resources, false)?;
+        self.going()?;
+        if !self.driver.granted()? {
+            self.driver.stop();
+            return Err(system::NOT_GRANTED.into());
+        }
+        Ok(())
+    }
+
     fn act(&mut self, job: &Job) -> Answer {
         self.going()?;
-        if !self.apps.contains(&job.app.id) || !self.driver.up() {
-            self.snapshots.clear();
-            self.pictured.clear();
-            self.apps.clear();
-            self.driver.start(&job.allowed, false)?;
-            self.going()?;
-            if !self.driver.granted()? {
-                self.driver.stop();
-                return Err("macOS does not allow this yet. The user sets it up in Nimbeam under Settings, Threads, Computer use.".into());
-            }
-            self.apps.clone_from(&job.allowed)
+        if !self.driver.up() {
+            self.begin(&job.allowed)?
         }
-        let (pid, windows) = self.windows(&job.app)?;
+        let (windows, opened) = self.windows(job)?;
+        let covers = |w: &Value| system::covers(&self.apps, &self.places, &job.app.id, w);
+        if !windows.iter().all(covers) {
+            self.begin(&job.allowed)?
+        }
         let id = |w: &Value| w["window_id"].as_u64();
         let window = match job.act.window {
             Some(wanted) => windows.iter().find(|w| id(w) == Some(wanted)),
             None => windows.first(),
         };
-        let Some((window, at)) = window.and_then(|w| Some((w, id(w)?))) else {
+        let found = window.and_then(|w| Some((w, id(w)?, w["pid"].as_u64()?)));
+        let Some((window, at, pid)) = found else {
             let known: Vec<_> = windows.iter().map(title).collect();
             return Err(format!("There is no such window. {}", known.join(", ")));
         };
+        let browser = job.app.is_browser();
+        if opened || browser && !self.snapshots.contains_key(&at) {
+            self.settle(pid, at, browser)?
+        }
         if let Deed::Look { picture } = job.act.deed {
             let (text, picture) = self.read(pid, at, picture, false)?;
             let mut head = title(window);
@@ -561,7 +649,7 @@ impl Hand {
             return Ok((format!("{SCREEN}\n{head}\n{text}"), picture));
         }
         self.going()?;
-        self.touch(&job.act.deed, pid, at)?;
+        self.touch(&job.act.deed, browser, pid, at)?;
         let text = match self.read(pid, at, false, true) {
             Ok((text, _)) => text,
             Err(why) => format!("The window can no longer be read. {why}"),
@@ -569,41 +657,74 @@ impl Hand {
         Ok((format!("{SCREEN}\n{}\n{text}", title(window)), None))
     }
 
-    /// The process of an application and its windows, the front one first. Opens it if needed.
-    fn windows(&self, app: &App) -> Result<(i32, Vec<Value>), String> {
-        let started = Instant::now();
-        let opened = system::pid(&app.id).is_none();
-        if opened {
-            let mut cmd = Command::new("/usr/bin/open");
-            cmd.args(["-g", "-b", &app.id]).stderr(Stdio::null());
-            if !cmd.status().is_ok_and(|s| s.success()) {
-                return Err(format!("{} could not be opened.", app.name));
+    /// Waits until a new window shows something and no longer changes, and a browser its page.
+    fn settle(&mut self, pid: u64, window: u64, browser: bool) -> Result<(), String> {
+        let (started, mut last) = (Instant::now(), String::new());
+        while started.elapsed() < START {
+            self.going()?;
+            let (text, _) = self.read(pid, window, false, false)?;
+            let paged = !browser || started.elapsed() > PAGE || text.lines().any(is_page);
+            if text == last && text.contains("[1]") && paged {
+                break;
             }
+            last = text;
+            thread::sleep(Duration::from_millis(200))
+        }
+        Ok(())
+    }
+
+    /// The windows of an application, the front one first, and whether it was opened for this.
+    fn windows(&mut self, job: &Job) -> Result<(Vec<Value>, bool), String> {
+        let app = &job.app;
+        let started = Instant::now();
+        let opened = system::places(&app.id).is_empty();
+        if opened && self.vain.contains(&app.id) {
+            return Err(format!(
+                "{} was opened and showed no window of its own. do apps lists the open ones.",
+                app.name
+            ));
+        }
+        if opened && !system::open(app) {
+            return Err(format!("{} could not be opened.", app.name));
         }
         loop {
             self.going()?;
-            if let Some(pid) = system::pid(&app.id) {
-                let mut found = self
-                    .driver
-                    .call("list_windows", &json!({"pid":pid}), None)?;
-                if let Value::Array(mut windows) = found["windows"].take()
-                    && !windows.is_empty()
-                {
+            let places = system::places(&app.id);
+            if !places.is_empty() {
+                let of = match &places[..] {
+                    [place] => json!({"pid": place.pid}),
+                    _ => json!({}),
+                };
+                let mut found = self.driver.call("list_windows", &of, None)?;
+                let mut windows = vec![];
+                for window in found["windows"].as_array_mut().into_iter().flatten() {
+                    if let Some(place) = places.iter().find(|place| place.holds(window)) {
+                        check(app, &place.program, &job.act.deed, job.browsers)?;
+                        windows.push(window.take())
+                    }
+                }
+                if !windows.is_empty() {
+                    // The suggestions of a browser are a window without a title.
+                    let browser = app.is_browser();
                     windows.sort_by_key(|w| {
                         let hidden = w["is_on_screen"] != true;
-                        (hidden, Reverse(w["z_index"].as_i64()))
+                        let popup = browser && w["title"].as_str().is_none_or(str::is_empty);
+                        (hidden, popup, Reverse(w["z_index"].as_i64()))
                     });
-                    return Ok((pid, windows));
+                    return Ok((windows, opened));
                 }
             }
             if !opened || started.elapsed() > START {
+                if opened {
+                    self.vain.insert(app.id.clone());
+                }
                 return Err(format!("{} has no open window.", app.name));
             }
             thread::sleep(Duration::from_millis(200))
         }
     }
 
-    fn touch(&self, deed: &Deed, pid: i32, window: u64) -> Result<(), String> {
+    fn touch(&self, deed: &Deed, browser: bool, pid: u64, window: u64) -> Result<(), String> {
         let mut arguments = json!({"pid":pid,"window_id":window,"session":"agent"});
         let spot = |arguments: &mut Value, spot: Spot| match spot {
             Spot::Element(row) => {
@@ -635,14 +756,25 @@ impl Hand {
                 "scroll"
             }
             Deed::Menu(path) => {
+                if let Some(done) = system::menu(window, path) {
+                    return done;
+                }
                 arguments["path"] = path.clone().into();
                 "invoke_menu"
+            }
+            Deed::Set(row, text) => {
+                spot(&mut arguments, Spot::Element(*row))?;
+                self.no_secrets(browser, pid, window)?;
+                arguments["value"] = text.as_str().into();
+                "set_value"
             }
             Deed::Type(at, text) | Deed::Key(at, text) => {
                 if let Some(row) = at {
                     spot(&mut arguments, Spot::Element(*row))?
+                } else if !self.snapshots.contains_key(&window) {
+                    return Err("Look at the window first.".into());
                 }
-                self.no_secrets(pid, window)?;
+                self.no_secrets(browser, pid, window)?;
                 let key = matches!(deed, Deed::Key(..));
                 arguments[if key { "key" } else { "text" }] = text.as_str().into();
                 if key { "press_key" } else { "type_text" }
@@ -653,26 +785,30 @@ impl Hand {
     }
 
     /// Refuses a window with a password field. The reading has a session of its own and leaves the
-    /// numbers of the agent as they are.
-    fn no_secrets(&self, pid: i32, window: u64) -> Result<(), String> {
+    /// numbers of the agent as they are. A browser has to tell the text of its page first.
+    fn no_secrets(&self, browser: bool, pid: u64, window: u64) -> Result<(), String> {
         let arguments = json!({
             "pid": pid, "window_id": window, "session": "guard", "include_screenshot": false,
-            "tree_format": "elements", "max_elements": 5000, "timeout_ms": 3000
+            "tree_format": "elements", "max_elements": 20000, "timeout_ms": 8000
         });
         let seen = self.driver.call("get_window_state", &arguments, None)?;
         let rows = seen["elements"]
             .as_array()
-            .filter(|_| seen["elements_complete"] == true);
+            .filter(|_| seen["elements_complete"] == true && seen["web_content_pending"].is_null());
         let rows = rows.ok_or(
             "The window could not be checked for password fields. The user has to type here.",
         )?;
-        if rows.iter().any(|row| row["subrole"] == "AXSecureTextField") {
+        let page = |row: &Value| row["role"].as_str().is_some_and(is_page);
+        if browser && !rows.iter().any(page) {
+            return Err("The page is not there yet. Look at the window again.".into());
+        }
+        if rows.iter().any(is_secret) {
             return Err("This window has a password field. The user has to type here.".into());
         }
         Ok(())
     }
 
-    fn read(&mut self, pid: i32, window: u64, picture: bool, changes: bool) -> Answer {
+    fn read(&mut self, pid: u64, window: u64, picture: bool, changes: bool) -> Answer {
         let mut arguments = json!({
             "pid": pid, "window_id": window, "session": "agent",
             "include_screenshot": picture, "screenshot_format": "jpeg"
@@ -680,7 +816,7 @@ impl Hand {
         if changes {
             arguments["since"] = "latest".into()
         }
-        let path = self.driver.0.join("picture");
+        let path = self.driver.dir.join("picture");
         let out = picture.then_some(path.as_path());
         let seen = self.driver.call("get_window_state", &arguments, out)?;
         if let Some(id) = seen["snapshot_id"].as_str() {
@@ -698,10 +834,20 @@ impl Hand {
             text.truncate(text.floor_char_boundary(SHOWN));
             text.push_str("\nThe rest is left out.")
         }
-        let bytes = picture.then(|| fs::read(&path).ok()).flatten();
+        let taken = || fs::read(&path).ok();
+        let bytes = picture.then(taken).flatten();
+        let apart = picture && bytes.is_none();
+        let bytes = if apart {
+            system::picture(&self.driver, pid, window, &path);
+            taken()
+        } else {
+            bytes
+        };
         let _ = fs::remove_file(&path);
         if picture && bytes.is_none() {
             text.push_str("\nThere is no picture of this window now.")
+        } else if apart {
+            text.push_str("\nPoints of the picture do not work here, only the numbers of rows.")
         } else if picture {
             self.pictured.insert(window);
             let (w, h) = (&seen["screenshot_width"], &seen["screenshot_height"]);
@@ -711,9 +857,38 @@ impl Hand {
     }
 }
 
+/// The reason of the driver without its code and without what only its own users can do.
+fn plain(why: &str) -> String {
+    let code = |c: char| c.is_ascii_lowercase() || c == '_';
+    let why = why
+        .split_once(": ")
+        .filter(|(start, _)| start.chars().all(code))
+        .map_or(why, |(_, rest)| rest);
+    let why = why.split("Retry with delivery_mode").next().unwrap_or(why);
+    why.trim().replace("get_window_state", "look")
+}
+
+/// Whether a role, or a row that starts with one, is that of a web page.
+fn is_page(row: &str) -> bool {
+    let row = row.trim_start_matches(|c: char| !c.is_alphabetic());
+    let role = row.split('"').next().unwrap_or_default();
+    let role = role.to_ascii_lowercase();
+    role.contains("document") || role.contains("webarea")
+}
+
+/// Whether a row of a window is a password field.
+fn is_secret(row: &Value) -> bool {
+    let role = row["role"].as_str().unwrap_or_default();
+    row["subrole"] == "AXSecureTextField"
+        || row["is_password"] == true
+        || role.to_ascii_lowercase().contains("password")
+}
+
 fn title(window: &Value) -> String {
     let name = window["title"].as_str().unwrap_or("");
-    format!("window {} \"{name}\"", window["window_id"])
+    let hidden = window["minimized"] == true;
+    let hidden = if hidden { " minimized" } else { "" };
+    format!("window {} \"{name}\"{hidden}", window["window_id"])
 }
 
 /// A running installation with the bytes that have arrived.
@@ -724,10 +899,16 @@ struct Install(Worker<Result<(), String>>, Arc<AtomicU64>);
 pub struct SetupJob {
     install: Option<Install>,
     grant: Option<Worker<Result<bool, String>>>,
+    /// Whether computer use was on at the last look.
+    on: bool,
 }
 
 pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
     let on = s.settings.prefs.computer;
+    if job.on && !on {
+        system::unsee()
+    }
+    job.on = on;
     let general = s.in_settings && s.page.section == Section::Threads;
     let ComputerSetup {
         installed,
@@ -740,7 +921,7 @@ pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
     if let Some(Install(worker, count)) = &job.install {
         match worker.result() {
             Err(TryRecvError::Empty) => {
-                *loading = Some(count.load(Ordering::Relaxed) as f32 / BYTES as f32)
+                *loading = Some(count.load(Ordering::Relaxed) as f32 / system::PACKAGE.1 as f32)
             }
             result => {
                 let result =
@@ -768,7 +949,7 @@ pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
         }
     }
     if on {
-        let ready = *installed.get_or_insert_with(|| bundle().is_dir());
+        let ready = *installed.get_or_insert_with(|| folder().join(system::PROGRAM).exists());
         match work.take() {
             Some(ComputerWork::Install) if !ready && job.install.is_none() => {
                 problem.clear();
@@ -782,7 +963,7 @@ pub fn set_up_computer(s: &mut State, job: &mut SetupJob, notify: &Notify) {
                 job.grant = Worker::start(notify, || may_work(true)).ok();
                 *asking = job.grant.is_some()
             }
-            _ if ready && general && granted.is_none() && job.grant.is_none() => {
+            _ if ready && general && system::ASKS && granted.is_none() && job.grant.is_none() => {
                 job.grant = Worker::start(notify, || may_work(false)).ok()
             }
             _ => {}
@@ -799,39 +980,39 @@ fn may_work(guide: bool) -> Result<bool, String> {
     clear();
     let driver = Driver::new();
     let begun = Instant::now();
-    let result = driver.start(&[], guide).and_then(|()| {
-        loop {
-            let granted = driver.granted();
-            if !guide || granted == Ok(true) || begun.elapsed() > GRANT {
-                return granted;
+    let result = driver
+        .start(system::resources(&[], &[]), guide)
+        .and_then(|()| {
+            loop {
+                let granted = driver.granted();
+                if !guide || granted == Ok(true) || begun.elapsed() > GRANT {
+                    return granted;
+                }
+                thread::sleep(Duration::from_secs(1))
             }
-            thread::sleep(Duration::from_secs(1))
-        }
-    });
+        });
     driver.stop();
     result
 }
 
 fn install(count: &AtomicU64, notify: &Notify) -> Result<(), String> {
-    let target = bundle();
-    let place = target
-        .parent()
-        .ok_or(t!("There is no folder for the driver."))?;
-    let folder = place.with_extension("new");
-    let _ = fs::remove_dir_all(&folder);
-    let result = unpack(&folder, count, notify).and_then(|()| {
-        let _ = fs::remove_dir_all(place);
-        fs::rename(&folder, place).map_err(|_| t!("The driver could not be saved.").into())
+    let target = folder();
+    let new = target.with_extension("new");
+    let _ = fs::remove_dir_all(&new);
+    let result = unpack(&new, count, notify).and_then(|()| {
+        let _ = fs::remove_dir_all(&target);
+        fs::rename(&new, &target).map_err(|_| t!("The driver could not be saved.").into())
     });
-    let _ = fs::remove_dir_all(&folder);
+    let _ = fs::remove_dir_all(&new);
     result
 }
 
 fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), String> {
     let failed = |_: io::Error| t!("The driver could not be saved.").to_owned();
+    let (name, bytes, checksum) = system::PACKAGE;
     fs::create_dir_all(folder).map_err(failed)?;
     let archive = folder.join("archive");
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = curl().map_err(failed)?;
     cmd.args([
         "--disable",
         "--silent",
@@ -847,18 +1028,18 @@ fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), Strin
         "30",
         "--speed-limit",
         "1000",
-        SOURCE,
     ])
-    .env_clear()
+    .arg(format!("{SOURCE}{name}"))
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
     use_proxy(&mut cmd);
+    system::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(failed)?;
     let mut file = fs::File::create(&archive).map_err(failed)?;
-    let mut copied = Ok(());
+    let (mut copied, mut hash) = (Ok(()), Sha256::new());
     if let Some(out) = child.stdout.take() {
-        let (mut out, mut part, mut told) = (out.take(BYTES + 1), vec![0; 1 << 16], 0);
+        let (mut out, mut part, mut told) = (out.take(bytes + 1), vec![0; 1 << 16], 0);
         loop {
             let read = match out.read(&mut part) {
                 Ok(0) => break,
@@ -872,37 +1053,32 @@ fn unpack(folder: &Path, count: &AtomicU64, notify: &Notify) -> Result<(), Strin
                 copied = Err(error);
                 break;
             }
+            hash.update(&part[..read]);
             let sum = count.fetch_add(read as u64, Ordering::Relaxed) + read as u64;
-            if sum - told > BYTES / 100 {
+            if sum - told > bytes / 100 {
                 told = sum;
                 notify()
             }
         }
     }
+    drop(file);
     let ended = child.wait().is_ok_and(|status| status.success());
     copied.map_err(failed)?;
     if !ended {
         return Err(t!("The download failed.").into());
     }
-    let mut sum = Command::new("/usr/bin/shasum");
-    let sum = sum
-        .args(["-a", "256"])
-        .arg(&archive)
-        .output()
-        .map_err(failed)?;
-    if !sum.stdout.starts_with(SHA256.as_bytes()) {
+    let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if hash != checksum {
         return Err(t!("The download is damaged and was removed.").into());
     }
-    let mut tar = Command::new("/usr/bin/tar");
-    tar.arg("-xzf").arg(&archive).arg("-C").arg(folder);
-    tar.args(["--strip-components", "1", "*/CuaDriver.app"]);
-    let done = tar
-        .stderr(Stdio::null())
-        .status()
-        .map_err(failed)?
-        .success();
+    let mut tar = system::tar();
+    tar.arg("-xf").arg(&archive).arg("-C").arg(folder);
+    tar.args(["--strip-components", system::OUTER]);
+    system::hide(&mut tar);
+    let done = tar.stdin(Stdio::null()).stderr(Stdio::null()).status();
+    let done = done.map_err(failed)?.success();
     fs::remove_file(&archive).map_err(failed)?;
-    if done && folder.join("CuaDriver.app").is_dir() {
+    if done && folder.join(system::PROGRAM).exists() {
         Ok(())
     } else {
         Err(t!("The driver could not be unpacked.").into())

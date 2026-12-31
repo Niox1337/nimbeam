@@ -488,8 +488,9 @@ pub fn confirm_popup(
     popup(ui, look, (w - width) / 2., top, width, false, |ui| {
         ui.row()
             .w_fill()
-            .h(48)
+            .min_h(48)
             .px(12)
+            .py(6)
             .items_center()
             .children(|ui| {
                 super::theme::ink(ui, look, title, 14., Face::Semibold, INK, false)

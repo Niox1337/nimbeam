@@ -34,17 +34,21 @@ pub enum Spot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Deed {
     Apps,
-    Look { picture: bool },
+    Look {
+        picture: bool,
+    },
     Click(Spot, u32),
     Type(Option<u64>, String),
     Key(Option<u64>, String),
+    /// Puts a text in the place of all that a field holds.
+    Set(u64, String),
     Scroll(Spot, String, u32),
     Menu(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Act {
-    /// A name or a bundle identifier.
+    /// A name or an identifier.
     pub app: String,
     pub window: Option<u64>,
     pub deed: Deed,
@@ -61,7 +65,14 @@ pub enum Reach {
 
 /// The start of the bundle identifiers of applications agents never reach: Nimbeam and its driver,
 /// terminals, password managers and the prompts of the system.
-const CLOSED: [&str; 34] = [
+const CLOSED: [&str; 41] = [
+    "microsoft.windowsterminal",
+    "microsoft.sechealthui",
+    "microsoft.windows.sechealthui",
+    "microsoft.remotedesktop",
+    "microsoftcorporationii.windows365",
+    "agilebits.1password",
+    "org.gnome.world.secrets",
     "dev.nimbeam.app",
     "com.trycua.",
     "com.apple.terminal",
@@ -88,7 +99,7 @@ const CLOSED: [&str; 34] = [
     "com.markmcguill.strongbox",
     "org.keepassxc.",
     "com.hicknhacksoftware.macpass",
-    "me.proton.pass.",
+    "me.proton.pass",
     "in.sinew.enpass",
     "com.apple.securityagent",
     "com.apple.usernotificationcenter",
@@ -119,14 +130,184 @@ const EDITORS: [&str; 17] = [
     "com.deeix.winc",
 ];
 
-pub fn reach(bundle: &str, browser: bool) -> Reach {
-    let bundle = bundle.to_ascii_lowercase();
-    let is = |names: &[&str]| names.iter().any(|name| bundle.starts_with(name));
-    if is(&CLOSED) {
+/// The same for the names of programs, by which Windows and Linux know applications. They also
+/// have programs that start others, and tools of administrators.
+const CLOSED_PROGRAMS: [&str; 74] = [
+    "nimbeam",
+    "cua-driver",
+    "openconsole",
+    "conhost",
+    "cmd",
+    "powershell",
+    "powershell_ise",
+    "pwsh",
+    "wt",
+    "wsl",
+    "bash",
+    "git-bash",
+    "mintty",
+    "putty",
+    "mobaxterm",
+    "conemu",
+    "conemu64",
+    "cmder",
+    "hyper",
+    "tabby",
+    "warp",
+    "rio",
+    "ghostty",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "wezterm-gui",
+    "kgx",
+    "ptyxis",
+    "konsole",
+    "yakuake",
+    "guake",
+    "tilix",
+    "terminator",
+    "terminology",
+    "tilda",
+    "cool-retro-term",
+    "roxterm",
+    "contour",
+    "sakura",
+    "blackbox",
+    "black-box",
+    "foot",
+    "footclient",
+    "st",
+    "xterm",
+    "uxterm",
+    "urxvt",
+    "rxvt",
+    "cosmic-term",
+    "regedit",
+    "taskmgr",
+    "mmc",
+    "searchhost",
+    "startmenuexperiencehost",
+    "shellexperiencehost",
+    "consent",
+    "credentialuibroker",
+    "logonui",
+    "lockapp",
+    "sechealthui",
+    "gnome-shell",
+    "plasmashell",
+    "krunner",
+    "rofi",
+    "wofi",
+    "dmenu",
+    "mstsc",
+    "msrdc",
+    "remmina",
+    "gnome-connections",
+    "krdc",
+    "seahorse",
+    "secrets",
+];
+
+/// Parts of the names of such programs that come in many versions.
+const CLOSED_PARTS: [&str; 17] = [
+    "terminal",
+    "1password",
+    "bitwarden",
+    "lastpass",
+    "dashlane",
+    "nordpass",
+    "enpass",
+    "protonpass",
+    "proton-pass",
+    "proton pass",
+    "keepass",
+    "kwallet",
+    "keyring",
+    "pinentry",
+    "polkit",
+    "gcr-prompter",
+    "vncviewer",
+];
+
+/// The start of the names of programs in which typed text runs as a program.
+const EDITOR_PROGRAMS: [&str; 34] = [
+    "explorer",
+    "code",
+    "codium",
+    "vscodium",
+    "cursor",
+    "windsurf",
+    "antigravity",
+    "kiro",
+    "trae",
+    "zed",
+    "winc",
+    "sublime_text",
+    "notepad++",
+    "devenv",
+    "idea",
+    "pycharm",
+    "webstorm",
+    "clion",
+    "goland",
+    "phpstorm",
+    "rubymine",
+    "rustrover",
+    "datagrip",
+    "rider",
+    "studio",
+    "eclipse",
+    "emacs",
+    "gvim",
+    "neovide",
+    "gnome-builder",
+    "kate",
+    "electron",
+    "java",
+    "wine",
+];
+
+/// The start of the names of browsers, for those the system does not list as such.
+const BROWSERS: [&str; 18] = [
+    "chrome",
+    "google-chrome",
+    "chromium",
+    "msedge",
+    "microsoft-edge",
+    "brave",
+    "vivaldi",
+    "opera",
+    "firefox",
+    "librewolf",
+    "waterfox",
+    "floorp",
+    "thorium",
+    "zen-",
+    "epiphany",
+    "falkon",
+    "konqueror",
+    "tor-browser",
+];
+
+/// How far agents may go in an application, by its identifier and the name of its program.
+/// `browsers` is how far they may go in browsers.
+pub fn reach(id: &str, program: &str, browser: bool, browsers: Reach) -> Reach {
+    let (id, program) = (id.to_ascii_lowercase(), program.to_ascii_lowercase());
+    let is = |names: &[&str]| names.iter().any(|name| id.starts_with(name));
+    if is(&CLOSED)
+        || CLOSED_PROGRAMS.contains(&program.as_str())
+        || CLOSED_PARTS
+            .iter()
+            .any(|part| program.contains(part) || !id.contains(['/', '\\']) && id.contains(part))
+    {
         Reach::Nothing
-    } else if browser {
-        Reach::See
-    } else if is(&EDITORS) {
+    } else if browser
+        || ["arc", "zen"].contains(&program.as_str())
+        || BROWSERS.iter().any(|name| program.starts_with(name))
+    {
+        browsers
+    } else if is(&EDITORS) || EDITOR_PROGRAMS.iter().any(|name| program.starts_with(name)) {
         Reach::Click
     } else {
         Reach::Full
@@ -139,28 +320,33 @@ impl Deed {
             Self::Apps => Reach::Nothing,
             Self::Look { .. } | Self::Scroll(..) => Reach::See,
             Self::Click(..) => Reach::Click,
-            Self::Type(..) | Self::Key(..) | Self::Menu(_) => Reach::Full,
+            Self::Type(..) | Self::Key(..) | Self::Set(..) | Self::Menu(_) => Reach::Full,
         }
     }
 }
 
 pub(crate) fn computer_tool(name: &str, schema: &str) -> Value {
+    let mac = cfg!(target_os = "macos");
+    let save = if mac { "cmd+s" } else { "ctrl+s" };
+    let text = format!(
+        "type: the text. set: the text that replaces all in a field, where type is refused. key: such as return or {save}. menu: such as File > Save."
+    );
     json!({
         "name": name,
-        "description": "See and operate Mac apps in the background. Only when the user asks for it. look first, then act: each action answers with what changed in the window. Leave passwords, sign-ins, payments and captchas to the user, and ask before anything that cannot be undone.",
+        "description": "See and operate desktop apps in the background. Only when the user asks for it. look first, then act: each action answers with what changed in the window. Leave passwords, sign-ins, payments and captchas to the user, and ask before anything that cannot be undone.",
         "_meta": {"anthropic/alwaysLoad": false},
         schema: {
             "type": "object",
             "properties": {
-                "do": {"type": "string", "enum": ["apps", "look", "click", "type", "key", "scroll", "menu"]},
-                "app": {"type": "string", "description": "Name or bundle id. For all but apps. look opens it."},
+                "do": {"type": "string", "enum": ["apps", "look", "click", "type", "key", "set", "scroll", "menu"]},
+                "app": {"type": "string", "description": "Name or id. For all but apps. look opens it."},
                 "window": {"type": "integer", "description": "Id from look. The front one if left out."},
                 "picture": {"type": "boolean", "description": "look with a picture. Only when the text is not enough."},
-                "element": {"type": "integer", "description": "[N] from the last answer, for click, type, key and scroll."},
+                "element": {"type": "integer", "description": "[N] from the last answer, for click, type, key, set and scroll."},
                 "x": {"type": "integer", "description": "Place in the last picture, for click and scroll without element."},
                 "y": {"type": "integer"},
                 "count": {"type": "integer", "description": "2 for a double click."},
-                "text": {"type": "string", "description": "type: the text. key: such as return or cmd+s. menu: such as File > Save."},
+                "text": {"type": "string", "description": text},
                 "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                 "amount": {"type": "integer", "description": "Lines to scroll."}
             },
@@ -195,6 +381,7 @@ pub(crate) fn parse_computer(arguments: &Value) -> Result<ServiceAction, String>
         "click" => Deed::Click(spot()?, small("count").unwrap_or(1).clamp(1, 3)),
         "type" => Deed::Type(element, text()?),
         "key" => Deed::Key(element, text()?),
+        "set" => Deed::Set(element.ok_or("Give an element.")?, text()?),
         "scroll" => match text_at(arguments, "direction") {
             way @ ("up" | "down" | "left" | "right") => {
                 let amount = small("amount").unwrap_or(5).clamp(1, 100);
@@ -222,16 +409,38 @@ mod tests {
 
     #[test]
     fn agents_never_reach_secrets_or_a_shell() {
-        for bundle in [
-            "dev.nimbeam.app",
-            "com.apple.Terminal",
-            "com.1password.1password",
+        for (id, program) in [
+            ("dev.nimbeam.app", ""),
+            ("com.apple.Terminal", ""),
+            ("com.1password.1password", ""),
+            (
+                "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+                "WindowsTerminal",
+            ),
+            (r"C:\Windows\System32\cmd.exe", "cmd"),
+            ("org.gnome.Terminal", "gnome-terminal-server"),
+            ("/usr/bin/pinentry-gtk-2", "pinentry-gtk-2"),
+            ("me.proton.Pass", "proton pass"),
         ] {
-            assert_eq!(reach(bundle, false), Reach::Nothing);
+            assert_eq!(reach(id, program, false, Reach::Full), Reach::Nothing);
         }
-        assert_eq!(reach("com.cmuxterm.app", true), Reach::Nothing);
-        assert!(reach("com.google.Chrome", true) < Deed::Click(Spot::Element(1), 1).needs());
-        assert!(reach("com.microsoft.VSCode", false) < Deed::Key(None, "a".into()).needs());
-        assert_eq!(reach("com.apple.Notes", false), Reach::Full);
+        let reach = |id, program, browser| reach(id, program, browser, Reach::See);
+        assert_eq!(
+            super::reach("com.cmuxterm.app", "", true, Reach::Full),
+            Reach::Nothing
+        );
+        let (click, key) = (
+            Deed::Click(Spot::Element(1), 1),
+            Deed::Key(None, "a".into()),
+        );
+        assert!(reach("com.google.Chrome", "", true) < click.needs());
+        assert!(reach("chrome-xyz-Default", "chrome", false) < click.needs());
+        assert!(reach("com.microsoft.VSCode", "", false) < key.needs());
+        assert!(reach(r"C:\Windows\explorer.exe", "explorer", false) < key.needs());
+        assert_eq!(reach("com.apple.Notes", "", false), Reach::Full);
+        assert_eq!(
+            reach("org.gnome.TextEditor", "gnome-text-editor", false),
+            Reach::Full
+        );
     }
 }

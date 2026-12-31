@@ -70,6 +70,10 @@ fn a_change_that_would_not_work_is_refused_with_the_reason() {
     let s = settings();
     for (change, reason) in [
         (json!({"prefs":{"allow_bypass":true}}), "allow_bypass"),
+        (
+            json!({"prefs":{"computer_browsers":true}}),
+            "computer_browsers",
+        ),
         (json!({"prefs":{"them":"dark"}}), "prefs.them"),
         (json!({"prefs":{"confirm_quits":false}}), "confirm_quits"),
         (json!({"prefs":{"theme":"pink"}}), "theme"),

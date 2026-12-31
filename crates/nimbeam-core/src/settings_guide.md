@@ -11,7 +11,8 @@ split_diff: changes side by side
 folder: folder of new threads, empty for the last one
 mode: permissions of new threads: readonly, ask, auto
 allow_bypass: offer Bypass, only the user can turn it on
-computer: agents may operate Mac apps the user allows, only the user can turn it on
+computer: agents may operate apps the user allows, only the user can turn it on
+computer_browsers: they may also click and type in browsers, only the user can turn it on
 send_with_cmd: Command Return sends, Return starts a new line
 editor: app for files and folders, empty for the system default
 language: id of a language of the interface: en, zh-Hans or one made under languages. Empty follows the system

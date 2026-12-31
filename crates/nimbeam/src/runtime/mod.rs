@@ -1,6 +1,5 @@
 mod appearance;
 pub use appearance::*;
-#[cfg_attr(not(target_os = "macos"), path = "computer_none.rs")]
 mod computer;
 pub use computer::*;
 mod config;

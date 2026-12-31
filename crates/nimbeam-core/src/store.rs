@@ -76,6 +76,8 @@ pub struct Prefs {
     pub allow_bypass: bool,
     /// Whether agents may operate the applications of this computer that the user allows.
     pub computer: bool,
+    /// Whether they may also click and type in browsers.
+    pub computer_browsers: bool,
     /// Whether Return only adds a line and Command with Return sends.
     pub send_with_cmd: bool,
     /// The application that opens files and folders. Without one the system chooses.
@@ -124,6 +126,7 @@ impl Default for Prefs {
             computer: false,
             send_with_cmd: Default::default(),
             editor: Default::default(),
+            computer_browsers: false,
             language: Default::default(),
             proxy: Default::default(),
             end_with_connection: false,

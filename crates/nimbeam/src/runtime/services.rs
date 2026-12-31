@@ -31,7 +31,7 @@ struct Asked {
     mode: Mode,
     action: ServiceAction,
     settings: Settings,
-    /// What the user was asked, in English.
+    /// What the user was asked, in English where it is worked out again.
     detail: Option<String>,
     call: ServiceCall,
 }
@@ -63,6 +63,8 @@ impl ServiceWork {
             s.focus(Focus::Composer)
         }
         self.computer.tick(s);
+        self.computer
+            .let_browsers(s.settings.prefs.computer_browsers);
         self.reads.retain(|(_, _, call)| !call.gone());
         self.asks.retain(|ask| {
             let gone = ask.call.gone();
@@ -75,6 +77,21 @@ impl ServiceWork {
             s.stage.services.as_mut().and_then(|t| t.next_call())
         {
             self.accept(s, terminals, (dir, notify), (seat, mode), action, call)
+        }
+        for (from, act, call, found) in self.computer.sought() {
+            if !s.stage.live.contains(&from.0) {
+                call.reply("This turn is over.", true);
+                continue;
+            }
+            let found = found.and_then(|(app, reach)| {
+                let ask = self.computer.approval(from.0, &app, reach)?;
+                Ok((app, ask))
+            });
+            match found {
+                Ok((_, Some(ask))) => self.ask(s, from, ask, ServiceAction::Computer(act), call),
+                Ok((app, None)) => self.computer.run(from.0, app, act, call, notify),
+                Err(why) => call.reply(&why, true),
+            }
         }
         for (id, answer) in take(&mut s.stage.service_answers) {
             let Some(at) = self.asks.iter().position(|ask| ask.id == id) else {
@@ -121,12 +138,11 @@ impl ServiceWork {
                         Err(why) => call.reply(&why, true),
                     }
                 }
-                (Some(_), ServiceAction::Computer(act)) => match self.computer.approval(seat, &act) {
-                    Ok(None) => self.computer.run(seat, act, call, notify),
-                    Ok(Some(_)) if same => self.computer.run(seat, act, call, notify),
-                    Ok(_) => call.reply("Another app has this name now. Ask again.", true),
-                    Err(why) => call.reply(&why, true),
-                },
+                (Some(_), ServiceAction::Computer(act)) => {
+                    let id = detail.as_deref().and_then(|detail| detail.lines().last());
+                    self.computer.allow(seat, id.unwrap_or_default());
+                    self.computer.seek((seat, mode), act, call, notify)
+                }
                 (Some(text), _) => call.reply(&text, false),
             }
         }
@@ -235,11 +251,7 @@ impl ServiceWork {
                 Ok(None) => app_tool::run(s, dir, notify, (seat, mode), action, call),
                 Err(why) => call.reply(&why, true),
             },
-            ServiceAction::Computer(act) => match self.computer.approval(seat, &act) {
-                Ok(Some(ask)) => self.ask(s, (seat, mode), ask, ServiceAction::Computer(act), call),
-                Ok(None) => self.computer.run(seat, act, call, notify),
-                Err(why) => call.reply(&why, true),
-            },
+            ServiceAction::Computer(act) => self.computer.seek((seat, mode), act, call, notify),
             ServiceAction::Output(None) => {
                 let list: Vec<_> = rows
                     .iter()
@@ -276,7 +288,6 @@ impl ServiceWork {
             ServiceAction::App(action) => {
                 Some(app_tool::approval(s, seat, mode, action).ok()??.detail)
             }
-            ServiceAction::Computer(act) => Some(self.computer.approval(seat, act).ok()??.detail),
             _ => None,
         })
     }
@@ -289,7 +300,10 @@ impl ServiceWork {
         action: ServiceAction,
         call: ServiceCall,
     ) {
-        let detail = self.question(s, (seat, mode), &action);
+        let detail = match action {
+            ServiceAction::Computer(_) => Some(ask.detail.clone()),
+            _ => self.question(s, (seat, mode), &action),
+        };
         self.asked += 1;
         let id = format!("service {}", self.asked);
         let ask = Ask {

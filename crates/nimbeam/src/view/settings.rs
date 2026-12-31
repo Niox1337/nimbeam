@@ -175,6 +175,18 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 days
             )
         }
+        Confirmation::Computer => {
+            let size = crate::runtime::computer_download();
+            let mut text = t!(
+                "Agents can see and operate the apps you allow. The provider of the model receives what their windows show. This installs Cua Driver ({size} MB).",
+                size
+            );
+            if cfg!(target_os = "macos") {
+                text.push(' ');
+                text.push_str(t!("macOS asks for two permissions."))
+            }
+            text
+        }
         _ => String::new(),
     };
     let working =
@@ -202,13 +214,7 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
             t!("Allow"),
             t!("In Bypass mode, agents can run any command and change any file without asking."),
         ),
-        Confirmation::Computer => (
-            t!("Turn on computer use?"),
-            t!("Turn on"),
-            t!(
-                "Agents can see and operate the Mac apps you allow. The provider of the model receives what their windows show. This installs Cua Driver (60 MB), and macOS asks for two permissions."
-            ),
-        ),
+        Confirmation::Computer => (t!("Turn on computer use?"), t!("Turn on"), &*running),
     };
     let tone = match what {
         Confirmation::Delete(_)
@@ -349,9 +355,7 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             Preference::Ask(Confirmation::Bypass)
         }
     });
-    if cfg!(target_os = "macos") {
-        computer_rows(ui, s, look)
-    }
+    computer_rows(ui, s, look)
 }
 
 /// How Orchestra chooses the models of its parts, with the one it takes for coding.
@@ -440,7 +444,7 @@ fn computer_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 Msg::Preference(Preference::Computer(ComputerWork::Install))
             })
         });
-    } else if c.installed == Some(true) {
+    } else if cfg!(target_os = "macos") && c.installed == Some(true) {
         setting_row(ui, look, t!("Permissions of macOS"), |ui| match c.granted {
             _ if c.asking => spinner(ui, look, 14., SOFT, t!("Waiting for macOS")),
             Some(true) => {
@@ -452,7 +456,7 @@ fn computer_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     Msg::Preference(Preference::Computer(ComputerWork::Grant))
                 })
             }
-            None => {}
+            None => spinner(ui, look, 14., SOFT, t!("Checking")),
         });
     }
 }
@@ -462,6 +466,14 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     setting_value_row(
         ui,
         s,
+    setting_switch(
+        ui,
+        s,
+        look,
+        t!("Click and type in browsers"),
+        s.settings.prefs.computer_browsers,
+        || Preference::ComputerBrowsers,
+    );
         look,
         Setting::Theme,
         theme_label(s.settings.prefs.theme),

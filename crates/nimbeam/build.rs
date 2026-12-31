@@ -71,6 +71,7 @@ fn main() {
         Ok("windows") => {
             build.files([
                 "native/appearance_win.c",
+                "native/computer_win.c",
                 "native/keys_win.c",
                 "native/pictures_win.c",
                 "native/open_win.c",
@@ -88,6 +89,8 @@ fn main() {
                 "windowscodecs",
                 "user32",
                 "gdi32",
+                "dwmapi",
+                "version",
             ] {
                 println!("cargo:rustc-link-lib={lib}")
             }

@@ -242,6 +242,9 @@ fn refusal(s: &Settings, next: &Settings) -> Option<String> {
     if next.prefs.computer && !s.prefs.computer {
         return Some("only the user can turn on computer, in Settings → Threads".into());
     }
+    if next.prefs.computer_browsers && !s.prefs.computer_browsers {
+        return Some("only the user can turn on computer_browsers, in Settings → Threads".into());
+    }
     if next.prefs.phones && !s.prefs.phones {
         return Some("only the user can turn on phones, in Settings → Devices".into());
     }

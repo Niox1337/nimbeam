@@ -78,6 +78,16 @@
           "default": false,
           "description": "Offer Bypass for individual threads. It lets agents act without asking."
         },
+        "computer": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let agents see and operate the apps the user allows."
+        },
+        "computer_browsers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let agents also click and type in browsers."
+        },
         "send_with_cmd": {
           "type": "boolean",
           "default": false,

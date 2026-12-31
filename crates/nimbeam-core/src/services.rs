@@ -24,7 +24,7 @@ pub const SERVICE_ARG: &str = "--services";
 pub(crate) const SERVICE_VAR: &str = "NIMBEAM_SERVICES";
 const SERVICE: &str = "service";
 const ASK: &str = "ask";
-const CALL_BYTES: u64 = 65_536;
+const CALL_BYTES: u64 = 1 << 20;
 const PROGRESS: Duration = Duration::from_secs(10);
 
 /// The port on this computer that takes the calls.
@@ -433,6 +433,12 @@ impl ServiceCall {
 
     fn send(mut self, answer: &Value) {
         let _ = self.stream.write_all(answer.to_string().as_bytes());
+    }
+}
+
+/// An agent never waits for a call that nobody answers.
+impl Drop for ServiceCall {
+    fn drop(&mut self) {
         let _ = self.stream.shutdown(Shutdown::Both);
     }
 }

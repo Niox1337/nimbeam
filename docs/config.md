@@ -153,6 +153,8 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `folder` | string | `""` | Choose a folder for new threads. An empty string uses the last folder. |
 | `mode` | string | `"ask"` | Choose the permission mode for new threads. Auto requires agent support. `readonly`, `ask`, `auto`. |
 | `allow_bypass` | boolean | `false` | Offer Bypass for individual threads. It lets agents act without asking. |
+| `computer` | boolean | `false` | Let agents see and operate the apps you allow in a thread. Turn it on in Settings → Threads, which also installs the driver. |
+| `computer_browsers` | boolean | `false` | Let them also click and type in browsers. They can then act as you on every site you are signed in to. Turn it on in Settings → Threads. |
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
 | `editor` | string | `""` | Name the app for opening files and folders. An empty string uses the system default. |
 | `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH use the same proxy. With an empty string, a proxy that the host has set itself comes first. |

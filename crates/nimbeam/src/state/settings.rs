@@ -207,6 +207,7 @@ pub enum Preference {
     DisableBypass,
     DisableComputer,
     Computer(ComputerWork),
+    ComputerBrowsers,
     Send(bool),
     Editor(String),
     Language(String),
@@ -377,6 +378,7 @@ pub fn preference(s: &mut State, action: Preference) {
         Preference::DisableBypass => allow_bypass(s, false),
         Preference::DisableComputer => prefs.computer = false,
         Preference::Computer(work) => {
+        Preference::ComputerBrowsers => prefs.computer_browsers = !prefs.computer_browsers,
             s.computer.work = Some(work);
             return;
         }

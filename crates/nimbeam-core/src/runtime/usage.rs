@@ -426,7 +426,7 @@ pub fn read_usage(
 }
 
 /// The curl of the system, without the variables of this process.
-pub(super) fn curl() -> io::Result<Command> {
+pub fn curl() -> io::Result<Command> {
     #[cfg(windows)]
     let mut curl = {
         let root = std::env::var("SystemRoot")

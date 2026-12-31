@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#import <Carbon/Carbon.h>
 #include <stdint.h>
 
 static void copy(NSString *text, char *into, size_t size) {
@@ -53,30 +52,4 @@ int32_t nimbeam_app_pid(const char *identifier) {
         NSString *wanted = [NSString stringWithUTF8String:identifier];
         return [NSRunningApplication runningApplicationsWithBundleIdentifier:wanted].firstObject.processIdentifier;
     }
-}
-
-static void (*pressed)(void);
-
-static OSStatus press(__unused EventHandlerCallRef next, __unused EventRef event, __unused void *data) {
-    pressed();
-    return noErr;
-}
-
-// Control, Option, Command and the period, in every application.
-void nimbeam_stop_key(void (*report)(void)) {
-    static EventHotKeyRef key;
-    static EventHandlerRef handler;
-    pressed = report;
-    if (!report) {
-        if (key) UnregisterEventHotKey(key);
-        key = NULL;
-        return;
-    }
-    if (key) return;
-    if (!handler) {
-        EventTypeSpec kind = {kEventClassKeyboard, kEventHotKeyPressed};
-        InstallApplicationEventHandler(press, 1, &kind, NULL, &handler);
-    }
-    EventHotKeyID name = {'nmbm', 1};
-    RegisterEventHotKey(kVK_ANSI_Period, controlKey | optionKey | cmdKey, name, GetApplicationEventTarget(), 0, &key);
 }
