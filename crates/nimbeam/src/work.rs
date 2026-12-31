@@ -116,6 +116,7 @@ pub struct Work {
     pub links: Vec<String>,
     pub badge: Option<usize>,
     background: bool,
+    awake: Awake,
     listening: bool,
 }
 
@@ -179,6 +180,7 @@ impl Work {
             links: vec![],
             badge: None,
             background: false,
+            awake: Awake::default(),
             listening: false,
         })
     }
@@ -258,11 +260,14 @@ impl Work {
                         now,
                         wake,
                     );
-                    let asked = earlier(suggested, titled);
+                    let answered =
+                        nimbeam_core::answer_sides(&mut s.stage, &mut s.sides, sides, now, wake);
+                    let asked = earlier(earlier(suggested, titled), answered);
                     earlier(asked, translate_languages(s, now, wake))
                 }),
             )
         }
+        note_limits(s);
         let open = &mut self.links;
         let probed = with_path(path, || {
             poll_meters(
@@ -321,6 +326,8 @@ impl Work {
             self.background = !self.background;
             keep_in_background(self.background)
         }
+        let awake = s.settings.prefs.keep_awake && agents_work(s);
+        due = earlier(due, self.awake.keep(awake, now));
         s.guard.expiry_ns = menu_expiry(s, now);
         import_work(s, &self.dir, &mut self.import, &self.notify);
         if let Some(msg) = host_work(s, &mut self.host, &self.notify, now)

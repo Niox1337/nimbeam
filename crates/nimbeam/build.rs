@@ -35,6 +35,7 @@ fn main() {
                 .flag("-fobjc-arc")
                 .files([
                     "native/appearance_mac.m",
+                    "native/awake_mac.m",
                     "native/closing_mac.m",
                     "native/computer_mac.m",
                     "native/frames_mac.m",
@@ -52,6 +53,7 @@ fn main() {
                 "Foundation",
                 "CoreText",
                 "ImageIO",
+                "IOKit",
                 "CoreGraphics",
                 "CoreMedia",
                 "Security",

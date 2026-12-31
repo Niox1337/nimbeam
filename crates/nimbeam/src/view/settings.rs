@@ -307,7 +307,7 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             .iter()
             .any(|t| nimbeam_core::is_remote(&t.folder))
     {
-        let label = t!("End SSH agents when the connection is lost");
+        let label = t!("End agents on hosts when the connection is lost");
         let r = switch_row(ui, look, label, p.end_with_connection);
         hint_label(
             ui,
@@ -349,6 +349,17 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     hint_label(ui, look, &r, t!("One short request after each turn"), "");
     if r.changed() {
         s.send(Msg::Preference(Preference::Suggest))
+    }
+    let label = t!("Continue when the limit resets");
+    let r = switch_row(ui, look, label, p.resume_after_limit);
+    hint_label(ui, look, &r, t!("Once for each interrupted turn"), "");
+    if r.changed() {
+        s.send(Msg::Preference(Preference::ResumeAfterLimit))
+    }
+    let r = switch_row(ui, look, t!("Stay awake while agents work"), p.keep_awake);
+    hint_label(ui, look, &r, t!("Only while plugged in"), "");
+    if r.changed() {
+        s.send(Msg::Preference(Preference::KeepAwake))
     }
     group(ui, look, t!("Permissions"));
     let mode = mode_label(current_mode(s, true));

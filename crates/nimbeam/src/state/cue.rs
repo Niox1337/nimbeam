@@ -118,47 +118,19 @@ pub fn cue_work(s: &mut State, dir: &str) -> bool {
                 .into();
                 return true;
             };
-            if s.current.is_none() && s.git.own {
-                if s.git.busy() {
-                    s.notice = t!("Wait for the folder to be ready.").into()
-                } else {
-                    s.git.pending = Some(GitWork::Create(copy_name(&c.prompt.request())));
-                    s.git.first = Some(FirstPrompt {
-                        setup: c.setup.clone(),
-                        prompt: c.prompt.clone(),
-                        cue: Some(c),
-                        background: false,
-                    })
-                }
-            } else {
-                store_cue(s, dir, c, None)
-            }
+            place_cue(s, dir, c)
         }
         CueMsg::Resume(thread) => {
             let Some(i) = s.stage.find(thread) else {
                 return false;
             };
-            let t = &s.stage.threads[i];
-            if s.current != Some(thread) || !can_retry(&s.stage, i) {
+            if s.current != Some(thread) {
                 return false;
             }
-            let Some(at) = t.limit_reset(&s.stage.usage) else {
-                return false;
+            match continuation(&s.stage, i) {
+                Some(c) => add_cue(s, dir, i, c),
+                None => return false,
             };
-            if let Some(e) = t.entries.iter().rev().find(|e| e.kind == EntryKind::Prompt) {
-                let c = Cue {
-                    id: s.now_ms,
-                    prompt: Prompt {
-                        text: e.text.clone(),
-                        ..Default::default()
-                    },
-                    setup: t.setup(),
-                    trigger: Trigger::Instant(at),
-                    fault: t.failed_at.map(|e| e as u64),
-                    ..Default::default()
-                };
-                add_cue(s, dir, i, c);
-            }
         }
         CueMsg::Item { thread, id, action } => {
             let Some(i) = s.stage.find(thread) else {
@@ -174,6 +146,62 @@ pub fn cue_work(s: &mut State, dir: &str) -> bool {
         _ => {}
     }
     true
+}
+/// The cue that goes on with a run once the usage limit it met resets.
+fn continuation(g: &Stage, i: usize) -> Option<Cue> {
+    let t = &g.threads[i];
+    let at = t.limit_reset(&g.usage).filter(|_| can_retry(g, i))?;
+    let mut entries = t.entries.iter().rev();
+    let prompt = entries.find(|e| e.kind == EntryKind::Prompt)?;
+    Some(Cue {
+        prompt: Prompt {
+            text: prompt.text.clone(),
+            from: prompt.from,
+            ..Default::default()
+        },
+        setup: t.setup(),
+        trigger: Trigger::Instant(at),
+        fault: t.failed_at.map(|e| e as u64),
+        ..Default::default()
+    })
+}
+/// Notes the runs that have just met a usage limit.
+pub fn note_limits(s: &mut State) {
+    if !s.settings.prefs.resume_after_limit {
+        s.cue.limited.clear();
+        return;
+    }
+    for &(id, news) in &s.stage.news {
+        if let Some(i) = s.stage.find(id).filter(|_| news == News::Failed)
+            && s.stage.threads[i].met_limit()
+            && !nimbeam_core::is_remote(&s.stage.threads[i].folder)
+        {
+            let t = &s.stage.threads[i];
+            s.stage.usage.request(t.lead());
+            s.cue.limited.push((id, t.lead(), t.failed_at))
+        }
+    }
+}
+/// Sets the cues of noted runs whose usage has been read.
+pub fn resume_limited(s: &mut State, dir: &str, now_ns: u64) {
+    if s.cue.limited.is_empty() {
+        return;
+    }
+    let usage = &s.stage.usage;
+    let ended =
+        |&(_, m, _): &(u64, Member, _)| !usage.waiting.contains(&m) && !usage.reading.contains(&m);
+    let (ready, limited): (Vec<_>, _) = take(&mut s.cue.limited).into_iter().partition(ended);
+    s.cue.limited = limited;
+    for (id, m, fault) in ready {
+        if let Some(i) = s.stage.find(id)
+            && s.stage.threads[i].lead() == m
+            && s.stage.threads[i].failed_at == fault
+            && let Some(c) = continuation(&s.stage, i)
+        {
+            add_cue(s, dir, i, c);
+        }
+    }
+    deadline(&mut s.cue.due_ns, now_ns, 1000)
 }
 pub fn add_cue(s: &mut State, dir: &str, i: usize, mut c: Cue) -> bool {
     let t = &mut s.stage.threads[i];

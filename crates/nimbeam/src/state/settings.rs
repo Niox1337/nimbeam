@@ -224,10 +224,13 @@ pub enum Preference {
     ConfirmQuit,
     Asks,
     Ends,
+    Pulls,
     Badge,
     Orchestra(Policy),
     OrchestraAuto,
     Suggest,
+    ResumeAfterLimit,
+    KeepAwake,
     EndWithConnection,
     Reveal,
     OpenConfig,
@@ -432,6 +435,8 @@ pub fn preference(s: &mut State, action: Preference) {
             s.stage.auto_play = prefs.orchestra_auto
         }
         Preference::Suggest => prefs.suggest = !prefs.suggest,
+        Preference::ResumeAfterLimit => prefs.resume_after_limit = !prefs.resume_after_limit,
+        Preference::KeepAwake => prefs.keep_awake = !prefs.keep_awake,
         Preference::EndWithConnection => {
             prefs.end_with_connection = !prefs.end_with_connection;
             nimbeam_core::end_with_connection(prefs.end_with_connection)

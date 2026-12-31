@@ -53,14 +53,16 @@ impl State {
     pub fn cue_waits(&self) -> bool {
         let threads = self.stage.threads.iter().flat_map(|t| &t.cues);
         let first = self.git.first.iter().filter_map(|f| f.cue.as_ref());
-        threads
-            .chain(first)
-            .any(|c| !matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_)))
+        !self.cue.limited.is_empty()
+            || threads
+                .chain(first)
+                .any(|c| !matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_)))
     }
     pub fn asks_to_quit(&self) -> bool {
         self.settings.prefs.confirm_quit
             && (!self.stage.live.is_empty()
                 || self.cue_waits()
+                || self.sides.keys().any(|&id| self.side_open(id))
                 || !self.stage.jobs.is_empty()
                 || !self.stage.preparations.is_empty()
                 || self.running_programs(None) > 0)

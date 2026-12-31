@@ -72,8 +72,10 @@ pub fn release_entries(s: &mut State, dir: &str) {
             || s.git.thread == Some(id)
             || s.history.active.contains_key(&id)
             || s.guard.play == Some(id)
+            || s.cue.limited.iter().any(|l| l.0 == id)
             || s.guard.checks.contains_key(&id)
             || s.inbox.undo.is_some_and(|u| u.id == id)
+            || s.side_open(id)
         {
             continue;
         }
@@ -207,12 +209,15 @@ pub fn keep(s: &mut State, dir: &str) {
     }
     release_entries(s, dir)
 }
+pub fn agents_work(s: &State) -> bool {
+    let g = &s.stage;
+    !g.live.is_empty() || !g.jobs.is_empty() || !g.preparations.is_empty()
+}
 pub fn working_in_background(s: &State) -> bool {
     s.guard.play.is_some()
-        || !s.stage.live.is_empty()
-        || !s.stage.jobs.is_empty()
-        || !s.stage.preparations.is_empty()
+        || agents_work(s)
         || s.stage.threads.iter().any(|t| !t.cues.is_empty())
+        || !s.cue.limited.is_empty()
         || s.git.first.as_ref().is_some_and(|f| f.cue.is_some())
         || s.project
             .copies

@@ -168,6 +168,9 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `confirm_quit` | boolean | `true` | Ask before quitting while agents are running or cues wait. |
 | `notify_asks` | boolean | `true` | Send a notification when an agent needs an answer. |
 | `notify_ends` | boolean | `true` | Send a notification when work finishes or stops with an error. |
+| `notify_pulls` | boolean | `true` | Watch the pull requests of threads through the GitHub CLI and send a notification for failed checks and new comments. |
+| `resume_after_limit` | boolean | `false` | Continue a turn that a usage limit stopped when the limit resets, once for each turn. |
+| `keep_awake` | boolean | `false` | Keep the computer awake while agents work and it is plugged in. The screen can still turn off. |
 | `badge` | boolean | `true` | Show the unread thread count on the Dock icon. |
 | `archive_after` | integer | `0` | Archive and compress threads that have not changed for so many days. Pinned, unread, snoozed and scheduled threads stay. `0` turns it off. |
 | `phones` | boolean | `false` | Let paired phones connect to this computer over the network. Phones are paired in Settings → Devices. |

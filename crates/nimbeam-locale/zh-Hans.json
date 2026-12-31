@@ -1045,6 +1045,7 @@
     "Starting": "正在启动",
     "Starting terminal…": "正在启动终端…",
     "Starting…": "正在启动…",
+    "Stay awake while agents work": "智能体工作时保持唤醒",
     "Steer {name}": "引导 {name}",
     "Step": "步骤",
     "Step unavailable.": "无法查看此步骤。",

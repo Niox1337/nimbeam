@@ -13,6 +13,8 @@ pub enum Msg {
     Open(u64),
     /// Copies a thread, up to one of its entries if there is one, and opens the copy.
     Fork(u64, Option<usize>),
+    /// Copies a thread together with its folder.
+    ForkApart(u64),
     Rewind(RewindMsg),
     Timeline(TimelineMsg),
     Inbox(InboxMsg),

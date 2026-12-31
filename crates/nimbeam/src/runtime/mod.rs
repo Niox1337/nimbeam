@@ -1,5 +1,7 @@
 mod appearance;
 pub use appearance::*;
+mod awake;
+pub use awake::*;
 mod computer;
 pub use computer::*;
 mod config;

@@ -82,6 +82,10 @@ pub struct Prefs {
     pub send_with_cmd: bool,
     /// Whether the agent suggests the next prompt after a turn.
     pub suggest: bool,
+    /// Whether a run that met a usage limit goes on by itself once the limit resets.
+    pub resume_after_limit: bool,
+    /// Whether the computer stays awake while agents run and it has mains power.
+    pub keep_awake: bool,
     /// The application that opens files and folders. Without one the system chooses.
     pub editor: String,
     /// The name of the file of a language, or nothing for English.
@@ -129,6 +133,8 @@ impl Default for Prefs {
             computer_browsers: false,
             send_with_cmd: Default::default(),
             suggest: true,
+            resume_after_limit: false,
+            keep_awake: false,
             editor: Default::default(),
             language: Default::default(),
             proxy: Default::default(),

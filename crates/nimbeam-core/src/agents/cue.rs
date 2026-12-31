@@ -28,20 +28,22 @@ impl Usage {
 }
 
 impl Thread {
-    pub fn limit_reset(&self, usage: &Usage) -> Option<u64> {
-        let e = self.failed_at?;
-        let entry = self.entries.get(e)?;
+    /// Whether the last run has ended at a usage limit and nothing continues it yet.
+    pub fn met_limit(&self) -> bool {
+        let Some((e, entry)) = self.failed_at.and_then(|e| Some((e, self.entries.get(e)?))) else {
+            return false;
+        };
         if e + 1 != self.entries.len()
             || self.orchestra
             || entry.kind != EntryKind::Fault
             || entry.agent != self.conductor
             || self.cues.iter().any(|c| c.fault == Some(e as u64))
         {
-            return None;
+            return false;
         }
         let prefix = format!("{} ({})\n", self.conductor.label(), self.model);
         let detail = entry.text.strip_prefix(&prefix).unwrap_or(&entry.text);
-        let hit = match self.conductor {
+        match self.conductor {
             Agent::Claude => [
                 "You've hit your limit",
                 "You've hit your usage limit",
@@ -61,8 +63,11 @@ impl Thread {
             .iter()
             .any(|s| detail.starts_with(s)),
             _ => false,
-        };
-        if !hit {
+        }
+    }
+
+    pub fn limit_reset(&self, usage: &Usage) -> Option<u64> {
+        if !self.met_limit() {
             return None;
         }
         let model = if self.model.is_empty() {

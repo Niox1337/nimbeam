@@ -152,6 +152,21 @@
           "default": true,
           "description": "Send a notification when work finishes or stops with an error."
         },
+        "notify_pulls": {
+          "type": "boolean",
+          "default": true,
+          "description": "Watch the pull requests of threads and send a notification for failed checks and new comments."
+        },
+        "resume_after_limit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Continue a turn that a usage limit stopped when the limit resets, once for each turn."
+        },
+        "keep_awake": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the computer awake while agents work and it is plugged in."
+        },
         "badge": {
           "type": "boolean",
           "default": true,

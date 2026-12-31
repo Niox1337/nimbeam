@@ -80,14 +80,23 @@ fn a_continuation_waits_for_the_last_reset_and_a_fresh_reading_then_yields_to_an
         },
     );
     assert_eq!(t.limit_reset(&s.stage.usage), Some(20000));
-    t.cues.push(Cue {
-        id: 1,
-        setup: t.setup(),
-        prompt: prompt("Original"),
-        trigger: Trigger::Instant(20000),
-        fault: Some(2),
-        ..Default::default()
-    });
+    s.stage.news.push((s.stage.threads[0].id, News::Failed));
+    note_limits(&mut s);
+    assert!(s.cue.limited.is_empty());
+    s.settings.prefs.resume_after_limit = true;
+    note_limits(&mut s);
+    resume_limited(&mut s, dir, 0);
+    s.stage.news.clear();
+    assert_eq!(s.stage.usage.waiting, [m]);
+    s.stage.usage.waiting.clear();
+    resume_limited(&mut s, dir, 0);
+    resume_limited(&mut s, dir, 0);
+    let cues = &s.stage.threads[0].cues;
+    assert_eq!(cues.len(), 1);
+    assert_eq!(
+        (cues[0].fault, &*cues[0].prompt.text),
+        (Some(2), "Original")
+    );
     s.now_ms = 20000;
     s.stage.usage.now_ms = s.now_ms;
     run_cues(&mut s, dir, 1);
