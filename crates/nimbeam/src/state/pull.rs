@@ -1,6 +1,6 @@
 use crate::*;
 use nimbeam_core::{
-    CheckResult, GitError, PullBranch, PullText, create_pull, headline, look_up_pull,
+    CheckResult, GitError, PullBranch, PullText, PullWatch, create_pull, headline, look_up_pull,
 };
 use nimbeam_locale::{mark, t, tr};
 use std::sync::mpsc::TryRecvError;
@@ -14,6 +14,8 @@ pub enum PullMsg {
     Checks,
     Visit(String),
     Fix,
+    /// Hands what is new about the watched pull request to the agent, or puts it aside.
+    Hand(bool),
     Title(String),
     Body(String),
     Base(String),
@@ -35,6 +37,9 @@ pub struct PullState {
     fresh: bool,
     due_ns: u64,
     pending: Option<(PullBranch, PullText)>,
+    /// The thread from which the pull request is created.
+    creator: Option<u64>,
+    pub watches: PullWatches,
 }
 
 /// The state of a folder that a question to GitHub was about.
@@ -95,6 +100,7 @@ pub fn update_pull(s: &mut State, msg: PullMsg) {
             return;
         }
         PullMsg::Fix => return ask_for_fix(s),
+        PullMsg::Hand(over) => return hand(s, over),
         _ => {}
     }
     let creating = s.pull.creating;
@@ -112,6 +118,7 @@ pub fn update_pull(s: &mut State, msg: PullMsg) {
         PullMsg::Create if form.ready() => {
             form.error.clear();
             s.pull.creating = true;
+            s.pull.creator = s.current;
             s.pull.pending = Some((form.branch.clone(), form.text.clone()))
         }
         _ => {}
@@ -207,18 +214,49 @@ fn ask_for_fix(s: &mut State) {
             text += &format!("- {} {}\n", check.name, check.link)
         }
     }
+    fill_prompt(s, text.trim_end());
+}
+
+fn fill_prompt(s: &mut State, text: &str) -> bool {
     if !s.composer.text().is_empty() {
-        s.notice = t!("Clear the prompt before asking the agent to fix the checks.").into();
+        s.notice = t!("Clear the prompt first.").into();
+        return false;
+    }
+    s.composer.insert(text);
+    s.focus(Focus::Composer);
+    true
+}
+
+fn hand(s: &mut State, over: bool) {
+    let Some(request) = s.pull_news().map(PullWatch::request) else {
+        return;
+    };
+    if over && !fill_prompt(s, &request) {
         return;
     }
-    s.composer.insert(text.trim_end());
-    s.focus(Focus::Composer)
+    if let Some(i) = s.at()
+        && let Some(watch) = &mut s.stage.threads[i].pull
+    {
+        watch.checks.clear();
+        watch.comments.clear();
+        s.stage.saves.push(s.stage.threads[i].id)
+    }
 }
 
 fn answered(s: &mut State, reply: PullReply, now: u64) {
     match reply {
         PullReply::Created(Ok(())) => {
             s.pull.creating = false;
+            if let Some(id) = s.pull.creator.take() {
+                if let Some(i) = s.stage.find(id) {
+                    s.stage.threads[i].pull = None
+                }
+                if let Some(form) = &s.pull.form {
+                    let root = form.branch.root.clone();
+                    s.pull.watches.created.insert(id, root);
+                }
+                s.pull.watches.new.push((id, 0))
+            }
             s.pull.form = None;
             s.pull.found = None;
             s.pull.place = None;
@@ -246,9 +284,16 @@ fn answered(s: &mut State, reply: PullReply, now: u64) {
             if asked && s.notice == tr(ASKING) {
                 s.notice.clear()
             }
+            let here = s.at().is_some_and(|i| s.review_folder(i) == place.folder);
+            let asked = asked && here;
             s.pull.due_ns = 0;
             match result {
                 Ok(branch) => {
+                    if let Some(i) = s.at()
+                        && s.review_folder(i) == place.folder
+                    {
+                        s.watch_pull(s.stage.threads[i].id, &branch, false)
+                    }
                     // The dialog goes on with the branch as it is after an error.
                     if let Some(form) = &mut s.pull.form
                         && !form.error.is_empty()

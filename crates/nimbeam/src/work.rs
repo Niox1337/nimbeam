@@ -96,6 +96,8 @@ pub struct Work {
     tasks: Vec<Task>,
     scans: Option<Worker<ReviewResult>>,
     pulls: Option<Worker<PullReply>>,
+    watched: Option<Worker<WatchReply>>,
+    cue_reads: CueReads,
     keys: Option<Worker<KeyWork>>,
     settings: Option<Worker<SettingsResult>>,
     cleanup: Option<Worker<Cleaned>>,
@@ -162,6 +164,8 @@ impl Work {
             tasks: vec![],
             scans: None,
             pulls: None,
+            watched: None,
+            cue_reads: vec![],
             keys: None,
             settings: None,
             cleanup: None,
@@ -287,6 +291,11 @@ impl Work {
         s.stage.usage.deepseek.finish();
         with_path(path, || look(s, &mut self.scans, &self.notify));
         due = earlier(due, pull_work(s, &mut self.pulls, &self.notify, path, now));
+        note_pulls(s);
+        due = earlier(
+            due,
+            watch_pulls(s, &mut self.watched, &self.notify, path, now),
+        );
         if !s.finding {
             s.stage.stops.clear()
         }

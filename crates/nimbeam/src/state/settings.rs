@@ -411,10 +411,11 @@ pub fn preference(s: &mut State, action: Preference) {
         Preference::Size(size) => prefs.text_size = size.clamp(12, 18),
         Preference::ConfirmDelete => prefs.confirm_delete = !prefs.confirm_delete,
         Preference::ConfirmQuit => prefs.confirm_quit = !prefs.confirm_quit,
-        Preference::Asks | Preference::Ends | Preference::Badge => {
+        Preference::Asks | Preference::Ends | Preference::Pulls | Preference::Badge => {
             let on = match action {
                 Preference::Asks => &mut prefs.notify_asks,
                 Preference::Ends => &mut prefs.notify_ends,
+                Preference::Pulls => &mut prefs.notify_pulls,
                 _ => &mut prefs.badge,
             };
             *on = !*on;

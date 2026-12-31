@@ -102,6 +102,8 @@ pub struct Prefs {
     pub confirm_quit: bool,
     pub notify_asks: bool,
     pub notify_ends: bool,
+    /// Whether to notify about failed checks and new comments of open pull requests.
+    pub notify_pulls: bool,
     pub badge: bool,
     /// Whether paired phones may connect.
     pub phones: bool,
@@ -146,6 +148,7 @@ impl Default for Prefs {
             confirm_quit: true,
             notify_asks: true,
             notify_ends: true,
+            notify_pulls: true,
             badge: true,
             phones: false,
             relay: false,

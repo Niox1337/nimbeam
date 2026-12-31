@@ -61,6 +61,37 @@ pub fn pull_status(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
 }
 
+/// What is new about the pull request of the thread, above the prompt.
+pub fn pull_news(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let Some(watch) = s.pull_news() else { return };
+    let failed = !watch.checks.is_empty();
+    let comments = match watch.comments.len() {
+        0 => String::new(),
+        1 => t!("1 new comment").into(),
+        n => t!("{n} new comments", n),
+    };
+    let mut parts = vec![format!("#{}", watch.number)];
+    if failed {
+        parts.push(t!("Checks failed").into())
+    }
+    parts.extend(Some(comments).filter(|text| !text.is_empty()));
+    let text = parts.join(" · ");
+    let alpha = arriving(ui);
+    let row = ui.row().w_fill().h(30).gap(5).pl(7).opacity(alpha);
+    row.items_center().children(|ui| {
+        let tone = if failed { FAULT } else { ACCENT };
+        lead_mark(ui, |ui| symbol(ui, look, "arrow.triangle.merge", 12., tone));
+        caption(ui, look, &text, 12., Face::Medium, INK).w_fill();
+        let r = icon_button(ui, look, "wand.and.stars", t!("Ask agent"));
+        on(s, r, || Msg::Pull(PullMsg::Hand(true)));
+        let link = format!("https://{}/pull/{}", watch.repo, watch.number);
+        let r = icon_button(ui, look, "arrow.up.right", t!("Open on GitHub"));
+        on(s, r, || Msg::Pull(PullMsg::Visit(link)));
+        let r = icon_button(ui, look, "xmark", t!("Dismiss"));
+        on(s, r, || Msg::Pull(PullMsg::Hand(false)))
+    });
+}
+
 fn check_mark(result: CheckResult) -> (&'static str, Tone, &'static str) {
     match result {
         CheckResult::Failed => ("exclamationmark.circle.fill", FAULT, t!("Failed")),

@@ -52,6 +52,7 @@ pub(crate) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         last_checkpoint: t.last_checkpoint,
         accepted: t.accepted,
         worktree: t.worktree,
+        pull: t.pull,
         told: t.told,
     })
 }

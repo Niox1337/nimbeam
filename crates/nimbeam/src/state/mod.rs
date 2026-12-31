@@ -134,6 +134,8 @@ mod project;
 pub use project::*;
 mod pull;
 pub use pull::*;
+mod pull_watch;
+pub use pull_watch::*;
 mod library;
 pub use library::*;
 mod host;

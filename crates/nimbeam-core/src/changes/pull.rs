@@ -17,10 +17,10 @@ use std::{
 
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 const GH_OUTPUT: usize = 4 << 20;
-const NO_GH: &str = mark!("Install the GitHub CLI (gh) to use pull requests.");
+pub(super) const NO_GH: &str = mark!("Install the GitHub CLI (gh) to use pull requests.");
 const SIGNED_OUT: &str = mark!("To sign in to GitHub, run \"gh auth login\" in a terminal.");
 const ELSEWHERE: &str = mark!("The push remote of this branch is not on GitHub.");
-const UNREADABLE: &str = mark!("The answer of the GitHub CLI could not be read.");
+pub(super) const UNREADABLE: &str = mark!("The answer of the GitHub CLI could not be read.");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PullPhase {
@@ -110,7 +110,7 @@ impl GitError {
 }
 
 /// The link when it leads to `host` over https.
-fn safe_link(host: &str, link: &str) -> Option<String> {
+pub(super) fn safe_link(host: &str, link: &str) -> Option<String> {
     let rest = link.strip_prefix("https://")?.strip_prefix(host)?;
     (!host.is_empty()
         && rest.starts_with('/')
@@ -206,12 +206,19 @@ fn gh_failure(code: Option<i32>, stderr: &str) -> GitError {
 }
 
 /// Text from GitHub on one line without control characters.
-fn plain_line(text: &str, most: usize) -> String {
+pub(super) fn plain_line(text: &str, most: usize) -> String {
     let text: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     headline(&text, most)
+}
+
+pub(super) fn check_name(flow: &str, name: &str) -> String {
+    if flow.is_empty() {
+        return plain_line(name, 80);
+    }
+    plain_line(&format!("{flow} / {name}"), 80)
 }
 
 fn read_checks(answer: &Value, host: &str, url: &str) -> Vec<Check> {
@@ -221,13 +228,8 @@ fn read_checks(answer: &Value, host: &str, url: &str) -> Vec<Check> {
         .flatten()
         .map(|c| {
             let (flow, name) = (text_at(c, "workflow"), text_at(c, "name"));
-            let name = if flow.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{flow} / {name}")
-            };
             Check {
-                name: plain_line(&name, 80),
+                name: check_name(flow, name),
                 result: match text_at(c, "bucket") {
                     "pass" => CheckResult::Passed,
                     "skipping" => CheckResult::Skipped,
@@ -317,7 +319,7 @@ impl Repository {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
-    fn gh_json(
+    pub(super) fn gh_json(
         &self,
         program: &str,
         folder: Option<&Path>,

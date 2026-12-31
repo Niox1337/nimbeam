@@ -560,6 +560,38 @@ fn workspace_shots() {
         check("commands", s);
 
         let mut s = meters_state(theme);
+        let i = s.at().unwrap();
+        s.stage.threads[i].pull = Some(nimbeam_core::PullWatch {
+            repo: "github.com/acme/parser".into(),
+            number: 128,
+            checks: vec![nimbeam_core::PullCheck::default()],
+            comments: vec![nimbeam_core::PullComment::default(); 3],
+            ..Default::default()
+        });
+        check("pull-news", s);
+
+        let mut s = meters_state(theme);
+        let note = |question: &str, answer: &str, state| nimbeam_core::SideNote {
+            question: question.into(),
+            answer: answer.into(),
+            state,
+        };
+        let notes = vec![
+            note(
+                "Which file holds the cache?",
+                "It is in `src/cache.rs`. Two callers use it:\n\n- `Parser::open`\n- `Parser::reload`",
+                nimbeam_core::SideState::Done,
+            ),
+            note(
+                "Is it safe to rename it?",
+                "",
+                nimbeam_core::SideState::Running,
+            ),
+        ];
+        s.sides.insert(s.current.unwrap(), notes);
+        check("aside", s);
+
+        let mut s = meters_state(theme);
         s.show_section(Section::Routines);
         check("routines", s);
 

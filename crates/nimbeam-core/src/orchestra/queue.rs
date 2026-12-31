@@ -122,6 +122,9 @@ impl Stage {
             return false;
         }
         let mode = t.mode.allowed(self.allow_bypass);
+        if self.threads[i].names_new_pull() && !self.pulls.contains(&id) {
+            self.pulls.push(id)
+        }
         let next = self.threads[i].queue.remove(0);
         if self
             .request(Some(id), &next.prompt.request(), &next.setup, id, true)

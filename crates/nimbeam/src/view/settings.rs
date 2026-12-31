@@ -286,6 +286,14 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     setting_switch(ui, s, look, t!("Agent finishes"), p.notify_ends, || {
         Preference::Ends
     });
+    setting_switch(
+        ui,
+        s,
+        look,
+        t!("Pull request needs attention"),
+        p.notify_pulls,
+        || Preference::Pulls,
+    );
     let badge = if cfg!(target_os = "macos") {
         t!("Dock badge")
     } else {

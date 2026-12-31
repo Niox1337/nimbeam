@@ -127,6 +127,8 @@ pub struct Thread<E = Vec<Entry>> {
     pub accepted: Vec<String>,
     #[serde(default)]
     pub worktree: Option<Worktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullWatch>,
     /// A mark of the instructions each session has received, by session id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub told: BTreeMap<String, String>,

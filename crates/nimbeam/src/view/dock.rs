@@ -63,6 +63,8 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) -> f32 {
         tray.children(|ui| {
             let card = prompt_card(ui, look);
             let card = card.children_with_response(|ui| {
+                super::side::side_notes(ui, s, look);
+                super::pull::pull_news(ui, s, look);
                 pending_prompts(ui, s, look);
                 attachments(ui, s, look);
                 prompt_field(ui, s, look, prompt);

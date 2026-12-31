@@ -54,6 +54,11 @@ impl Thread {
         for part in &mut self.score {
             part.session.clear()
         }
+        for skip in self.cues.iter_mut().filter_map(|c| c.skip.as_mut()) {
+            if skip.entry.is_some_and(|entry| entry >= end) {
+                *skip = Skip::default()
+            }
+        }
         self.fork = None;
         self.failed_at = None;
         self.run = None;

@@ -657,18 +657,35 @@ impl Stage {
         }
     }
 
+    /// Drops what is only known while the thread is open.
+    pub fn forget(&mut self, thread: u64) {
+        self.tools.remove(&thread);
+        self.troubles.retain(|seat, _| seat.thread != thread)
+    }
+
     pub fn archive(&mut self, thread: u64) -> bool {
         if self.busy(thread) {
             return false;
         }
         if let Some(i) = self.find(thread) {
-            self.tools.remove(&thread);
+            self.forget(thread);
             self.archives.push(self.threads.remove(i));
         }
         true
     }
 
-    pub fn restore(&mut self, t: Thread) {
+    pub fn restore(&mut self, mut t: Thread) {
+        // One thread watches a pull request.
+        if let Some(own) = &t.pull
+            && let Some(other) = self.threads.iter_mut().find(|o| {
+                let watch = o.pull.as_ref();
+                watch.is_some_and(|w| w.is_same(&own.repo, own.number))
+            })
+            && let (Some(own), Some(watch)) = (t.pull.take(), &mut other.pull)
+        {
+            watch.join(own);
+            self.saves.extend([t.id, other.id])
+        }
         self.threads.push(t);
         newest_first(&mut self.threads);
     }
