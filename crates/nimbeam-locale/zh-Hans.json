@@ -602,12 +602,13 @@
     "Location": "存储位置",
     "Looking for changes": "正在查找更改",
     "Low": "低",
-    "macOS asks for two permissions.": "macOS 会请求两项权限。",
     "MCP servers": "MCP 服务器",
+    "MCP servers not connected: {names}": "未连接的 MCP 服务器：{names}",
     "MCP tools": "MCP 工具",
     "Mar": "3月",
     "Mark as unread": "标为未读",
     "Mark reviewed": "标记为已审查",
+    "Mark {path} reviewed": "将 {path} 标记为已审查",
     "Max": "最高",
     "Maximize": "最大化",
     "May": "5月",
@@ -1480,6 +1481,7 @@
     "{title}, {project} unread": "{title}，{project}，未读",
     "{title}, {project} waits for you": "{title}，{project}，等你处理",
     "{tool}, review the underlined command parts": "{tool}，请审查命令中带下划线的部分",
+    "{to} answers instead of {from}": "已改由 {to} 回答，原为 {from}",
     "{used} of {size} tokens": "{used} / {size} token",
     "{used}% used": "已用 {used}%"
   }

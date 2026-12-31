@@ -160,6 +160,8 @@
     "The score could not be read. Ask for it again.",
     "Continued with {name}",
     "Sign in to {agent} on {host} first.",
+    "MCP servers not connected: {names}",
+    "{to} answers instead of {from}",
     "Add a step first",
     "Two steps have the same id",
     "Set the most rounds of each loop",

@@ -342,7 +342,11 @@ fn match_rows(m: &mut HostState) {
             rows
         }
         None => {
-            let known = m.known.iter().filter(|host| fits(host.as_str())).cloned();
+            let known = m
+                .known
+                .iter()
+                .filter(|host| fits(&host.display_name()))
+                .cloned();
             let mut rows: Vec<_> = known.map(HostRow::Host).collect();
             if let Some(host) = ssh_target(typed)
                 && !m.known.contains(&host)
@@ -485,8 +489,15 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
         thread,
         background,
         mut prompt,
+        store,
     } = copying;
-    let same = folder == s.setup.folder && thread == s.current && s.sending.revision.is_none();
+    let ticket = match store {
+        Some(Storing::Revision(ticket)) => Some(ticket),
+        _ => None,
+    };
+    let same = folder == s.setup.folder
+        && thread == s.current
+        && s.sending.revision.as_ref().map(|r| r.ticket) == ticket;
     s.notice.clear();
     let copied = match result {
         Ok(copied) if same => copied,
@@ -513,11 +524,7 @@ pub(super) fn files_copied(s: &mut State, copying: Copying, result: Uploads) {
         next.show(added)
     }
     next.files.retain(|f| !prompt.files.contains(f));
-    for file in &mut prompt.files {
-        if let Some((_, there)) = copied.iter().find(|(here, _)| here == file) {
-            file.clone_from(there)
-        }
-    }
+    place(&mut prompt.files);
     s.composer.show(&prompt.text);
     s.composer.files.clone_from(&prompt.files);
     // An open file keeps other messages away from the conversation.

@@ -307,6 +307,10 @@ fn setup_ended(s: &mut State, thread: u64, result: Result<(), SetupError>) {
                 s.stage.saves.push(thread)
             }
             s.stage.news.push((thread, News::Failed));
+            let empty = |i: usize| s.stage.threads[i].queue.is_empty();
+            if c.cue.is_none() && s.stage.find(thread).is_some_and(empty) {
+                s.notice = format!("{}: {}", t!("Setup did not finish"), error.reason)
+            }
             SetupStep::Failed(error)
         }
     }

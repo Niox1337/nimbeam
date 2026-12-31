@@ -63,7 +63,13 @@ pub struct Stage {
     pub service_answers: Vec<(String, Option<String>)>,
     /// What agents are told in each project folder, and everywhere else under an empty name.
     pub instructions: HashMap<String, String>,
+    /// The only account of an agent in a project folder.
+    pub pins: HashMap<String, Member>,
     pub servers: Vec<Server>,
+    /// Threads whose last turns mention pull requests that are not watched yet.
+    pub pulls: Vec<u64>,
+    /// What was told about lost servers and changed models of the agents in each thread.
+    pub troubles: HashMap<Seat, HashSet<String>>,
     pub workflows: Vec<Workflow>,
     /// The work on copies that parts wait for.
     pub preparations: Vec<Preparation>,
@@ -322,7 +328,44 @@ impl Stage {
                 self.news.push((seat.thread, News::Asks));
                 return;
             }
-            Event::Message(_) | Event::Step(_) | Event::Tool(_) | Event::Delta(_) if compact => {
+            Event::Message(_)
+            | Event::Step(_)
+            | Event::Servers(_)
+            | Event::Rerouted { .. }
+            | Event::Tool(_)
+            | Event::Delta(_)
+                if compact =>
+            {
+                return;
+            }
+            Event::Servers(servers) => {
+                let seat = Seat { part: None, ..seat };
+                let told = self.troubles.entry(seat).or_default();
+                let mut lost = Vec::new();
+                for (name, connected) in servers {
+                    if connected {
+                        told.remove(&name);
+                    } else if told.insert(name.clone()) {
+                        lost.push(name)
+                    }
+                }
+                if told.is_empty() {
+                    self.troubles.remove(&seat);
+                }
+                if !lost.is_empty() {
+                    let names = lost.join(", ");
+                    let text = t!("MCP servers not connected: {names}", names);
+                    self.threads[i].push(EntryKind::Step, seat.agent, text)
+                }
+                return;
+            }
+            Event::Rerouted { from, to } => {
+                let seat = Seat { part: None, ..seat };
+                let told = self.troubles.entry(seat).or_default();
+                if told.insert(format!("{from} {to}")) {
+                    let text = t!("{to} answers instead of {from}", to, from);
+                    self.threads[i].push(EntryKind::Step, seat.agent, text)
+                }
                 return;
             }
             _ => {}

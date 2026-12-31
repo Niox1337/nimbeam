@@ -189,6 +189,17 @@ fn claude_scope(offered: &Value) -> String {
     names.join(", ")
 }
 
+/// Whether another model answers than the one named at the start of the run.
+fn claude_rerouted(model: &str, job: &Job) -> Option<Event> {
+    let from = job.running.split('[').next().unwrap_or_default();
+    let named = model.starts_with("claude-") && from.starts_with("claude-");
+    let same = model.starts_with(from) || from.starts_with(model);
+    (named && !same && !job.model.ends_with("plan")).then(|| Event::Rerouted {
+        from: from.into(),
+        to: model.into(),
+    })
+}
+
 pub(crate) fn decode_claude(v: Value, job: &mut Job, out: &mut Vec<Event>) {
     decode_claude_request(v, job, out, Default::default())
 }
@@ -222,6 +233,19 @@ pub(super) fn decode_claude_request(
                 out.push(Event::Session(session.into()));
                 note_default(job, text_at(&v, "model"), "", out);
                 job.handed = true;
+                job.running = text_at(&v, "model").into();
+                let servers = rows(&v["mcp_servers"]).iter().filter_map(|server| {
+                    let up = match text_at(server, "status") {
+                        "connected" => true,
+                        "failed" => false,
+                        _ => return None,
+                    };
+                    Some((text_at(server, "name").into(), up))
+                });
+                let servers: Vec<_> = servers.collect();
+                if !servers.is_empty() {
+                    out.push(Event::Servers(servers))
+                }
                 if job.session.is_empty() && !job.instructions.is_empty() {
                     out.push(Event::Told(job.instructions.clone()))
                 }
@@ -249,6 +273,7 @@ pub(super) fn decode_claude_request(
         "assistant" => {
             let parent = parent.to_owned();
             let failed = !v["error"].is_null();
+            let rerouted = claude_rerouted(text_at(&v["message"], "model"), job);
             if let Some(Value::Array(content)) = v
                 .get_mut("message")
                 .and_then(|m| m.get_mut("content"))
@@ -274,6 +299,8 @@ pub(super) fn decode_claude_request(
                     }
                 }
             }
+            // The text above ends the reply that was streamed.
+            out.extend(rerouted.filter(|_| parent.is_empty() && !failed))
         }
         "control_request" => {
             let request = &v["request"];

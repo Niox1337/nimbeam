@@ -319,3 +319,56 @@ fn a_prompt_counts_as_known_only_once_the_agent_has_it() {
         );
     }
 }
+
+#[test]
+fn a_lost_server_or_a_changed_model_is_told_once() {
+    let mut g = Stage::default();
+    g.restore(Thread::new(1, "Fix", Setup::default()));
+    let seat = |agent| Seat {
+        thread: 1,
+        part: None,
+        agent,
+        account: 0,
+    };
+    let init = r#"{"type":"system","subtype":"init","session_id":"a","model":"claude-opus-5-6[1m]","mcp_servers":[{"name":"web","status":"failed"},{"name":"db","status":"connected"},{"name":"mail","status":"needs-auth"}]}"#;
+    let reply = |model| {
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,"message":{{"model":"{model}","content":[]}}}}"#
+        )
+    };
+    let update = r#"{"method":"mcpServer/startupStatus/updated","params":{"threadId":"b","name":"docs","status":"failed"}}"#;
+    let same = reply("claude-opus-5-6-20261001");
+    let other = reply("claude-sonnet-5-6");
+    for _ in 0..2 {
+        let mut job = Job {
+            seat: seat(Agent::Claude),
+            ..Job::default()
+        };
+        for line in [init, &same, &other] {
+            let mut out = vec![];
+            decode_line(&mut job, line, &mut out);
+            for event in out {
+                g.hear(job.seat, event)
+            }
+        }
+        let mut job = Job {
+            seat: seat(Agent::Codex),
+            session: "b".into(),
+            ..Job::default()
+        };
+        let mut out = vec![];
+        decode_line(&mut job, update, &mut out);
+        for event in out {
+            g.hear(job.seat, event)
+        }
+    }
+    let told: Vec<_> = g.threads[0].entries.iter().map(|e| &*e.text).collect();
+    assert_eq!(
+        told,
+        [
+            "MCP servers not connected: web",
+            "claude-sonnet-5-6 answers instead of claude-opus-5-6",
+            "MCP servers not connected: docs"
+        ]
+    );
+}

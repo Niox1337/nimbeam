@@ -76,6 +76,8 @@ pub struct Job {
     /// The model and effort to run with. An empty one leaves the choice to the agent.
     pub model: String,
     pub effort: String,
+    /// The model Claude named at the start of the run, or the turn Codex works on.
+    pub(crate) running: String,
     /// The most subagents the agent may use at the same time, or nothing where the agent decides.
     pub subagents: Option<u64>,
     pub(crate) attachment: Option<Prompt>,
@@ -140,6 +142,7 @@ impl Default for Job {
             mark: Default::default(),
             model: Default::default(),
             effort: Default::default(),
+            running: Default::default(),
             subagents: Default::default(),
             attachment: Default::default(),
             image: Default::default(),

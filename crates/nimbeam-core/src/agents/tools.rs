@@ -107,11 +107,11 @@ pub struct ToolLog {
     pub details: HashMap<usize, Tool>,
 }
 
-/// Child calls may arrive while the parent is streaming a reply.
+/// Child calls may arrive while the parent is streaming a reply, and a notice may follow it.
 pub(crate) fn reply_end(t: &Thread) -> usize {
     t.entries
         .iter()
-        .rposition(|e| e.parent.is_none() && !e.child)
+        .rposition(|e| e.parent.is_none() && !e.child && e.kind != EntryKind::Step)
         .map_or(0, |i| i + 1)
 }
 

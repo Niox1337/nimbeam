@@ -61,6 +61,13 @@ pub enum Event {
     Delta(String),
     Message(String),
     Step(String),
+    /// MCP servers of the agent and whether each is connected.
+    Servers(Vec<(String, bool)>),
+    /// Another model answers than the one the run started with.
+    Rerouted {
+        from: String,
+        to: String,
+    },
     Tool(Tool),
     Fault(String),
     Ask(Ask),

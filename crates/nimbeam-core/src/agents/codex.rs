@@ -204,11 +204,24 @@ fn codex_events(method: &str, params: &mut Value, job: &mut Job, out: &mut Vec<E
         return;
     }
     match method {
+        "mcpServer/startupStatus/updated" => {
+            let ready = match text_at(params, "status") {
+                "ready" => true,
+                "failed" => false,
+                _ => return,
+            };
+            out.push(Event::Servers(vec![(take_text(params, "name"), ready)]))
+        }
+        "model/rerouted" => out.push(Event::Rerouted {
+            from: take_text(params, "fromModel"),
+            to: take_text(params, "toModel"),
+        }),
         "turn/plan/updated" => out.extend(plan_events(params, "plan", true)),
-        "thread/tokenUsage/updated" => out.extend(codex_tokens(params)),
+        "thread/tokenUsage/updated" => out.extend(codex_tokens(params, &job.running)),
         "item/agentMessage/delta" => out.push(Event::Delta(take_text(params, "delta"))),
         "turn/started" => {
             if let Some(turn) = params.get("turn") {
+                job.running = text_at(turn, "id").into();
                 out.push(Event::Steering(Steering::Ready(text_at(turn, "id").into())))
             }
         }
