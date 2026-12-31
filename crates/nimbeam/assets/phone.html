@@ -1677,7 +1677,7 @@ function spans(cell, command = false) {
       node.target = '_blank'
       node.rel = 'noopener noreferrer'
     }
-    if (Object.hasOwn(COLORS, tone)) node.style.color = 'var(--' + tone + ')'
+    if (Object.hasOwn(STYLE.light, tone)) node.style.color = 'var(--' + tone + ')'
     return node
   })
 }
