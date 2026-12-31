@@ -1,4 +1,7 @@
-use super::{process::Wake, title::Aside};
+use super::{
+    process::Wake,
+    title::{Aside, lowest},
+};
 use crate::*;
 
 const SUGGEST_NS: u64 = 60_000_000_000;
@@ -101,7 +104,8 @@ pub fn suggest(
             && let Some(prompt) = request(&g.threads[i])
         {
             let until = now_ns.saturating_add(SUGGEST_NS);
-            *running = Aside::begin(g, i, prompt, offers, until, wake).map(|run| Suggesting {
+            let effort = lowest(offers, &g.threads[i]);
+            *running = Aside::begin(g, i, prompt, effort, until, wake).map(|run| Suggesting {
                 thread: id,
                 entries,
                 run,

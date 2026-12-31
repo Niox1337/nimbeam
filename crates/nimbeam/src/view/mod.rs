@@ -29,6 +29,7 @@ pub mod score;
 pub mod search;
 pub mod settings;
 pub mod settings_sections;
+mod side;
 pub mod steps;
 pub mod terminal;
 #[cfg(test)]

@@ -94,7 +94,7 @@ pub fn clean_up(
             && unchanged_for(dir, id, days(after.0))
             && archive(dir, id).is_ok()
         {
-            s.stage.tools.remove(&id);
+            s.stage.forget(id);
             s.stage.threads.remove(i);
         }
         if started.elapsed() > Duration::from_millis(8) {

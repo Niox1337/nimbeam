@@ -99,6 +99,11 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                                 } else {
                                     ui.row().size(28, 1).children(|_| {})
                                 }
+                                if !sending && !editing {
+                                    let label = t!("Ask on the side");
+                                    let r = icon_button(ui, look, "text.bubble", label);
+                                    on(s, r, || Msg::Side(SideMsg::Ask(Some(item.id))))
+                                }
                                 if sending || editing {
                                     ui.row().size(28, 1).children(|_| {})
                                 } else {

@@ -58,7 +58,7 @@ const EFFORTS: [&str; 9] = [
 ];
 
 /// The lowest effort that the model of the thread offers.
-fn lowest(offers: &[Models], t: &Thread) -> String {
+pub(super) fn lowest(offers: &[Models], t: &Thread) -> String {
     let offer = offers.iter().find(|o| o.agent == t.conductor);
     let levels = offer.map(|o| o.levels(&t.model)).unwrap_or_default();
     if levels.is_empty() && matches!(t.conductor, Agent::Claude | Agent::Codex) {
@@ -70,12 +70,12 @@ fn lowest(offers: &[Models], t: &Thread) -> String {
 }
 
 impl Aside {
-    /// Asks the model of the thread with its lowest effort.
+    /// Asks the model of the thread.
     pub fn begin(
         g: &mut Stage,
         i: usize,
         prompt: String,
-        offers: &[Models],
+        effort: String,
         until: u64,
         wake: &Wake,
     ) -> Option<Self> {
@@ -91,7 +91,7 @@ impl Aside {
             folder: t.folder.clone(),
             mode: Mode::ReadOnly,
             model: t.model.clone(),
-            effort: lowest(offers, t),
+            effort,
             titling: true,
             ..Default::default()
         };
@@ -109,6 +109,19 @@ impl Aside {
         let p = &mut self.player;
         let ended = listen(p, &mut self.stage, now_ns, wake) || p.finished || p.context_until > 0;
         ended || p.failed || !self.stage.questions.is_empty() || now_ns >= self.until
+    }
+
+    /// The reply as far as it has come.
+    pub fn text(&self) -> &str {
+        let entries = &self.stage.threads[0].entries;
+        let reply = entries.iter().rfind(|e| e.kind == EntryKind::Reply);
+        reply.map_or("", |e| &e.text)
+    }
+
+    pub fn fault(&self) -> Option<&str> {
+        let entries = &self.stage.threads[0].entries;
+        let fault = entries.iter().rfind(|e| e.kind == EntryKind::Fault);
+        fault.map(|e| &*e.text)
     }
 
     /// The last reply, if the run did not fail. Of a run that was cut off, only the whole lines.
@@ -144,8 +157,9 @@ pub fn write_titles(
         } else {
             let title = g.threads[i].title.clone();
             let until = now_ns.saturating_add(TITLE_NS);
+            let effort = lowest(offers, &g.threads[i]);
             let run = request(&g.threads[i])
-                .and_then(|prompt| Aside::begin(g, i, prompt, offers, until, wake));
+                .and_then(|prompt| Aside::begin(g, i, prompt, effort, until, wake));
             running.extend(run.map(|run| Titling {
                 thread: id,
                 title,

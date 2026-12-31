@@ -1,4 +1,7 @@
-use super::{process::Wake, title::Aside};
+use super::{
+    process::Wake,
+    title::{Aside, lowest},
+};
 use crate::*;
 
 /// How many runs of the agent translate at the same time.
@@ -89,7 +92,10 @@ impl Translating {
         for texts in all.chunks(all.len().div_ceil(RUNS).max(1)) {
             let prompt = request(&self.name, &self.words, texts);
             let until = now_ns.saturating_add(PART_NS);
-            let run = at.and_then(|i| Aside::begin(g, i, prompt, offers, until, wake));
+            let run = at.and_then(|i| {
+                let effort = lowest(offers, &g.threads[i]);
+                Aside::begin(g, i, prompt, effort, until, wake)
+            });
             self.runs.extend(run.map(|run| (texts.to_vec(), run)))
         }
         let over = self

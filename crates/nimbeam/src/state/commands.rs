@@ -31,6 +31,14 @@ impl State {
                 c.mentions.commands.push(item.clone())
             }
         }
+        if self.current.is_some() && (query.is_empty() || match_at(BTW, &query).is_some()) {
+            c.mentions.commands.retain(|item| item.name != BTW);
+            c.mentions.commands.push(Slash {
+                name: BTW.into(),
+                description: t!("Ask on the side").into(),
+                ..Default::default()
+            })
+        }
         let commands = c.mentions.commands.len();
         let named = c.mentions.commands.iter().any(|item| item.name == raw);
         for t in &self.settings.templates {

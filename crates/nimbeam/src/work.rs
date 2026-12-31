@@ -82,6 +82,7 @@ pub struct Work {
     players: Vec<Player>,
     titles: Vec<nimbeam_core::Titling>,
     suggesting: Option<nimbeam_core::Suggesting>,
+    sides: Vec<nimbeam_core::Siding>,
     images: (Sender<Encoded>, Receiver<Encoded>),
     probes: Vec<Probe>,
     errands: Vec<Errand>,
@@ -152,6 +153,7 @@ impl Work {
             players: vec![],
             titles: vec![],
             suggesting: None,
+            sides: vec![],
             images: mpsc::channel(),
             probes: vec![],
             errands: vec![],
@@ -245,7 +247,7 @@ impl Work {
                 open.extend(s.current.filter(|_| s.composer.text().is_empty()));
                 open.extend(&s.phones.watched)
             }
-            let suggesting = &mut self.suggesting;
+            let (suggesting, sides) = (&mut self.suggesting, &mut self.sides);
             due = earlier(
                 due,
                 with_path(path, || {

@@ -287,6 +287,7 @@ A key consists of `mod`, `cmd`, `ctrl`, `alt` or `shift` and a character or one 
 | `send` | `enter`, `mod+enter` | Send |
 | `new_line` | `shift+enter`, `alt+enter` | New line |
 | `send_background` | `mod+alt+enter` | Send in background |
+| `ask_aside` | `mod+shift+b` | Ask on the side, without a place in the conversation |
 | `next_mode` | `shift+tab` | Next permission mode |
 | `previous_prompt` | `up` | Previous prompt |
 | `next_prompt` | `down` | Next prompt |

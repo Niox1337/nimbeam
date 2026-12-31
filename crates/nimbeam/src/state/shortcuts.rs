@@ -323,6 +323,7 @@ pub fn prompt_command(s: &State, key: KeyCode, mods: Mods) -> Option<Msg> {
         "send" => Msg::Send,
         "new_line" => Msg::Editor(EditorMsg::InsertLine),
         "send_background" => Msg::Prompt(PromptMsg::Background),
+        "ask_aside" => Msg::Side(SideMsg::Ask(None)),
         "previous_prompt" | "next_prompt" => {
             let back = row.id == "previous_prompt";
             let c = &s.composer;

@@ -27,6 +27,8 @@ mod voice;
 pub use voice::*;
 mod sending;
 pub use sending::*;
+mod side;
+pub use side::*;
 mod drafts;
 pub use drafts::*;
 mod mentions;

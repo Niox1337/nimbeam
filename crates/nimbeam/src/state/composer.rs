@@ -151,8 +151,18 @@ pub fn send_prompt(s: &mut State) {
         return;
     }
     if s.sending.revision.is_some() {
+        if host_intercepts(s, &Msg::Send) {
+            if s.host.again {
+                s.host.next.get_or_insert((s.current, Msg::Send));
+            }
+            return;
+        }
         finish_revision(s, true);
         s.focus(Focus::Composer);
+        return;
+    }
+    if s.current.is_some() && aside(s.composer.text()).is_some() {
+        s.update(Msg::Side(SideMsg::Ask(None)));
         return;
     }
     let next = if s.sending.background {

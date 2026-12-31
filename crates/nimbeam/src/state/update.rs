@@ -25,6 +25,7 @@ pub enum Msg {
     Commands(CommandMsg),
     Compose(Writing),
     Prompt(PromptMsg),
+    Side(SideMsg),
     Editor(EditorMsg),
     Send,
     Continue {
@@ -305,6 +306,7 @@ impl State {
             Archive(id) => archive_thread(self, id),
             Commands(a) => update_commands(self, a),
             Prompt(a) => update_prompt(self, a),
+            Side(a) => update_sides(self, a),
             Compose(a) => compose(self, a),
             Editor(a) => update_editor(self, a),
             Send => {

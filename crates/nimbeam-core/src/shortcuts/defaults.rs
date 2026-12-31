@@ -144,6 +144,13 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
     add(
         PROMPT,
         Prompt,
+        "ask_aside",
+        mark!("Ask on the side"),
+        "mod+shift+b",
+    );
+    add(
+        PROMPT,
+        Prompt,
         "next_mode",
         mark!("Next permission mode"),
         "shift+tab",
