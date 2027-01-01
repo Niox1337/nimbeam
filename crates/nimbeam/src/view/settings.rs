@@ -424,7 +424,7 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
 /// How Orchestra chooses the models of its parts, with the one it takes for coding.
 fn orchestra_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let agents = s.stage.agents();
+    let agents = s.stage.agents("");
     if agents.is_empty() {
         return;
     }

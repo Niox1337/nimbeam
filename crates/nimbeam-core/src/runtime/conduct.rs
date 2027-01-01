@@ -19,7 +19,7 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
         if stops.contains(&seat.thread) {
             quit(players.remove(i));
             g.ended(seat, Outcome::Stopped);
-        } else if seat.part.is_some() && !g.can_run(seat.member()) {
+        } else if seat.part.is_some() && !g.can_run(seat.member(), &p.job.folder) {
             quit(players.remove(i));
             g.hear(seat, Event::Fault(score_fault(seat.member())));
             g.ended(seat, Outcome::Failed);
@@ -78,7 +78,7 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
         };
         let phase = g.threads[i].phase;
         if (seat.part.is_some() || phase == Phase::Finale)
-            && (!g.can_run(seat.member()) || !remote::finds(&job.folder, seat.agent))
+            && (!g.can_run(seat.member(), &job.folder) || !remote::finds(&job.folder, seat.agent))
         {
             g.hear(seat, Event::Fault(score_fault(seat.member())));
             g.ended(seat, Outcome::Failed);

@@ -505,3 +505,43 @@ fn only_a_lost_session_starts_again_with_the_whole_conversation() {
         );
     }
 }
+
+#[test]
+fn an_allowed_tool_opens_no_other_tool_and_no_command() {
+    let mut g = Stage {
+        threads: [1, 2]
+            .map(|id| Thread::new(id, "Check", Setup::default()))
+            .into(),
+        ..Default::default()
+    };
+    let mut j = job(Agent::Pi);
+    let ask = |g: &mut Stage, j: &mut Job, id: &str, tool: &str| {
+        let line = serde_json::json!({
+            "type": "extension_ui_request", "id": id, "method": "confirm",
+            "title": format!("nimbeam:{tool}"), "message": r#"{"command":"ls"}"#,
+        });
+        for event in decode(j, &line.to_string()) {
+            g.hear(j.seat, event)
+        }
+    };
+    ask(&mut g, &mut j, "a", "tabbit");
+    ask(&mut g, &mut j, "b", "tabbit");
+    ask(&mut g, &mut j, "c", "bash");
+    g.questions[0].confirming = true;
+    g.answer(j.seat, "a", Always);
+    ask(&mut g, &mut j, "d", "tabbit");
+    ask(&mut g, &mut j, "e", "other");
+    let open: Vec<_> = g.questions.iter().map(|q| &*q.ask.id).collect();
+    assert_eq!(open, ["c", "e"]);
+    g.questions[0].confirming = true;
+    g.answer(j.seat, "c", Always);
+    assert_eq!(g.questions.len(), 2);
+    j.seat.thread = 2;
+    ask(&mut g, &mut j, "f", "tabbit");
+    assert_eq!(g.questions.len(), 3);
+    assert!(
+        g.deliveries
+            .iter()
+            .all(|d| d.line.contains(r#""confirmed":true"#))
+    );
+}

@@ -9,10 +9,7 @@ pub enum ModeMsg {
     Choose(Mode),
 }
 pub fn offered_modes(s: &State, defaults: bool) -> Vec<Mode> {
-    let mut modes = vec![Mode::ReadOnly, Mode::Ask];
-    if defaults || s.stage.has_auto(s.setup.conductor) {
-        modes.push(Mode::Auto)
-    }
+    let mut modes = vec![Mode::ReadOnly, Mode::Ask, Mode::Auto];
     if !defaults && s.stage.allow_bypass {
         modes.push(Mode::Bypass)
     }
@@ -22,7 +19,7 @@ pub fn current_mode(s: &State, defaults: bool) -> Mode {
     if defaults {
         return s.settings.prefs.mode.allowed(false);
     }
-    s.stage.effective_mode(s.setup.mode, s.setup.conductor)
+    s.setup.mode.allowed(s.stage.allow_bypass)
 }
 pub fn update_mode(s: &mut State, action: ModeMsg) {
     if s.in_settings {
@@ -37,7 +34,7 @@ pub fn update_mode(s: &mut State, action: ModeMsg) {
         }
         ModeMsg::Next => match current {
             Mode::ReadOnly => Mode::Ask,
-            Mode::Ask if s.stage.has_auto(s.setup.conductor) => Mode::Auto,
+            Mode::Ask => Mode::Auto,
             _ => Mode::ReadOnly,
         },
         ModeMsg::Choose(pick) => {
@@ -52,6 +49,7 @@ pub fn update_mode(s: &mut State, action: ModeMsg) {
     if let Some(i) = s.at() {
         let t = &mut s.stage.threads[i];
         s.stage.reported.remove(&t.id);
+        s.stage.allowed.remove(&t.id);
         t.mode = mode;
         s.stage.saves.push(t.id)
     } else if s.composer.has_prompt() {

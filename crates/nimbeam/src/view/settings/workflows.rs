@@ -773,7 +773,7 @@ fn step_card(
     joined: bool,
 ) {
     let held = matches!(s.flow.held, Some(Held::Step { id, .. }) if id == step.id);
-    let usable = s.stage.agents().contains(&step.agent);
+    let usable = s.stage.agents("").contains(&step.agent);
     let title = step.title();
     let compact = s.flow.zoom < 0.7;
     let selected = held
@@ -1295,7 +1295,7 @@ pub fn ranked(
                 if searching {
                     return pulse(ui, look, FAINT, 16.);
                 }
-                let agents = s.stage.agents().into_iter();
+                let agents = s.stage.agents("").into_iter();
                 let names: Vec<_> = agents.map(|agent| agent.label()).collect();
                 let note = if names.is_empty() {
                     t!("No agent is ready.").into()

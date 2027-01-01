@@ -153,6 +153,24 @@ fn a_read_only_project_limits_the_mode_until_the_user_changes_it_there() {
     assert_eq!(s.setup.mode, Mode::ReadOnly);
 }
 #[test]
+fn a_project_here_leaves_out_the_agents_of_hosts() {
+    let mut s = sample();
+    let here = s.setup.lead();
+    let far = Member {
+        agent: Agent::Pi,
+        account: 0,
+    };
+    s.stage.available = vec![far, here];
+    s.stage.absent.insert(far.agent);
+    s.current = None;
+    s.setup.choose(far);
+    s.project.chosen = true;
+    s.enter_project("/other");
+    assert_eq!(s.setup.lead(), here);
+    assert!(s.agents_in("/other").eq([&here]));
+}
+
+#[test]
 fn a_project_never_changes_to_another_account() {
     let mut s = sample();
     let agent = Agent::Claude;
@@ -197,4 +215,34 @@ fn a_project_never_changes_to_another_account() {
         },
     );
     assert_eq!(s.stage.member_for(&t, agent), own);
+}
+
+#[test]
+fn new_threads_follow_the_mode_of_the_settings_unless_the_user_chose_one() -> Result {
+    let mut s = sample();
+    let m = Member {
+        agent: Agent::Antigravity,
+        account: 0,
+    };
+    s.installed = vec![m.agent];
+    s.settings.agents.clone_from(&s.installed);
+    s.page.last_folder = "/work".into();
+    for (chosen, expected) in [(false, Mode::Auto), (true, Mode::ReadOnly)] {
+        s.settings.prefs.mode = Mode::Ask;
+        s.update(Msg::New);
+        s.composer.show("Fix spacing");
+        if chosen {
+            s.update(Msg::Mode(ModeMsg::Choose(Mode::ReadOnly)))
+        }
+        s.update(Msg::Open(7));
+        s.settings.prefs.mode = Mode::Auto;
+        s.update(Msg::New);
+        assert_eq!(s.composer.field, "Fix spacing");
+        assert_eq!(s.setup.mode, expected);
+        s.now_ms += 100;
+        s.update(Msg::Send);
+        let job = s.stage.jobs.pop().ok_or("no run")?;
+        assert_eq!((job.seat.agent, job.mode), (m.agent, expected));
+    }
+    Ok(())
 }

@@ -86,6 +86,7 @@ impl State {
         if self.current.is_none() {
             saved.folder = self.setup.folder.clone();
             saved.setup = Some(self.setup.clone());
+            saved.usual_mode = !self.project.mode_chosen;
             saved.own = self.git.own
         }
         self.composer.drafts.saved.push(saved)
@@ -117,6 +118,9 @@ impl State {
                 .mode
                 .unwrap_or(self.setup.mode)
                 .allowed(self.settings.prefs.allow_bypass);
+            if saved.usual_mode {
+                self.usual_mode()
+            }
             self.git.own = saved.own;
             self.keep_own_account();
             self.take_only_agent()

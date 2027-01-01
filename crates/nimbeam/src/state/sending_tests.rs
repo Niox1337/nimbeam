@@ -140,7 +140,7 @@ fn background_send_keeps_the_folder_and_the_next_draft_in_the_timeline() {
     let start = |folder: &str| Msg::Timeline(TimelineMsg::Start(folder.into()));
     s.update(start("/a"));
     s.setup.conductor = Agent::Codex;
-    s.setup.mode = Mode::ReadOnly;
+    s.update(Msg::Mode(ModeMsg::Choose(Mode::ReadOnly)));
     s.git.own = true;
     s.composer.insert("one");
     s.update(start("/b"));

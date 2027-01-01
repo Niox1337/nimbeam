@@ -94,7 +94,7 @@ pub(super) fn approval(
 
 /// Who runs a prompt, how and where, in words.
 fn about(s: &State, setup: &Setup) -> String {
-    let mode = s.stage.effective_mode(setup.mode, setup.conductor);
+    let mode = setup.mode.allowed(s.stage.allow_bypass);
     let run = if setup.orchestra {
         t!("Orchestra")
     } else {
@@ -134,6 +134,12 @@ fn plan(s: &State, own: &Thread, mode: Mode, new: &NewThread) -> Result<Setup, S
         let own = pin.filter(|m| m.agent == agent).map(|m| m.account);
         let account = own.or_else(|| s.stage.account_of(agent, 0));
         let account = account.ok_or_else(|| format!("{} is not in use.", agent.label()))?;
+        if !s.stage.reaches(agent, &setup.folder) {
+            return Err(format!(
+                "{} is not on the computer of this project.",
+                agent.label()
+            ));
+        }
         let choice = s.stage.default_choice(agent);
         setup.choose(Member { agent, account });
         (setup.model, setup.effort) = (choice.model, choice.effort)

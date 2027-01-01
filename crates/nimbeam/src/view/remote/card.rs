@@ -190,7 +190,8 @@ fn question(ui: &mut Ui<'_>, look: &Look, item: &Item, fill: &mut Filled, locked
                 _ => t!("Your answer"),
             };
             let mut new = None;
-            text_box(ui, look, hint, &fill.own, 1, |text| new = Some(text));
+            let rows = if item.lines { 4 } else { 1 };
+            text_box(ui, look, hint, &fill.own, rows, |text| new = Some(text));
             if let Some(text) = new {
                 fill.own = text;
                 if !item.multiple {

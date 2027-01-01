@@ -234,7 +234,7 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
             }
         });
     }
-    if !q.ask.scope.is_empty() {
+    if !q.ask.scope.is_empty() && (!q.ask.by_tool || q.confirming) {
         let (scope, confirmation) = (&q.ask.scope, &q.ask.confirmation);
         let text = if q.confirming && !confirmation.is_empty() {
             confirmation.clone()
@@ -275,6 +275,11 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
         });
         return;
     }
+    let always = if q.ask.by_tool {
+        t!("Allow in this thread")
+    } else {
+        t!("Always allow")
+    };
     let confirm = |on| Msg::ConfirmAlways(q.seat, q.ask.id.clone(), on);
     foot.children(|ui| {
         if q.confirming {
@@ -284,14 +289,14 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
             }
             let r = answer_button(ui, look, "", t!("Back"), false);
             on(s, r, || confirm(false));
-            let r = answer_button(ui, look, "", t!("Always allow"), true);
+            let r = answer_button(ui, look, "", always, true);
             on(s, r, || answer(Answer::Always));
             return;
         }
         let r = answer_button(ui, look, "deny", t!("Deny"), false);
         on(s, r, || answer(Answer::Deny));
         if !q.ask.rules.is_empty() {
-            let r = answer_button(ui, look, "", t!("Always allow"), false);
+            let r = answer_button(ui, look, "", always, false);
             on(s, r, || confirm(true))
         }
         let r = answer_button(ui, look, "allow", t!("Allow"), true);
@@ -365,6 +370,9 @@ fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look) {
             on(s, r, || send(FormAction::Decline));
             let r = answer_button(ui, look, "", t!("Cancel"), false);
             on(s, r, || send(FormAction::Cancel))
+        } else if q.cancels() {
+            let r = answer_button(ui, look, "", t!("Cancel"), false);
+            on(s, r, || send(FormAction::Cancel))
         }
         // Without a text field, a single choice is sent as it is made.
         if !q.ask.takes_one_choice() || q.ask.questions[0].custom {
@@ -420,19 +428,22 @@ fn enquiry(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) {
         "number" => t!("Number"),
         _ => t!("Your answer"),
     };
+    let write = |text| {
+        s.send(Msg::Activity(ActivityMsg::Write(
+            q.seat,
+            q.ask.id.clone(),
+            i,
+            text,
+        )))
+    };
+    if item.lines {
+        text_box(ui, look, hint, &item.own, 4, write);
+        return;
+    }
     let line = ui.row().w_fill().h(30).px(4).items_center();
     line.rounded(look.radius(7.))
         .bg(look.color(MIST))
-        .children(|ui| {
-            field(ui, look, hint, &item.own, |text| {
-                s.send(Msg::Activity(ActivityMsg::Write(
-                    q.seat,
-                    q.ask.id.clone(),
-                    i,
-                    text,
-                )))
-            })
-        });
+        .children(|ui| field(ui, look, hint, &item.own, write));
 }
 
 /// The options of a question. Returns the one under the pointer.

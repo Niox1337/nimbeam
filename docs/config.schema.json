@@ -71,7 +71,7 @@
             "auto"
           ],
           "default": "ask",
-          "description": "Choose the permission mode for new threads. Auto requires agent support."
+          "description": "Choose the permission mode for new threads. Auto lets the agent judge its requests. For agents without an own Auto mode, Nimbeam allows commands that only read and edits in the project, and asks for the rest."
         },
         "allow_bypass": {
           "type": "boolean",

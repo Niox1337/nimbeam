@@ -262,7 +262,7 @@ pub fn prompt_hint(s: &State) -> String {
         t!("Ask {name}", name = s.settings.label(s.setup.lead()))
     } else if s.pinned() {
         t!("The account of this project is not available").into()
-    } else if !s.stage.available.is_empty() {
+    } else if s.agents_in(&s.setup.folder).next().is_some() {
         t!("Choose another agent").into()
     } else {
         t!("Add an agent first").into()

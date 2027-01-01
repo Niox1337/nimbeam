@@ -5,6 +5,9 @@ use std::collections::HashMap;
 
 /// The words before the two spaces of a step that are translated where it is shown.
 pub const STEP_VERBS: &[&str] = &[
+    "Notice",
+    "Warning",
+    "Error",
     mark!("Read"),
     mark!("Edit"),
     mark!("Write"),
@@ -160,7 +163,7 @@ fn append_output(call: &mut Tool, delta: &str) {
     }
 }
 
-fn tool_text(content: &Value) -> String {
+pub(crate) fn tool_text(content: &Value) -> String {
     if let Some(text) = content.as_str() {
         return output_tail(text);
     }
@@ -174,7 +177,11 @@ fn tool_text(content: &Value) -> String {
             }
             _ => match media_text(block) {
                 Some(media) => &media.clone(),
-                None => continue,
+                // Diffs and terminals are shown apart, and the data of a picture is no text.
+                None => match text_at(block, "type") {
+                    "" | "diff" | "terminal" | "content" | "image" | "audio" | "video" => continue,
+                    _ => &codex_raw(block),
+                },
             },
         };
         if first && text.starts_with(SCREEN) {

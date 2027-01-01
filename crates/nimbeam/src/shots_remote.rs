@@ -100,6 +100,7 @@ fn offer() -> Offer {
         colors: nimbeam_link::Colors::default(),
         projects: vec![Project {
             pinned: false,
+            absent: vec![],
             folder: setup.folder.clone(),
             name: "parser".into(),
             copies: true,

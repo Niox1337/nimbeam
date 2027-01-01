@@ -45,6 +45,15 @@ pub(crate) fn acp_always(options: &Value, ask: &mut Ask) {
     }
 }
 
+/// Lets the user allow a tool whose agent can only be told once.
+pub(crate) fn allow_by_tool(ask: &mut Ask) {
+    ask.by_tool = true;
+    ask.rules = "[]".into();
+    let tool = headline(&ask.tool, 120);
+    ask.scope = t!("Allow {tool} in this thread until Nimbeam quits", tool);
+    ask.confirmation.clone_from(&ask.scope)
+}
+
 /// The options of the agent, unless they are at most one of each plain kind and one allows once.
 fn acp_permits(options: &Value) -> Vec<Permit> {
     let mut plain = vec!["allow_once", "allow_always", "reject_once"];
@@ -169,7 +178,8 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
     if tool.is_empty() {
         tool = text_at(&call, "title")
     }
-    if tool.is_empty() {
+    let named = !tool.is_empty();
+    if !named {
         tool = if kind.is_empty() { mark!("Tool") } else { kind }
     }
     let input = params.get("options").map_or_else(|| "[]".into(), encode);
@@ -187,11 +197,48 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
             ask.child = child_name(job, text_at(child, "id"))
         }
     }
+    // Several options of the agent may allow once.
+    let once = rows(options)
+        .iter()
+        .filter(|o| text_at(o, "kind") == "allow_once");
+    let wish = acp_wish(&call, job.seat.agent);
+    // Commands and changes of files differ from call to call.
+    let plain = named
+        && !matches!(kind, "execute" | "edit" | "delete" | "move" | "switch_mode")
+        && !matches!(wish, Some(Wish::Run(..) | Wish::Edit(_)))
+        && acp_words(&call["rawInput"]).is_empty();
+    if job.acp.judged && once.count() == 1 {
+        ask.wish = wish
+    }
     ask.permits = acp_permits(options);
     if ask.permits.is_empty() {
-        acp_always(options, &mut ask)
+        acp_always(options, &mut ask);
+        if plain && acp_option(options, "allow_always").is_none() {
+            allow_by_tool(&mut ask)
+        }
     }
     Event::Ask(ask)
+}
+
+fn acp_wish(call: &Value, agent: Agent) -> Option<Wish> {
+    let title = text_at(call, "title");
+    let kind = match (agent, title) {
+        // The title is the name of the tool.
+        (Agent::DeepSeek, "bash") => "execute",
+        (Agent::DeepSeek, "edit" | "write" | "apply_patch") => "edit",
+        (Agent::DeepSeek, "read") => "read",
+        _ => text_at(call, "kind"),
+    };
+    let diffs = rows(&call["content"]).iter();
+    let diffs = diffs.filter(|part| text_at(part, "type") == "diff");
+    let named = rows(&call["locations"]).iter().chain(diffs);
+    let paths = named.map(|part| text_at(part, "path").into()).collect();
+    // Gemini sends no input. Its title is the whole command, and its diff names the file.
+    match (agent, kind) {
+        (Agent::Gemini, "execute") => wish(kind, &serde_json::json!({"command": title}), paths),
+        (Agent::Gemini, "edit") => wish(kind, &serde_json::json!({}), paths),
+        _ => wish(kind, call.get("rawInput")?, paths),
+    }
 }
 
 fn acp_detail(call: &Value, kind: &str) -> String {

@@ -191,18 +191,38 @@ impl Stage {
         let own = self.available.iter().filter(|m| m.agent == agent);
         // Of accounts with the same number of prompts, the first one counts.
         own.rev()
-            .max_by_key(|&&m| (self.can_run(m), prompts_to(&self.threads, m)))
+            .max_by_key(|&&m| (self.can_run(m, t.home()), prompts_to(&self.threads, m)))
             .copied()
             .unwrap_or(Member { agent, account: 0 })
     }
 
-    pub fn can_run(&self, m: Member) -> bool {
-        self.available.contains(&m) && self.signed.get(&m.key()) != Some(&false)
+    /// Whether the computer of a folder has the agent, as far as is known.
+    pub fn reaches(&self, agent: Agent, folder: &str) -> bool {
+        if crate::remote::is_remote(folder) {
+            crate::remote::finds(folder, agent)
+        } else {
+            folder.is_empty() || !self.absent.contains(&agent)
+        }
+    }
+
+    /// Whether an agent in use can work in a folder, or in any when none is given.
+    pub fn can_run(&self, m: Member, folder: &str) -> bool {
+        // Only the accounts of this computer are known to be signed out.
+        let far = crate::remote::is_remote(folder) || self.absent.contains(&m.agent);
+        self.available.contains(&m)
+            && self.reaches(m.agent, folder)
+            && (far || self.signed.get(&m.key()) != Some(&false))
+    }
+
+    /// Whether a run works on a host.
+    pub(super) fn is_far(&self, seat: Seat) -> bool {
+        self.find(seat.thread)
+            .is_some_and(|i| crate::remote::is_remote(self.threads[i].home()))
     }
 
     /// The ranked models of the agents that can run, the best one for this work first.
-    pub(super) fn ranks(&self, kind: Aspect) -> Vec<RankedModel> {
-        let agents = self.agents();
+    pub(super) fn ranks(&self, kind: Aspect, folder: &str) -> Vec<RankedModel> {
+        let agents = self.agents(folder);
         let ranked = self.ranked.get(&kind).into_iter().flatten();
         ranked
             .filter(|m| agents.contains(&m.agent))
@@ -210,9 +230,9 @@ impl Stage {
             .collect()
     }
 
-    pub(super) fn brief(&self, prompt: &str) -> String {
-        let ranked = self.ranks(Aspect::Coding);
-        let agents = self.agents();
+    pub(super) fn brief(&self, prompt: &str, folder: &str) -> String {
+        let ranked = self.ranks(Aspect::Coding, folder);
+        let agents = self.agents(folder);
         let without = |a: &&Agent| !ranked.iter().any(|m| m.agent == **a);
         let unranked: Vec<_> = agents.iter().filter(without).copied().collect();
         conductor_brief(prompt, &agents, !ranked.is_empty(), &unranked)
@@ -220,17 +240,17 @@ impl Stage {
 
     /// The model that the policy chooses for coding.
     pub fn coding_model(&self) -> Option<RankedModel> {
-        self.policy.choose(&self.ranks(Aspect::Coding)).cloned()
+        self.policy.choose(&self.ranks(Aspect::Coding, "")).cloned()
     }
 
     /// Gives a part the model that this policy chooses. An agent the user has named stays.
     fn choose_model(&self, t: &Thread, part: &mut Part, policy: Policy) {
         let named = part.named.then_some(part.agent);
         for kind in part.kind.into_iter().chain([Aspect::Coding]) {
-            let mut ranked = self.ranks(kind);
+            let mut ranked = self.ranks(kind, t.home());
             ranked.retain(|m| {
                 named.map_or_else(
-                    || self.can_run(self.member_for(t, m.agent)),
+                    || self.can_run(self.member_for(t, m.agent), t.home()),
                     |agent| m.agent == agent,
                 )
             });
@@ -289,17 +309,17 @@ impl Stage {
         let kind = part.kind.unwrap_or_default();
         let known = self.ranked.get(&kind).into_iter().flatten();
         let known = known.into_iter().find(|m| m.choice() == last);
-        let runs = |agent| self.can_run(self.member_for(t, agent));
+        let runs = |agent| self.can_run(self.member_for(t, agent), t.home());
         let next = known.and_then(|m| m.score).and_then(|known| {
             let far = |m: &RankedModel| m.score.map_or(f64::MAX, |n| (n - known).abs());
             let own = |m: &RankedModel| m.agent == last.agent;
-            let ranks = self.ranks(kind).into_iter();
+            let ranks = self.ranks(kind, t.home()).into_iter();
             ranks
                 .filter(|m| runs(m.agent) && !(own(m) && m.model == last.model))
                 .min_by(|a, b| own(a).cmp(&own(b)).then(far(a).total_cmp(&far(b))))
                 .map(|m| m.choice())
         });
-        let mut others = self.agents().into_iter();
+        let mut others = self.agents(t.home()).into_iter();
         let other = others.find(|&agent| agent != last.agent && runs(agent));
         let next = match (next, other) {
             (Some(next), None) => next,
@@ -347,7 +367,7 @@ impl Stage {
     pub fn can_play(&self, i: usize) -> bool {
         self.threads.get(i).is_some_and(|t| {
             t.score.iter().enumerate().all(|(p, part)| {
-                part.status == PartStatus::Done || self.can_run(self.part_member(i, p))
+                part.status == PartStatus::Done || self.can_run(self.part_member(i, p), t.home())
             })
         })
     }
@@ -405,7 +425,7 @@ pub(super) fn advance(g: &mut Stage, i: usize) {
             break;
         }
         let member = g.part_member(i, p);
-        if !g.can_run(member) {
+        if !g.can_run(member, g.threads[i].home()) {
             let others = g.available.iter().any(|m| m.agent == member.agent);
             let part = &mut g.threads[i].score[p];
             part.status = PartStatus::Failed;
@@ -428,7 +448,7 @@ pub(super) fn advance(g: &mut Stage, i: usize) {
     let done = all_done(&g.threads[i].score) && !g.busy(id);
     if done && g.threads[i].workflow.is_empty() {
         let lead = g.threads[i].lead();
-        if !g.can_run(lead) {
+        if !g.can_run(lead, g.threads[i].home()) {
             g.threads[i].phase = Phase::Idle;
             g.threads[i].push(EntryKind::Fault, lead.agent, score_fault(lead));
             return;
@@ -503,7 +523,7 @@ pub(super) fn part_job(g: &Stage, i: usize, p: usize, prompt: String, fresh_prom
         session: part.session.clone(),
         folder: t.part_folder(p).into(),
         subagents: part.allowance(&t.score),
-        mode: g.effective_mode(t.run_mode(), agent),
+        mode: t.run_mode().allowed(g.allow_bypass),
         ..Default::default()
     }
 }
@@ -545,7 +565,7 @@ impl Thread {
 }
 
 pub(super) fn take_score(g: &mut Stage, i: usize, agent: Agent) -> bool {
-    let agents = g.agents();
+    let agents = g.agents(g.threads[i].home());
     let t = &mut g.threads[i];
     let n = reply_end(t);
     if n == 0 || t.entries[n - 1].kind != EntryKind::Reply {

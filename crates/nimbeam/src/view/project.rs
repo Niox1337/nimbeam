@@ -197,7 +197,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
             (p.agent, p.account) = (None, None);
             s.send(Msg::Dismiss)
         }
-        for m in s.stage.available.iter().filter(|m| m.account == 0) {
+        for m in s.agents_in(&p.folder) {
             let chosen = p.agent == Some(m.agent);
             let name = m.agent.label();
             let r = ui.key(name, |ui| {

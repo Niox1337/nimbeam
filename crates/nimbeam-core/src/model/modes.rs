@@ -35,27 +35,6 @@ impl Mode {
     }
 }
 
-impl Stage {
-    pub fn note_modes(&mut self, list: &Models) {
-        self.automatic.retain(|a| *a != list.agent);
-        if list.automatic && !acp_auto(list.agent).is_empty() {
-            self.automatic.push(list.agent);
-        }
-    }
-
-    pub fn has_auto(&self, agent: Agent) -> bool {
-        matches!(agent, Agent::Claude | Agent::Codex) || self.automatic.contains(&agent)
-    }
-
-    pub fn effective_mode(&self, mode: Mode, agent: Agent) -> Mode {
-        if mode == Mode::Auto && !self.has_auto(agent) {
-            Mode::Ask
-        } else {
-            mode.allowed(self.allow_bypass)
-        }
-    }
-}
-
 pub(crate) fn accept_plan(g: &mut Stage, i: usize, seat: Seat) {
     let Some(t) = g.threads.get_mut(i) else {
         return;

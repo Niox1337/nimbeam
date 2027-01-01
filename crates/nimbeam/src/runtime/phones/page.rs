@@ -261,10 +261,12 @@ pub(super) fn choices(q: &Question) -> Vec<Choice> {
     };
     if q.ask.form || !q.ask.questions.is_empty() {
         let send = choice(t!("Send"), Reply::Send { items: vec![] }, true);
-        let decline = q
-            .ask
-            .form
-            .then(|| choice(t!("Decline"), Reply::Decline, false));
+        let decline = if q.cancels() {
+            Some(choice(t!("Cancel"), Reply::Decline, false))
+        } else {
+            let decline = || choice(t!("Decline"), Reply::Decline, false);
+            q.ask.form.then(decline)
+        };
         return decline.into_iter().chain([send]).collect();
     }
     if q.ask.permits.is_empty() {
@@ -287,6 +289,8 @@ fn item(from: &nimbeam_core::Enquiry) -> Item {
         text: from.text.clone(),
         multiple: from.multiple,
         custom: from.custom,
+        lines: from.lines,
+        own: from.given.clone(),
         kind: from.kind.clone(),
         optional: !from.required,
         options: from

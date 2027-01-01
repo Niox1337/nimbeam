@@ -20,8 +20,6 @@ pub struct ModelItem {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub struct Models {
-    #[serde(default)]
-    pub automatic: bool,
     pub agent: Agent,
     #[serde(default)]
     pub names: Vec<ModelItem>,

@@ -659,7 +659,12 @@ impl Session {
                     o.asked = now;
                     if !matches!((&ask,&o.ask),(Some(a),Some(b)) if a.ask==b.ask && a.form==b.form)
                     {
-                        o.form = vec![Filled::default(); ask.as_ref().map_or(0, |c| c.form.len())]
+                        let items = ask.as_ref().map_or(&[][..], |c| &c.form);
+                        let filled = |item: &crate::Item| Filled {
+                            own: item.own.clone(),
+                            ..Filled::default()
+                        };
+                        o.form = items.iter().map(filled).collect()
                     }
                 }
                 let gone = o
@@ -711,7 +716,11 @@ impl Session {
             self.select(folder)
         } else if setup.folder.is_empty() && self.new {
             self.start()
-        } else if !self.offer.agents.iter().any(|a| a.id == setup.agent) {
+        } else if !self
+            .offer
+            .agents_in(&setup.folder)
+            .any(|a| a.id == setup.agent)
+        {
             self.select(setup.folder.clone())
         }
     }
@@ -731,7 +740,7 @@ impl Session {
                 copy: known.is_some_and(|t| t.copy),
             });
         let setup = &mut task.setup;
-        if !agents.iter().any(|a| a.id == setup.agent)
+        if !self.offer.agents_in(&folder).any(|a| a.id == setup.agent)
             && let Some(agent) = agents.iter().find(|a| a.id == p.setup.agent)
         {
             setup.agent.clone_from(&p.setup.agent);

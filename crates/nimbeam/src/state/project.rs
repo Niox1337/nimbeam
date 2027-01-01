@@ -85,6 +85,16 @@ pub fn project_name<'a>(settings: &'a Settings, path: &'a str) -> Cow<'a, str> {
     }
 }
 
+/// The thread in which Pi can be set up, with the command that does it.
+pub fn pi_config(s: &State) -> Option<(u64, ProjectCommand)> {
+    let t = &s.stage.threads[s.at()?];
+    let command = ProjectCommand {
+        command: "pi config".into(),
+        ..ProjectCommand::default()
+    };
+    (t.conductor == nimbeam_core::Agent::Pi && !t.folder.is_empty()).then_some((t.id, command))
+}
+
 pub fn command_name(c: &ProjectCommand) -> &str {
     if c.name.is_empty() {
         &c.command
@@ -110,6 +120,13 @@ impl State {
             .is_some_and(|p| *p != self.stored_project(&p.folder))
     }
 
+    /// Gives a new thread the mode of the settings or its project.
+    pub fn usual_mode(&mut self) {
+        self.project.mode_chosen = false;
+        self.setup.mode = self.settings.prefs.mode.allowed(false);
+        self.project_defaults()
+    }
+
     /// Gives a new thread the agent and mode of its project where the user has not chosen.
     pub fn project_defaults(&mut self) {
         let Some(p) = self.settings.project(&self.setup.folder) else {
@@ -123,6 +140,7 @@ impl State {
         }
         if let Some(agent) = agent
             && !self.project.chosen
+            && self.stage.reaches(agent, &self.setup.folder)
             && let Some(account) = own.or_else(|| self.stage.account_of(agent, self.setup.account))
         {
             self.setup.choose(Member { agent, account });
@@ -142,6 +160,12 @@ impl State {
             if !self.project.chosen {
                 self.lead_with_most_used()
             }
+        }
+        // An agent the user has chosen may be missing on the computer of this project.
+        let lead = self.setup.conductor;
+        if !self.stage.reaches(lead, &self.setup.folder) {
+            self.project.chosen = false;
+            self.lead_with_most_used()
         }
         self.project_defaults();
         self.keep_own_account()
@@ -276,6 +300,7 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
         ProjectMsg::Run(thread, command) => {
             if s.stage.find(thread).is_some() {
                 p.runs.push((thread, command));
+                s.choosing = false;
                 if s.terminals.insert(thread) {
                     s.focus(Focus::Menu("terminal"))
                 }

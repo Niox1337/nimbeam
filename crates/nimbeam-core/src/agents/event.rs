@@ -14,6 +14,10 @@ pub struct Ask {
     pub input: String,
     /// Rules that allow the same call from now on, or empty when the agent offers none.
     pub rules: String,
+    /// The agent offers no rules, so Nimbeam itself allows the tool for the rest of the thread.
+    pub by_tool: bool,
+    /// What the call wants to do, where the Auto mode of Nimbeam may answer it.
+    pub wish: Option<Wish>,
     /// What `rules` would allow, for the user to read.
     pub scope: String,
     pub confirmation: String,
@@ -24,6 +28,8 @@ pub struct Ask {
     pub service: bool,
     /// Allowing it also counts for what comes later.
     pub lasting: bool,
+    /// After how many milliseconds the agent goes on without an answer, or 0.
+    pub timeout: u64,
     pub questions: Vec<Enquiry>,
     pub child: String,
     pub patch: Option<Edit>,
@@ -76,6 +82,13 @@ pub enum Event {
     Send(String),
     /// The agent no longer waits for the ask with this id.
     Withdrawn(String),
+    /// A line or widget of an extension by its key, or its end without a text.
+    Board {
+        key: String,
+        text: Option<String>,
+    },
+    /// A prompt that an extension puts into the prompt box.
+    Draft(String),
     Finished,
     Ignored,
 }

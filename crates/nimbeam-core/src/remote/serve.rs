@@ -288,6 +288,7 @@ fn answer(
         Call::Open(link) => json(&files::open_link(folder, &link))?,
         Call::File(job) => json(&job.perform())?,
         Call::Branch => json(&files::read_branch(folder).map_err(|e| e.to_string()))?,
+        Call::Harmless(wish) => json(&wish.is_harmless(folder))?,
         Call::Folders => json(&files::list_folders(folder).map_err(|e| e.to_string()))?,
         Call::Shell(name, within) => json(&shell::watch(&name, Duration::from_millis(within))?)?,
     })

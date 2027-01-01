@@ -308,6 +308,11 @@ impl Work {
         if !s.finding {
             s.stage.stops.clear()
         }
+        for (id, text) in take(&mut s.stage.drafts) {
+            if s.current == Some(id) && s.composer.text().is_empty() {
+                s.composer.insert(&text)
+            }
+        }
         for id in take(&mut s.stage.scored) {
             if s.current == Some(id) {
                 s.to_end = true
@@ -946,9 +951,6 @@ pub fn start(
     s.stage.commands = nimbeam_core::load_commands(&dir);
     s.models.cached = nimbeam_core::load_models(&dir);
     s.ranks.data = nimbeam_core::load_rankings(&data);
-    for list in &s.models.cached {
-        s.stage.note_modes(list)
-    }
     find_agents(&mut s);
     s.page.data = data;
     s.page.store = nimbeam_core::store_dir();

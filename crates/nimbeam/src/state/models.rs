@@ -189,11 +189,7 @@ pub fn keep_models(s: &mut State, dir: &str) {
         }
         let n = cached.len();
         cached.retain(|old| old.agent != list.agent);
-        if list.automatic
-            || !list.names.is_empty()
-            || !list.efforts.is_empty()
-            || !list.default.is_empty()
-        {
+        if !list.names.is_empty() || !list.efforts.is_empty() || !list.default.is_empty() {
             cached.push(list);
             changed = true
         } else if n != cached.len() {
@@ -233,7 +229,6 @@ pub fn find_models(s: &mut State, result: Option<(Models, String)>) -> Option<Ag
                     s.focus(Focus::Composer)
                 }
             }
-            s.stage.note_modes(&list);
             s.stage.offers.push(list)
         }
         if s.models.wanted == Some(agent) {

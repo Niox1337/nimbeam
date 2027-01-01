@@ -343,6 +343,12 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// The agents that can work in a folder.
+    pub fn agents_in(&self, folder: &str) -> impl Iterator<Item = &Agent> {
+        let project = self.projects.iter().find(|p| p.folder == folder);
+        let absent = project.map_or(&[][..], |p| &p.absent);
+        self.agents.iter().filter(|a| !absent.contains(&a.id))
+    }
     pub fn auto_edit(&self, setup: &Setup) -> bool {
         self.agents
             .iter()
@@ -371,6 +377,9 @@ pub struct Project {
     /// Whether its account is set for good.
     #[serde(default)]
     pub pinned: bool,
+    /// The ids of the agents that its computer does not have.
+    #[serde(default)]
+    pub absent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -524,6 +533,12 @@ pub struct Item {
     pub multiple: bool,
     /// Whether the user may write an answer of their own.
     pub custom: bool,
+    /// Whether the answer may have several lines.
+    #[serde(default)]
+    pub lines: bool,
+    /// The answer to begin with.
+    #[serde(default)]
+    pub own: String,
     /// `integer`, `number` or anything else for text.
     pub kind: String,
     #[serde(default)]

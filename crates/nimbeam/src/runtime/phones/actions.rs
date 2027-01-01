@@ -102,7 +102,7 @@ fn next(s: &mut State) -> Result<u64, Outcome> {
 }
 
 fn check(s: &State, setup: &Setup) -> Result<(), Outcome> {
-    if !s.stage.can_run(setup.lead()) {
+    if !s.stage.can_run(setup.lead(), &setup.folder) {
         return Err(refused(UNAVAILABLE));
     }
     if crate::is_cut_off(&setup.folder) {
@@ -287,6 +287,9 @@ fn choose(
     t.account = setup.account;
     t.model = setup.model;
     t.effort = setup.effort;
+    if t.mode != setup.mode {
+        s.stage.allowed.remove(&thread);
+    }
     t.mode = setup.mode;
     t.orchestra = setup.orchestra;
     s.stage.reported.remove(&thread);

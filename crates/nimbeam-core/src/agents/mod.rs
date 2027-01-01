@@ -4,6 +4,7 @@ pub(crate) mod acp_modes;
 pub(crate) mod agent;
 pub(crate) mod antigravity;
 pub(crate) mod attachments;
+mod auto;
 mod children;
 pub(crate) mod claude;
 pub(crate) mod codex;
@@ -45,6 +46,7 @@ pub use acp_models::*;
 pub use acp_modes::*;
 pub use agent::*;
 pub use attachments::*;
+pub use auto::*;
 pub(crate) use children::*;
 pub(crate) use claude::*;
 pub(crate) use codex::*;
@@ -73,6 +75,8 @@ mod acp_modes_tests;
 mod activity_tests;
 #[cfg(test)]
 mod agents_tests;
+#[cfg(test)]
+mod auto_tests;
 #[cfg(test)]
 mod commands_tests;
 #[cfg(test)]

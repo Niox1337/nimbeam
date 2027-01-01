@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 /// `jobs`, `stops` and `deliveries` are taken by the engine, `saves` and `archives` by the store.
 #[derive(Default)]
 pub struct Stage {
+    /// The tools that agents may use without a question, by thread.
+    pub allowed: HashMap<u64, HashSet<(Agent, String)>>,
     pub allow_bypass: bool,
-    pub automatic: Vec<Agent>,
     pub reported: HashMap<u64, ReportedMode>,
     pub plans: HashMap<u64, Prompt>,
     pub plan_results: Vec<(u64, Prompt, String)>,
@@ -39,6 +40,10 @@ pub struct Stage {
     pub jobs: Vec<Job>,
     pub stops: Vec<u64>,
     pub questions: Vec<Question>,
+    /// What the extensions of the agent show in each thread, by their keys.
+    pub boards: HashMap<u64, Vec<(String, String)>>,
+    /// The prompts that extensions have written for the user.
+    pub drafts: Vec<(u64, String)>,
     pub(crate) asked: u64,
     pub(crate) now_ns: u64,
     pub tools: HashMap<u64, ToolLog>,
@@ -66,6 +71,8 @@ pub struct Stage {
     /// The only account of an agent in a project folder.
     pub pins: HashMap<String, Member>,
     pub servers: Vec<Server>,
+    /// The agents in use that only hosts have.
+    pub absent: HashSet<Agent>,
     /// Threads whose last turns mention pull requests that are not watched yet.
     pub pulls: Vec<u64>,
     /// What was told about lost servers and changed models of the agents in each thread.
@@ -143,7 +150,7 @@ impl Stage {
             return Some(id);
         }
         if setup.orchestra {
-            let brief = self.brief(prompt);
+            let brief = self.brief(prompt, &setup.folder);
             queue(self, i, &brief);
         } else {
             queue(self, i, prompt);
@@ -206,9 +213,10 @@ impl Stage {
         }
     }
 
-    pub fn agents(&self) -> Vec<Agent> {
+    /// The agents that can work in a folder, or in any when none is given.
+    pub fn agents(&self, folder: &str) -> Vec<Agent> {
         let mut agents = Vec::new();
-        for m in self.available.iter().filter(|&&m| self.can_run(m)) {
+        for m in self.available.iter().filter(|&&m| self.can_run(m, folder)) {
             if !agents.contains(&m.agent) {
                 agents.push(m.agent)
             }
@@ -245,7 +253,7 @@ impl Stage {
         self.available
             .iter()
             .copied()
-            .filter(|&m| m != t.lead())
+            .filter(|&m| m != t.lead() && self.reaches(m.agent, t.home()))
             .collect()
     }
 
@@ -293,12 +301,13 @@ impl Stage {
         let compact = self.usage.compacting.contains(&seat);
         match event {
             Event::Models(list) => {
-                self.note_modes(&list);
                 self.offers.push(list);
                 return;
             }
             Event::Fault(ref text) if text.starts_with(&signed_out(seat.agent)) => {
-                self.signed.insert(seat.member().key(), false);
+                if !self.is_far(seat) {
+                    self.signed.insert(seat.member().key(), false);
+                }
             }
             Event::Meter(r) => return measure_usage(self, seat, r),
             Event::Withdrawn(id) => {
@@ -328,6 +337,13 @@ impl Stage {
                 {
                     return;
                 }
+                let allowed = self.allowed.get(&seat.thread);
+                if ask.by_tool
+                    && allowed.is_some_and(|all| all.contains(&(seat.agent, ask.tool.clone())))
+                {
+                    self.deliver(seat, ask, Answer::Allow);
+                    return;
+                }
                 self.asked += 1;
                 self.questions.push(Question {
                     seat,
@@ -336,6 +352,25 @@ impl Stage {
                     ..Default::default()
                 });
                 self.news.push((seat.thread, News::Asks));
+                return;
+            }
+            Event::Board { key, text } => {
+                if seat.part.is_none() && !compact {
+                    let board = self.boards.entry(seat.thread).or_default();
+                    let at = board.iter().position(|(own, _)| *own == key);
+                    match (at, text.filter(|text| !text.trim().is_empty())) {
+                        (Some(at), Some(text)) => board[at].1 = text,
+                        (Some(at), None) => drop(board.remove(at)),
+                        (None, Some(text)) => board.push((key, text)),
+                        (None, None) => {}
+                    }
+                }
+                return;
+            }
+            Event::Draft(text) => {
+                if seat.part.is_none() && !compact {
+                    self.drafts.push((seat.thread, text))
+                }
                 return;
             }
             Event::Message(_)
@@ -422,6 +457,8 @@ impl Stage {
             Event::PlanReady => accept_plan(self, i, seat),
             Event::Steering(action) => super::steering::steering(self, i, seat, action),
             Event::Session(id) => {
+                // The extensions of a new process show nothing yet.
+                self.boards.remove(&seat.thread);
                 t.remember(seat.agent, &id, seat.account);
                 t.fork
                     .take_if(|f| f.agent == seat.agent && f.account == seat.account);
@@ -514,10 +551,25 @@ impl Stage {
             self.service_answers.push((ask.id, answer));
             return;
         }
-        self.deliveries.push(Delivery {
-            seat,
-            line: (seat.agent.profile().reply)(ask, answer),
-        });
+        if ask.by_tool && answer == Answer::Always {
+            let key = (seat.agent, ask.tool.clone());
+            self.allowed.entry(seat.thread).or_default().insert(key);
+            let same = |q: &mut Question| {
+                let member = (q.seat.thread, q.seat.agent) == (seat.thread, seat.agent);
+                member && q.ask.by_tool && q.ask.tool == ask.tool
+            };
+            let waiting: Vec<_> = self.questions.extract_if(.., same).collect();
+            for q in waiting {
+                self.deliver(q.seat, q.ask, Answer::Allow)
+            }
+            return self.deliver(seat, ask, Answer::Allow);
+        }
+        self.deliver(seat, ask, answer)
+    }
+
+    fn deliver(&mut self, seat: Seat, ask: Ask, answer: Answer) {
+        let line = (seat.agent.profile().reply)(ask, answer);
+        self.deliveries.push(Delivery { seat, line })
     }
 
     pub fn ended(&mut self, seat: Seat, outcome: Outcome) {
@@ -535,7 +587,7 @@ impl Stage {
         self.usage.checking.retain(|&s| s != seat);
         if self.usage.refreshed.contains(&seat) {
             self.usage.refreshed.retain(|&s| s != seat);
-        } else if seat.part.is_none() || self.can_run(seat.member()) {
+        } else if seat.part.is_none() || self.can_run(seat.member(), "") {
             self.usage.request(seat.member());
         }
         self.live.retain(|&s| s != seat);
@@ -555,7 +607,7 @@ impl Stage {
         if let Some(services) = &mut self.services {
             services.dismiss(seat)
         }
-        if done {
+        if done && !self.is_far(seat) {
             self.signed.insert(seat.member().key(), true);
         }
         let Some(i) = self.find(id) else {
@@ -756,7 +808,7 @@ pub(super) fn queue(g: &mut Stage, i: usize, request: &str) {
         mode: if finale || t.orchestra {
             Mode::ReadOnly
         } else {
-            g.effective_mode(t.mode, agent)
+            t.mode.allowed(g.allow_bypass)
         },
         ..Default::default()
     });

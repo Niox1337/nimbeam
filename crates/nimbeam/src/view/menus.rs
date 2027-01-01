@@ -89,7 +89,10 @@ fn mode_note(mode: Mode, agent: Agent) -> &'static str {
         (Mode::Auto, Claude) => t!("Claude reviews tool calls automatically."),
         (Mode::Auto, Copilot) => t!("Requests assisted approval."),
         (Mode::Auto, Kimi) => t!("Requests selective approval (yolo)."),
-        (Mode::Auto, _) => t!("Requests the agent’s auto mode."),
+        (Mode::Auto, Antigravity | WorkBuddy | Qwen | Qoder | TRAE | MiniMax) => {
+            t!("Requests the agent’s auto mode.")
+        }
+        (Mode::Auto, _) => t!("Allows reading and edits in the project, asks for the rest."),
         (Mode::Bypass, Codex) => t!("Full access without sandbox or approval."),
         (Mode::Bypass, Claude) => t!("Asks Claude to skip permission checks."),
         (Mode::Bypass, Pi) => t!("Runs every tool without asking."),
@@ -113,10 +116,10 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if let Some(report) = s.current.and_then(|id| s.stage.reported.get(&id))
         && report.member == s.setup.lead()
     {
-        name = if report.mode == Some(Mode::Ask) && agent.auto_edit() {
-            mode_name(Mode::Ask, agent)
-        } else {
-            &report.name
+        name = match report.mode {
+            Some(Mode::Ask) if agent.auto_edit() => mode_name(Mode::Ask, agent),
+            Some(Mode::Auto) => mode_name(Mode::Auto, agent),
+            _ => &report.name,
         };
         (icon, tone) = report
             .mode
@@ -150,7 +153,7 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
 /// The agents in use, above the button in the composer. A click on one chooses its first account.
 pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
     menu_at(ui, s, look, at, CHOICE_W, |ui| {
-        for &m in s.stage.available.iter().filter(|m| m.account == 0) {
+        for &m in s.agents_in(&s.setup.folder) {
             let several = s.settings.several(m.agent);
             let r = ui.key(member_key(m), |ui| choice(ui, s, look, m, several));
             if several && r.hovered() && s.popup != Some(m.agent) {
@@ -159,6 +162,10 @@ pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
             if several && s.popup == Some(m.agent) {
                 accounts(ui, s, look, m.agent, r.rect())
             }
+        }
+        if let Some((id, command)) = pi_config(s) {
+            let r = menu_line(ui, look, "terminal", &command.command, "");
+            on(s, r, || Msg::Project(ProjectMsg::Run(id, command)))
         }
         let r = add_item(ui, look, t!("Add"));
         on(s, r, || Msg::Settings(true))

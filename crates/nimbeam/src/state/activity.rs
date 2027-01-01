@@ -73,6 +73,7 @@ fn answer_key(s: &mut State, yes: bool) {
         let action = match (yes, q.ask.form) {
             (true, _) => FormAction::Accept,
             (false, true) => FormAction::Decline,
+            (false, false) if q.cancels() => FormAction::Cancel,
             (false, false) => return,
         };
         return respond(s, seat, &id, action);

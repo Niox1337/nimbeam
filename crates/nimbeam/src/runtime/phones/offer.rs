@@ -27,10 +27,7 @@ fn agent(s: &State, m: Member) -> Agent {
             .iter()
             .any(|c| c.agent == m.agent && c.model == item.id)
     });
-    let mut modes = vec![Permission::ReadOnly, Permission::Ask];
-    if s.stage.has_auto(m.agent) {
-        modes.push(Permission::Auto)
-    }
+    let modes = vec![Permission::ReadOnly, Permission::Ask, Permission::Auto];
     Agent {
         id: m.key().to_string(),
         name: s.settings.label(m).into(),
@@ -93,7 +90,7 @@ fn member(s: &State, id: &str) -> Option<Member> {
         .available
         .iter()
         .copied()
-        .find(|&m| m.key().to_string() == id && s.stage.can_run(m))
+        .find(|&m| m.key().to_string() == id && s.stage.can_run(m, ""))
 }
 
 pub(super) fn setup(s: &State, t: &Thread) -> Setup {
@@ -102,7 +99,7 @@ pub(super) fn setup(s: &State, t: &Thread) -> Setup {
         agent: t.lead().key().to_string(),
         model: t.model.clone(),
         effort: t.effort.clone(),
-        mode: permission(s.stage.effective_mode(t.mode, t.conductor)),
+        mode: permission(t.mode.allowed(s.stage.allow_bypass)),
         orchestra: t.orchestra,
         workflow: s.phones.workflows.get(&t.id).cloned().unwrap_or_default(),
     }
@@ -120,7 +117,7 @@ fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) ->
         ..Setup::default()
     };
     let own = project.and_then(nimbeam_core::Project::member);
-    if own.is_some_and(|m| !s.stage.can_run(m)) {
+    if own.is_some_and(|m| !s.stage.can_run(m, folder)) {
         return setup;
     }
     let Some(m) = own.or(project
@@ -131,7 +128,7 @@ fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) ->
                     .available
                     .iter()
                     .copied()
-                    .find(|&m| m.agent == a && s.stage.can_run(m))
+                    .find(|&m| m.agent == a && s.stage.can_run(m, folder))
             })
         })
         .or(usual))
@@ -139,7 +136,7 @@ fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) ->
         return setup;
     };
     setup.agent = m.key().to_string();
-    setup.mode = permission(s.stage.effective_mode(mode, m.agent));
+    setup.mode = permission(mode);
     let choice = s.stage.default_choice(m.agent);
     if let Some(a) = agents.iter().find(|a| a.id == setup.agent) {
         if a.models.iter().any(|model| model.id == choice.model) {
@@ -194,7 +191,7 @@ impl Catalogue {
             .available
             .iter()
             .copied()
-            .filter(|&m| s.stage.can_run(m))
+            .filter(|&m| s.stage.can_run(m, ""))
             .collect();
         members.sort_by_cached_key(|&m| std::cmp::Reverse(prompts_to(&s.stage.threads, m)));
         if !s.finding && !s.models.searching && s.models.wanted.is_none() {
@@ -203,6 +200,10 @@ impl Catalogue {
             });
         }
         let agents: Vec<_> = members.iter().map(|&m| agent(s, m)).collect();
+        let usual = |folder: &str| {
+            let mut all = members.iter().copied();
+            all.find(|&m| s.stage.can_run(m, folder))
+        };
         let mut check = vec![];
         let projects: Vec<_> = folders(s)
             .map(|folder| {
@@ -221,7 +222,12 @@ impl Catalogue {
                     folder: folder.into(),
                     name: project_name(&s.settings, folder).into(),
                     copies,
-                    setup: defaults(s, folder, members.first().copied(), &agents),
+                    setup: defaults(s, folder, usual(folder), &agents),
+                    absent: members
+                        .iter()
+                        .filter(|m| !s.stage.reaches(m.agent, folder))
+                        .map(|m| m.key().to_string())
+                        .collect(),
                     pinned: s.stage.pins.contains_key(folder),
                 }
             })
@@ -305,6 +311,7 @@ pub(super) fn validate(
     if !folders(s).any(|f| f == input.folder)
         || copy && !project.copies
         || existing.is_some_and(|t| t.home() != input.folder)
+        || project.absent.contains(&input.agent)
     {
         return Err(invalid());
     }

@@ -115,7 +115,7 @@ fn part_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, p: usize, part: &Part, copie
     let (s, look, t) = (sheet.s, sheet.look, sheet.t);
     let conflict = copied && part.status == PartStatus::Failed && t.resolves(p);
     let member = s.stage.part_member(sheet.i, p);
-    let missing = part.status != PartStatus::Done && !s.stage.can_run(member);
+    let missing = part.status != PartStatus::Done && !s.stage.can_run(member, t.home());
     let (mark, tone) = status_mark(if missing {
         PartStatus::Failed
     } else {
@@ -298,8 +298,10 @@ fn part_agent(
     if !chosen {
         return;
     }
+    let home = s.at().map_or("", |i| s.stage.threads[i].home());
     menu_at(ui, s, look, r.rect(), 200., |ui| {
-        for &m in s.stage.available.iter().filter(|&&m| s.stage.can_run(m)) {
+        let members = s.stage.available.iter();
+        for &m in members.filter(|&&m| s.stage.can_run(m, home)) {
             let name = s.settings.label(m);
             let r = ui.key(member_key(m), |ui| member_row(ui, s, look, m, name));
             on(s, r, || Msg::Guard(GuardMsg::Assign(m)))

@@ -618,9 +618,10 @@ fn spare(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
 }
 
 fn agents(ui: &mut Ui<'_>, look: &Look, session: &mut Session, now: Duration) {
-    let chosen = current(session).agent.clone();
+    let setup = current(session);
+    let chosen = setup.agent.clone();
     let mut next = None;
-    for agent in &session.offer.agents {
+    for agent in session.offer.agents_in(&setup.folder) {
         let on = agent.id == chosen;
         let r = ui.key(&agent.id, |ui| {
             option(ui, look, &agent.name, on, |ui| {
