@@ -146,6 +146,10 @@ impl App for Nimbeam {
         self.begin(ui.waker());
         let s = &mut self.s;
         let front = ui.window_focused();
+        #[cfg(windows)]
+        if !front {
+            repair_focus(ui)
+        }
         if front != s.front {
             s.send(Msg::Front(front))
         }
@@ -273,7 +277,7 @@ fn look_of(s: &State, scale: f32) -> Look {
 fn open_again() {
     nimbeam_core::release_stores();
     let Some(opener) = opener() else { return };
-    let _ = if opener.extension() == Some("app".as_ref()) {
+    let _child = if opener.extension() == Some("app".as_ref()) {
         std::process::Command::new("/usr/bin/open")
             .arg("-n")
             .arg(opener)
@@ -281,6 +285,13 @@ fn open_again() {
     } else {
         std::process::Command::new(opener).spawn()
     };
+    #[cfg(windows)]
+    if let Ok(child) = _child {
+        // SAFETY: The process ID comes from the child just started.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+        }
+    }
 }
 
 /// Gives the window the icon and the theme of the program.
