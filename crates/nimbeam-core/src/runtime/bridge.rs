@@ -126,7 +126,10 @@ fn outside(host: &str, port: u16, direct: bool) -> Option<Vec<IpAddr>> {
         .iter()
         .any(|end| name.ends_with(end));
     let usual = direct || matches!(port, 80 | 443);
-    if local || !name.contains('.') || !name.bytes().all(plain) || !usual {
+    // No name ends in a number, but a proxy can read 127.1 as an address.
+    let end = name.rsplit('.').next().unwrap_or_default();
+    let number = end.starts_with(|c: char| c.is_ascii_digit());
+    if local || number || !name.contains('.') || !name.bytes().all(plain) || !usual {
         return None;
     }
     let (tx, found) = mpsc::channel();
