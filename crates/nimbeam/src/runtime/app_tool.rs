@@ -278,7 +278,7 @@ fn show(s: &mut State, dir: &str, own: u64, action: AppAction) -> Result<String,
             let id = id.unwrap_or(own);
             let i = place(s, own, id)?;
             if ensure_entries(s, dir, i) {
-                s.update(Msg::Fork(id, None))
+                crate::fork_thread(s, i, None, s.stage.threads[i].mode)
             }
             match s.current.filter(|&now| now != own) {
                 Some(new) => Ok(format!("The copy is open as thread {new}.")),
@@ -450,6 +450,8 @@ mod tests {
         let mut t = Thread::new(8, "Other", s.setup.clone());
         t.folder = "/elsewhere".into();
         t.mode = Mode::Bypass;
+        s.settings.prefs.allow_bypass = true;
+        s.settings.prefs.mode = Mode::Bypass;
         s.stage.allow_bypass = true;
         s.stage.restore(t);
         s
@@ -529,6 +531,7 @@ mod tests {
         assert!(act(&mut s, "", from(7), AppAction::Fork(None)).is_ok());
         assert_eq!(s.current, Some(42));
         let i = s.stage.find(42).unwrap();
+        assert_eq!(s.stage.threads[i].mode, Mode::Ask);
         assert_eq!(s.stage.threads[i].conductor, Agent::Claude);
         assert!(act(&mut s, "", from(7), AppAction::Open(8)).is_err());
         assert!(act(&mut s, "", from(42), AppAction::Open(8)).is_ok());

@@ -169,7 +169,7 @@ pub fn propose_settings(s: &Settings, change: &Value) -> Result<(Settings, Strin
             "Nothing was changed: {path} is unknown or its value is not valid."
         ));
     }
-    if let Some(why) = refusal(s, &next) {
+    if let Some(why) = refusal(s, &next, change) {
         return Err(format!("Nothing was changed: {why}."));
     }
     let mut text = String::new();
@@ -260,9 +260,34 @@ fn lost(name: &str, path: &str, change: &Value, after: &Value) -> Option<String>
 }
 
 /// Why the user would not get what the change asks for.
-fn refusal(s: &Settings, next: &Settings) -> Option<String> {
+fn refusal(s: &Settings, next: &Settings, change: &Value) -> Option<String> {
     if next.prefs.allow_bypass && !s.prefs.allow_bypass {
         return Some("only the user can turn on allow_bypass, in Settings → Threads".into());
+    }
+    let bypass = |row: &Value| text_at(row, "mode").eq_ignore_ascii_case("bypass");
+    let denied = |path: &str| t!("Only the user can set {path} to Bypass", path);
+    if bypass(&change["prefs"]) || next.prefs.mode == Mode::Bypass && s.prefs.mode != Mode::Bypass {
+        return Some(denied("prefs.mode"));
+    }
+    let mut rows = change["projects"].as_array().into_iter().flatten();
+    if rows
+        .clone()
+        .any(|row| row.get("hidden").is_some() || s.project_hidden(text_at(row, "folder")))
+    {
+        return Some(t!("Only visible projects can be edited").into());
+    }
+    if let Some(row) = rows.find(|row| bypass(row)) {
+        return Some(denied(&format!("projects {}.mode", text_at(row, "folder"))));
+    }
+    if next.prefs.mode == Mode::Bypass && change.get("projects").is_some() {
+        for project in s.visible_projects() {
+            let folder = &project.folder;
+            if project.mode.is_some_and(|m| m != Mode::Bypass)
+                && next.mode_for(folder) == Mode::Bypass
+            {
+                return Some(denied(&format!("projects {folder}.mode")));
+            }
+        }
     }
     if next.prefs.computer && !s.prefs.computer {
         return Some("only the user can turn on computer, in Settings → Threads".into());

@@ -67,7 +67,7 @@ fn an_approved_change_only_applies_while_it_does_what_was_shown() {
 
 #[test]
 fn a_change_that_would_not_work_is_refused_with_the_reason() {
-    let s = settings();
+    let mut s = settings();
     for (change, reason) in [
         (json!({"prefs":{"allow_bypass":true}}), "allow_bypass"),
         (
@@ -98,6 +98,23 @@ fn a_change_that_would_not_work_is_refused_with_the_reason() {
         let why = propose_settings(&s, &change).unwrap_err();
         assert!(why.contains(reason), "{change}: {why}");
     }
+    s.prefs.allow_bypass = true;
+    for change in [
+        json!({"prefs":{"mode":"Bypass"}}),
+        json!({"projects":[{"folder":"/a","mode":"bYPaSs"}]}),
+    ] {
+        assert!(propose_settings(&s, &change).is_err());
+    }
+    s.prefs.mode = Mode::Bypass;
+    s.set_project(Project {
+        folder: "/a".into(),
+        mode: Some(Mode::Ask),
+        ..Default::default()
+    });
+    let inherit = json!({"projects":[{"folder":"/a","mode":null}]});
+    assert!(propose_settings(&s, &inherit).is_err());
+    let (next, _) = propose_settings(&s, &json!({"prefs":{"theme":"dark"}})).unwrap();
+    assert_eq!(next.prefs.mode, Mode::Bypass);
 }
 
 #[test]

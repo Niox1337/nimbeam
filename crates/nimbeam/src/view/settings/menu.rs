@@ -139,7 +139,7 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                 }
                 Setting::Mode => {
                     let current = current_mode(s, true);
-                    for mode in offered_modes(s, true) {
+                    for mode in offered_modes(s) {
                         let r = ui.key(mode, |ui| {
                             let (mark, tone) = crate::view::menus::mode_symbol(mode);
                             menu_row(ui, look, false).children(|ui| {

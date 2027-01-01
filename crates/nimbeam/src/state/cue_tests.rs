@@ -15,13 +15,25 @@ fn a_cue_is_consumed_on_disk_before_dispatch_and_cannot_run_twice() -> Result {
     s.update(Msg::Cue(CueMsg::Open));
     s.update(Msg::Cue(CueMsg::Choose(CueChoice::Hour)));
     assert!(cue_work(&mut s, dir) && s.composer.files.is_empty() && s.stage.jobs.is_empty());
+    allow_bypass(&mut s, true);
+    s.settings.prefs.mode = Mode::Bypass;
     s.stage.threads = load(dir);
     run_cues(&mut s, dir, 0);
     assert_eq!(s.cue.due_ns, 3600000000000);
     assert!(s.stage.jobs.is_empty());
+    let cue = s.stage.threads[0].cues[0].clone();
+    s.update(Msg::Cue(CueMsg::Item {
+        thread: 7,
+        id: cue.id,
+        action: CueAction::Send,
+    }));
+    assert!(cue_work(&mut s, &temp.0));
+    assert_eq!(s.stage.threads[0].cues, [cue]);
+    assert!(s.stage.jobs.is_empty() && !s.notice.is_empty());
     s.now_ms += 3600000;
     assert!(run_cues(&mut s, dir, 1));
     assert_eq!(s.stage.jobs.len(), 1);
+    assert_eq!(s.stage.jobs[0].mode, Mode::Ask);
     assert!(s.stage.jobs[0].prompt.ends_with("Check\n/a b"));
     s.stage.jobs.clear();
     s.stage.threads = load(dir);

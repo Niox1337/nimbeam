@@ -107,10 +107,7 @@ pub(super) fn setup(s: &State, t: &Thread) -> Setup {
 
 fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) -> Setup {
     let project = s.settings.project(folder);
-    let mode = project
-        .and_then(|p| p.mode)
-        .unwrap_or(s.settings.prefs.mode)
-        .allowed(false);
+    let mode = s.settings.mode_for(folder).allowed(false);
     let mut setup = Setup {
         folder: folder.into(),
         mode: permission(mode),

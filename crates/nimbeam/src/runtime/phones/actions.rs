@@ -483,9 +483,10 @@ impl PhoneWork {
                     return Err(refused(READ));
                 }
                 let id = next(s)?;
+                let mode = s.stage.threads[i].mode.allowed(false);
                 let fork = s
                     .stage
-                    .fork(i, None, id)
+                    .fork(i, None, id, mode)
                     .filter(|t| !t.entries.is_empty())
                     .ok_or_else(|| refused(mark!("Wait for a finished reply.")))?;
                 s.stage.restore(fork);

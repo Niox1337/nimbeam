@@ -470,8 +470,13 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         s.send(Msg::Preference(Preference::KeepAwake))
     }
     group(ui, look, t!("Permissions"));
-    let mode = mode_label(current_mode(s, true));
-    setting_value_row(ui, s, look, Setting::Mode, mode);
+    let mode = current_mode(s, true);
+    let r = setting_value_row(ui, s, look, Setting::Mode, mode_label(mode));
+    if mode == nimbeam_core::Mode::Ask && s.page.menu.is_none() {
+        let hint =
+            t!("For agents like Antigravity, Ask means Auto-edit. You review command requests.");
+        hint_label(ui, look, &r, hint, "");
+    }
     setting_switch(ui, s, look, t!("Allow Bypass mode"), p.allow_bypass, || {
         if p.allow_bypass {
             Preference::DisableBypass

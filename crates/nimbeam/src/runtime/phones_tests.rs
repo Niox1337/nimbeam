@@ -162,8 +162,20 @@ fn an_answer_from_a_phone_reaches_only_the_request_it_was_given_to() {
 #[test]
 fn a_phone_cannot_enable_bypass_or_start_outside_the_offer() {
     let mut d = Desk::new();
-    d.s.stage.allow_bypass = true;
-    let mut setup = d.offer.projects[0].setup.clone();
+    crate::allow_bypass(&mut d.s, true);
+    d.s.settings.prefs.mode = nimbeam_core::Mode::Bypass;
+    let defaults = |s: &State| {
+        phones::offer::defaults(s, &s.setup.folder, Some(s.setup.lead()), &d.offer.agents)
+    };
+    assert_eq!(defaults(&d.s).mode, Mode::Ask);
+    d.s.settings.prefs.mode = nimbeam_core::Mode::Auto;
+    d.s.settings.set_project(nimbeam_core::Project {
+        folder: d.s.setup.folder.clone(),
+        mode: Some(nimbeam_core::Mode::Bypass),
+        ..Default::default()
+    });
+    let mut setup = defaults(&d.s);
+    assert_eq!(setup.mode, Mode::Ask);
     let start = |setup| Action::Start {
         text: "Run".into(),
         files: vec![],
@@ -193,13 +205,32 @@ fn a_phone_cannot_enable_bypass_or_start_outside_the_offer() {
     // The next prompt from the computer runs with the access that the phone has chosen.
     d.s.stage.threads[0].mode = nimbeam_core::Mode::Bypass;
     d.s.setup.mode = nimbeam_core::Mode::Bypass;
-    let setup = d.offer.projects[0].setup.clone();
+    let mut setup = d.offer.projects[0].setup.clone();
+    setup.mode = Mode::Bypass;
+    assert!(matches!(
+        d.act(
+            "7",
+            Action::Choose {
+                thread: 7,
+                setup: setup.clone()
+            }
+        ),
+        Outcome::Refused(_)
+    ));
+    setup.mode = Mode::Ask;
     assert_eq!(
         d.act("5", Action::Choose { thread: 7, setup }),
         Outcome::Done
     );
     assert_eq!(d.s.setup.mode, nimbeam_core::Mode::Ask);
     d.s.stage.threads[0].mode = nimbeam_core::Mode::Bypass;
+    let Outcome::Opened(id) = d.act("6", Action::Fork { thread: 7 }) else {
+        panic!()
+    };
+    assert_eq!(
+        d.s.stage.threads[d.s.stage.find(id).unwrap()].mode,
+        nimbeam_core::Mode::Ask
+    );
     let send = Action::Send {
         thread: 7,
         text: "Run".into(),

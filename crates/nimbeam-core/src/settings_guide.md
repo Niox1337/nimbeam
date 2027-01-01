@@ -16,8 +16,8 @@ modules: sidebar rows only, all on by default. Set projects, workflows, routines
 text_size: conversation text, 12 to 18
 split_diff: changes side by side
 folder: folder of new threads, empty for the last one
-mode: permissions of new threads: readonly, ask, auto
-allow_bypass: offer Bypass, only the user can turn it on
+mode: permissions for new threads. Choose readonly, ask or auto. Only the user can choose bypass in Settings
+allow_bypass: only the user can turn it on. Turning it off resets bypass to ask in the defaults and projects
 computer: agents may operate apps the user allows, only the user can turn it on
 computer_browsers: they may also click and type in browsers, only the user can turn it on
 send_with_cmd: Command Return sends, Return starts a new line
@@ -69,7 +69,7 @@ start: command lines run in order on success
 instructions: what agents are told here
 commands: name and command for the play button
 setup: command line for each new copy of the repository, NIMBEAM_ORIGIN is the original folder
-agent, account, mode: for new threads. No other account is used instead
+agent, account, mode: for new threads. No other account is used instead. Only the user can set mode to bypass
 # templates
 Saved prompts: name (typed after a slash), text ({input} marks the caret).
 # servers

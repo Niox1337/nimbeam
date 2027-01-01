@@ -243,12 +243,14 @@ fn a_fork_continues_a_copy_of_the_session_and_never_the_original() -> serde_json
         t.push(EntryKind::Score, agent, "Workflow");
         t.score.push(Part {
             session: "original".into(),
+            mode: Some(Mode::Bypass),
             ..Default::default()
         });
         g.restore(t);
         for id in [8, 9] {
-            let copy = g.fork(0, None, id).expect("a fork");
+            let copy = g.fork(0, None, id, setup.mode).expect("a fork");
             assert!(copy.score[0].session.is_empty());
+            assert_eq!(copy.run_mode(), Mode::ReadOnly);
             g.restore(serde_json::from_slice(&serde_json::to_vec(&copy)?)?);
             g.threads.sort_by_key(|t| t.id)
         }

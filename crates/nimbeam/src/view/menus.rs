@@ -133,7 +133,7 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
         return;
     }
     menu_at(ui, s, look, r.rect(), 180., |ui| {
-        for choice in offered_modes(s, false) {
+        for choice in offered_modes(s) {
             let (name, note) = (mode_name(choice, agent), mode_note(choice, agent));
             let (icon, tone) = mode_symbol(choice);
             let chosen = choice == mode;

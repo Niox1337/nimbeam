@@ -264,6 +264,29 @@ fn settings_sections_shots() {
 }
 
 #[test]
+fn default_bypass_shots() {
+    for (tag, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        let mut s = settings_sample(Section::Threads, theme);
+        s.still = true;
+        allow_bypass(&mut s, true);
+        s.update(Msg::Preference(Preference::Menu(Setting::Mode)));
+        let mut h = window_of(s, 1080., 720.);
+        h.click(cpui_test::Role::Button, "Bypass");
+        h.app
+            .s
+            .update(Msg::Preference(Preference::Menu(Setting::Mode)));
+        h.leave();
+        h.settle();
+        shot(&mut h, &format!("default-bypass-{tag}"));
+        h.app.s.update(Msg::New);
+        h.settle();
+        assert_eq!(h.app.s.setup.mode, nimbeam_core::Mode::Bypass);
+        h.get(cpui_test::Role::Button, "Bypass");
+        shot(&mut h, &format!("default-bypass-thread-{tag}"));
+    }
+}
+
+#[test]
 fn settings_overlays_shots() {
     for (tag, theme, w, h) in sizes_and_themes() {
         let mut s = settings_sample(Section::Threads, theme);

@@ -229,7 +229,12 @@ fn a_read_only_project_limits_the_mode_until_the_user_changes_it_there() {
     let mut s = sample();
     s.installed = vec![Agent::Claude, Agent::Codex];
     s.settings.agents.clone_from(&s.installed);
-    s.update(Msg::New);
+    allow_bypass(&mut s, true);
+    let mut work = project("/work", "");
+    work.mode = Some(Mode::Bypass);
+    s.settings.set_project(work);
+    s.update(Msg::Timeline(TimelineMsg::Start("/work".into())));
+    assert_eq!(s.setup.mode, Mode::Bypass);
     let mut careful = project("/careful", "");
     careful.mode = Some(Mode::ReadOnly);
     s.settings.set_project(careful);
@@ -246,6 +251,8 @@ fn a_read_only_project_limits_the_mode_until_the_user_changes_it_there() {
     s.offer();
     assert_eq!(s.setup.mode, Mode::Ask);
     s.choose_draft("/other");
+    assert_eq!(s.setup.mode, Mode::Ask);
+    s.choose_draft("/work");
     assert_eq!(s.setup.mode, Mode::Ask);
     s.choose_draft("/careful");
     assert_eq!(s.setup.mode, Mode::ReadOnly);

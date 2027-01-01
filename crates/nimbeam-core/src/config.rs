@@ -70,14 +70,13 @@ fn contains_word(value: &Value, words: &[&str]) -> bool {
 }
 
 fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Value {
+    const MODES: [Mode; 4] = [Mode::ReadOnly, Mode::Ask, Mode::Auto, Mode::Bypass];
     match (section, name) {
         ("prefs", "theme") => {
             return variant(value, &[Theme::System, Theme::Light, Theme::Dark], writing);
         }
         ("prefs", "orchestra") => return variant(value, &Policy::ALL, writing),
-        ("prefs", "mode") => {
-            return variant(value, &[Mode::ReadOnly, Mode::Ask, Mode::Auto], writing);
-        }
+        ("prefs", "mode") => return variant(value, &MODES, writing),
         ("prefs", "proxy") => {
             let text = value.as_str().unwrap_or_default().trim();
             return if text.is_empty() {
@@ -135,9 +134,8 @@ fn config_value(section: &str, name: &str, value: &Value, writing: bool) -> Valu
                     }
                     let mut next = row.clone();
                     if name == "projects" {
-                        let modes = [Mode::ReadOnly, Mode::Ask, Mode::Auto];
                         next["agent"] = agent_name(&row["agent"], writing);
-                        next["mode"] = variant(&row["mode"], &modes, writing);
+                        next["mode"] = variant(&row["mode"], &MODES, writing);
                     }
                     if let Some(steps) = next.get_mut("steps").and_then(Value::as_array_mut) {
                         for step in steps.iter_mut().filter(|step| step.is_object()) {
@@ -255,7 +253,8 @@ fn overlay<T: Default + Serialize + DeserializeOwned>(
 
 pub(crate) fn read_config(raw: &Value, notice: &mut String) -> serde_json::Result<Settings> {
     let mut invalid = Vec::new();
-    let settings = overlay::<Settings>(raw, "", &mut invalid)?;
+    let mut settings = overlay::<Settings>(raw, "", &mut invalid)?;
+    settings.restrict_modes();
     if !invalid.is_empty() {
         let names = invalid.join(", ");
         let text = if invalid.len() == 1 {
@@ -266,6 +265,17 @@ pub(crate) fn read_config(raw: &Value, notice: &mut String) -> serde_json::Resul
         *notice = format!("config.json: {text}");
     }
     Ok(settings)
+}
+
+impl Settings {
+    pub fn restrict_modes(&mut self) {
+        if !self.prefs.allow_bypass {
+            self.prefs.mode = self.prefs.mode.allowed(false);
+            for project in &mut self.projects {
+                project.mode = project.mode.map(|mode| mode.allowed(false))
+            }
+        }
+    }
 }
 
 fn extras(out: &mut Map<String, Value>, known: &Value, base: &Value, raw: &Value, section: &str) {
@@ -426,6 +436,22 @@ pub(crate) fn merge_config(
                 remote
             };
             let mut field = config_value(section, name, chosen, true);
+            // An ignored Bypass in the file must not return when the switch is enabled.
+            if kept
+                && section == "prefs"
+                && name == "mode"
+                && disk["allow_bypass"] != true
+                && field == "bypass"
+            {
+                field = "ask".into()
+            }
+            if kept && name == "projects" && disk["prefs"]["allow_bypass"] != true {
+                for project in field.as_array_mut().into_iter().flatten() {
+                    if project["mode"] == "bypass" {
+                        project["mode"] = "ask".into()
+                    }
+                }
+            }
             if kept && field.is_null() {
                 field = previous.clone();
             }

@@ -453,7 +453,6 @@ impl State {
     pub fn defaults(&mut self) {
         self.project.chosen = false;
         self.project.mode_chosen = false;
-        self.setup.mode = self.settings.prefs.mode.allowed(false);
         self.setup.folder = self.page.launch.take().unwrap_or_else(|| self.new_folder())
     }
     pub fn new_folder(&self) -> String {
@@ -515,12 +514,11 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::LastFolder => s.default_folder(String::new()),
         Preference::Mode(mode) => {
-            if !offered_modes(s, true).contains(&mode) {
+            if !offered_modes(s).contains(&mode) {
                 return;
             }
             s.settings.prefs.mode = mode;
             if s.current.is_none() {
-                s.setup.mode = mode;
                 s.project.mode_chosen = false;
                 s.composer.drafts.dirty = true;
                 s.switch_defaults(None)

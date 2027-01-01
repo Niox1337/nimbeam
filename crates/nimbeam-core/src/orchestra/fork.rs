@@ -77,7 +77,7 @@ impl Thread {
 
 impl Stage {
     /// Copies a thread up to `end`, or all of it. A running thread is copied up to its last finished reply.
-    pub fn fork(&self, i: usize, end: Option<usize>, id: u64) -> Option<Thread> {
+    pub fn fork(&self, i: usize, end: Option<usize>, id: u64, mode: Mode) -> Option<Thread> {
         let t = self.threads.get(i).filter(|t| t.away.is_none())?;
         let busy = self.busy(t.id);
         let all = t.entries.len();
@@ -98,6 +98,12 @@ impl Stage {
             end = all
         }
         let mut next = t.branch(id, self.fork_title(&t.title), t.setup(), end);
+        next.mode = mode.allowed(self.allow_bypass);
+        for part in &mut next.score {
+            if part.mode == Some(Mode::Bypass) {
+                part.mode = None
+            }
+        }
         next.origin = Some(t.id);
         if whole {
             let session = t.session(t.conductor, t.account);

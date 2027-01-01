@@ -6,18 +6,26 @@ fn a_fork_from_a_prompt_gets_only_the_earlier_conversation_and_no_session() {
     s.now_ms = 7;
     s.installed = vec![Agent::Claude];
     s.settings.agents = s.installed.clone();
+    allow_bypass(&mut s, true);
+    s.settings.set_project(Project {
+        folder: s.setup.folder.clone(),
+        mode: Some(Mode::Bypass),
+        ..Default::default()
+    });
     let t = &mut s.stage.threads[0];
     t.remember(Agent::Claude, "old", 0);
     t.push(EntryKind::Prompt, Agent::Claude, "one\ntwo");
     t.push(EntryKind::Reply, Agent::Claude, "later");
     s.update(Msg::Fork(7, Some(1)));
     assert!(s.current == Some(8) && s.stage.jobs.is_empty());
+    assert_eq!(s.setup.mode, Mode::Bypass);
     assert_eq!(s.composer.text(), "one\ntwo");
     s.update(Msg::Send);
     let t = &s.stage.threads[1];
     assert_eq!(t.entries.len(), 3);
     assert_eq!(t.session(Agent::Claude, 0), "old");
     let job = &s.stage.jobs[0];
+    assert_eq!(job.mode, Mode::Bypass);
     assert!(
         job.session.is_empty()
             && job.prompt.contains(TEXT)

@@ -47,7 +47,12 @@ pub fn fork_apart(s: &mut State, id: u64) {
     let Some(new) = s.next_thread_id() else {
         return;
     };
-    let Some(mut next) = s.stage.fork(i, None, new).filter(|t| !t.entries.is_empty()) else {
+    let mode = s.settings.mode_for(s.stage.threads[i].home());
+    let Some(mut next) = s
+        .stage
+        .fork(i, None, new, mode)
+        .filter(|t| !t.entries.is_empty())
+    else {
         s.notice = t!("There is no finished reply to fork from yet.").into();
         return;
     };
@@ -57,8 +62,7 @@ pub fn fork_apart(s: &mut State, id: u64) {
     s.git.pending = Some(GitWork::Fork(copy_name(&next.title)));
     s.git.fork = Some((Box::new(next), s.current))
 }
-pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
-    let Some(i) = s.stage.find(id) else { return };
+pub fn fork_thread(s: &mut State, i: usize, entry: Option<usize>, mode: Mode) {
     let t = &s.stage.threads[i];
     let mut end = None;
     let mut prompt = None;
@@ -73,7 +77,7 @@ pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
         }
     }
     if end == Some(0) {
-        let setup = t.setup();
+        let setup = Setup { mode, ..t.setup() };
         if s.has_draft(&setup.folder) {
             s.notice = t!("The new thread in this folder already has a prompt.").into();
             return;
@@ -85,7 +89,11 @@ pub fn fork_thread(s: &mut State, id: u64, entry: Option<usize>) {
         let Some(new) = s.next_thread_id() else {
             return;
         };
-        let Some(next) = s.stage.fork(i, end, new).filter(|t| !t.entries.is_empty()) else {
+        let Some(next) = s
+            .stage
+            .fork(i, end, new, mode)
+            .filter(|t| !t.entries.is_empty())
+        else {
             s.notice = t!("There is no finished reply to fork from yet.").into();
             return;
         };

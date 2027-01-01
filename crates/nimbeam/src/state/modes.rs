@@ -8,16 +8,16 @@ pub enum ModeMsg {
     Next,
     Choose(Mode),
 }
-pub fn offered_modes(s: &State, defaults: bool) -> Vec<Mode> {
+pub fn offered_modes(s: &State) -> Vec<Mode> {
     let mut modes = vec![Mode::ReadOnly, Mode::Ask, Mode::Auto];
-    if !defaults && s.stage.allow_bypass {
+    if s.stage.allow_bypass {
         modes.push(Mode::Bypass)
     }
     modes
 }
 pub fn current_mode(s: &State, defaults: bool) -> Mode {
     if defaults {
-        return s.settings.prefs.mode.allowed(false);
+        return s.settings.prefs.mode.allowed(s.stage.allow_bypass);
     }
     s.setup.mode.allowed(s.stage.allow_bypass)
 }
@@ -38,7 +38,7 @@ pub fn update_mode(s: &mut State, action: ModeMsg) {
             _ => Mode::ReadOnly,
         },
         ModeMsg::Choose(pick) => {
-            if !offered_modes(s, false).contains(&pick) {
+            if !offered_modes(s).contains(&pick) {
                 return;
             }
             pick
@@ -59,6 +59,7 @@ pub fn update_mode(s: &mut State, action: ModeMsg) {
 }
 pub fn allow_bypass(s: &mut State, on: bool) {
     s.settings.prefs.allow_bypass = on;
+    s.settings.restrict_modes();
     s.stage.allow_bypass = on;
     let bypassed = |t: &nimbeam_core::Thread| t.mode == Mode::Bypass && s.stage.busy(t.id);
     if !on && s.stage.threads.iter().any(bypassed) {

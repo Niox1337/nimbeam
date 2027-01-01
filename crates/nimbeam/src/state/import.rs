@@ -187,10 +187,7 @@ fn add_conversation(s: &mut State, dir: &str, read: Result<(Thread, bool), Strin
         id += 1
     }
     t.id = id;
-    let own = s.settings.project(&t.folder).and_then(|p| p.mode);
-    t.mode = own
-        .unwrap_or(s.settings.prefs.mode)
-        .allowed(s.stage.allow_bypass);
+    t.mode = s.settings.mode_for(&t.folder);
     s.stage.restore(t);
     s.stage.saves.push(id);
     s.update(Msg::Open(id));

@@ -316,7 +316,12 @@ impl State {
                 self.offer();
                 self.focus(Focus::Composer)
             }
-            Fork(id, entry) => fork_thread(self, id, entry),
+            Fork(id, entry) => {
+                if let Some(i) = self.stage.find(id) {
+                    let mode = self.settings.mode_for(self.stage.threads[i].home());
+                    fork_thread(self, i, entry, mode)
+                }
+            }
             ForkApart(id) => fork_apart(self, id),
             Rewind(a) => update_rewind(self, a),
             HoldTimeline(hold) => self.held = hold.then(|| hold_timeline(self)),

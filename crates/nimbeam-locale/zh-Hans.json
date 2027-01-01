@@ -1627,6 +1627,7 @@
     "Move {name}": "移动 {name}",
     "Next tab": "下一个标签页",
     "Not saved. This item is already on the roadmap.": "未保存。路线图中已有此项。",
+    "Only the user can set {path} to Bypass": "只有用户可以将 {path} 设为“跳过权限”",
     "Previous tab": "上一个标签页",
     "Projects": "项目",
     "Remove project": "移除项目",
@@ -1646,6 +1647,8 @@
     "Remove start command {n}": "移除启动命令 {n}",
     "Roadmap of {name}": "{name} 的路线图",
     "Start command {n}": "启动命令 {n}",
-    "Already on the roadmap: {items}": "路线图里已有：{items}"
+    "Already on the roadmap: {items}": "路线图里已有：{items}",
+    "Only visible projects can be edited": "只能编辑没有移除的项目",
+    "For agents like Antigravity, Ask means Auto-edit. You review command requests.": "对 Antigravity 这类智能体，“询问”就是“自动编辑”，命令仍由你批准。"
   }
 }
