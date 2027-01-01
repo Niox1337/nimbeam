@@ -93,6 +93,8 @@ pub struct Job {
     pub compact: bool,
     /// The run only writes a title and leaves no session where the agent allows that.
     pub(crate) titling: bool,
+    /// The run sends no prompt and only reads which models the agent offers.
+    pub(crate) listing: bool,
     pub from_cue: bool,
     /// The request with the full catch-up for a session that cannot resume.
     pub fresh_prompt: String,
@@ -156,6 +158,7 @@ impl Default for Job {
             compact: Default::default(),
             from_cue: Default::default(),
             titling: Default::default(),
+            listing: Default::default(),
             fresh_prompt: Default::default(),
             loading: Default::default(),
             after_sign_in: Default::default(),

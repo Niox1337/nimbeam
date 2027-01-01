@@ -1,13 +1,14 @@
 use crate::*;
 use nimbeam_core::{
-    Aspect, Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Purpose, SetupRun,
-    Wake, ask_signed, conduct, configure_proxy, finish_saves, hang_up_all, installed, list_models,
-    on_saved, open_sign_in, poll_login, quit, remove_unused, sign_out, timeline_dir, use_key_agent,
-    with_path,
+    Agent, Aspect, Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Purpose,
+    SetupRun, Wake, ask_signed, conduct, configure_proxy, finish_saves, hang_up_all, installed,
+    list_models, no_models, on_saved, open_sign_in, poll_login, quit, remove_unused, sign_out,
+    timeline_dir, use_key_agent, with_path,
 };
 use nimbeam_locale::t;
 use std::{
     mem::take,
+    ops::ControlFlow,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -90,7 +91,7 @@ pub struct Work {
     /// The setups of the copies in which steps of a workflow run.
     step_setups: Vec<((u64, usize), SetupRun)>,
     login: Option<Login>,
-    models: Option<(ModelSearch, Models)>,
+    models: Option<ModelSearch>,
     /// The new rankings and how many of their boards have ended.
     ranks: Option<(Worker<nimbeam_core::Rankings>, Arc<AtomicUsize>)>,
     listing: (Sender<Listing>, Receiver<Listing>),
@@ -227,8 +228,6 @@ impl Work {
         shortcut_notice(s);
         set_up_computer(s, &mut self.computer, &self.notify);
         self.agents(s, now);
-        self.search_models(s, now);
-        self.rankings(s);
         self.files(s);
         if self.phones.login != self.path {
             self.phones.login.clone_from(&self.path)
@@ -236,6 +235,8 @@ impl Work {
         let told = self.phones.tick(s, &self.dir, now, &self.notify);
         let told = earlier(told, self.remotes.tick(s, now, &self.notify));
         poll_keys(s, &mut self.keys, &self.notify);
+        self.search_models(s, now);
+        self.rankings(s);
         let mut due = earlier(self.play(s, now), told);
         s.meters.shown = window_visible();
         let path = self.path.clone();
@@ -635,13 +636,13 @@ impl Work {
             return;
         }
         let mut done = None;
-        if let Some((search, mut list)) = self.models.take() {
-            match search.poll(now, &mut list) {
-                Some(search) => {
-                    self.models = Some((search, list));
+        if let Some(search) = self.models.take() {
+            match search.poll(now, &self.wake) {
+                ControlFlow::Continue(search) => {
+                    self.models = Some(search);
                     return;
                 }
-                None => done = Some(list),
+                ControlFlow::Break(found) => done = Some(found),
             }
         }
         if ask {
@@ -650,17 +651,29 @@ impl Work {
         }
         let mut next = find_models(s, done);
         while let Some(agent) = next {
-            let list = Models {
-                agent,
-                ..Models::default()
-            };
+            let key = &mut s.stage.usage.deepseek;
+            let asked = key.wanted;
+            if agent == Agent::DeepSeek && !key.available() {
+                s.models.searching = false;
+                s.models.wanted = Some(agent);
+                if !asked {
+                    self.wake.request()
+                }
+                break;
+            }
             let path = self.path.as_deref();
-            match with_path(path, || list_models(agent, now)) {
-                Some(search) => {
-                    self.models = Some((search, list));
+            match with_path(path, || list_models(agent, &mut s.stage, now, &self.wake)) {
+                Ok(search) => {
+                    self.models = Some(search);
                     break;
                 }
-                None => next = find_models(s, Some(list)),
+                Err(_) => {
+                    let none = Models {
+                        agent,
+                        ..Models::default()
+                    };
+                    next = find_models(s, Some((none, no_models(agent))))
+                }
             }
         }
     }

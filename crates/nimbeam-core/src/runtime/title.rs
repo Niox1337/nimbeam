@@ -10,7 +10,7 @@ const TITLE_NS: u64 = 60_000_000_000;
 pub(crate) const PLAIN: &str = "You write only what is asked for.";
 
 /// A short run of the agent of a thread beside its conversation.
-pub(super) struct Aside {
+pub(crate) struct Aside {
     stage: Stage,
     player: Player,
     pub until: u64,
@@ -95,14 +95,51 @@ impl Aside {
             titling: true,
             ..Default::default()
         };
+        Self::play(job, t.setup(), g, until, wake).ok()
+    }
+
+    /// Starts the agent in an empty folder and only asks for its models.
+    pub fn list_models(
+        g: &mut Stage,
+        agent: Agent,
+        until: u64,
+        wake: &Wake,
+    ) -> std::io::Result<Self> {
+        let folder = std::path::absolute(data_dir())?.join("runs/models");
+        std::fs::create_dir_all(&folder)?;
+        let job = Job {
+            seat: Seat {
+                agent,
+                ..Default::default()
+            },
+            folder: folder.to_string_lossy().into_owned(),
+            mode: Mode::Ask,
+            listing: true,
+            ..Default::default()
+        };
+        Self::play(job, Setup::default(), g, until, wake)
+    }
+
+    fn play(
+        job: Job,
+        setup: Setup,
+        g: &mut Stage,
+        until: u64,
+        wake: &Wake,
+    ) -> std::io::Result<Self> {
         let mut stage = Stage::default();
-        stage.threads.push(Thread::new(t.id, "", t.setup()));
-        let player = start(job, &g.usage.deepseek, &mut g.resting, wake).ok()?;
-        Some(Self {
+        stage.threads.push(Thread::new(job.seat.thread, "", setup));
+        let player = start(job, &g.usage.deepseek, &mut g.resting, wake)?;
+        Ok(Self {
             stage,
             player,
             until,
         })
+    }
+
+    /// The models that the agent has told about.
+    pub fn models(&mut self) -> Option<Models> {
+        self.stage.offers.pop()
     }
 
     pub fn over(&mut self, now_ns: u64, wake: &Wake) -> bool {

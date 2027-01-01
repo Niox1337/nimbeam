@@ -457,6 +457,17 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
                 list.default.clone_from(&job.acp.model.current);
                 list.level.clone_from(&job.acp.effort.current)
             }
+            if job.listing {
+                out.push(Event::Models(list));
+                let caps = &job.hello["agentCapabilities"]["sessionCapabilities"];
+                let session = format!(r#""sessionId":{}"#, encode(&job.session));
+                out.push(if caps.get("delete").is_some() {
+                    acp_call(8, "session/delete", &session)
+                } else {
+                    Event::Finished
+                });
+                return;
+            }
             if let Some(mode) = acp_mode(job) {
                 job.acp_request = 3;
                 let failed = matches!(mode, Event::Fault(_));
@@ -494,6 +505,7 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
             }
             out.push(Event::Finished)
         }
+        "8" => out.push(Event::Finished),
         _ => {}
     }
 }

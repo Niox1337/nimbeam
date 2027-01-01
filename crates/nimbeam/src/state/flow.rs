@@ -547,8 +547,8 @@ pub fn update_flow(s: &mut State, msg: FlowMsg) {
             }
             let agent = s.flow.step.as_ref().map(|step| step.agent);
             if menu == Some(FlowMenu::Model)
-                && let Some(agent @ (Agent::Codex | Agent::Antigravity)) = agent
-                && !s.models.listed.iter().any(|l| l.agent == agent)
+                && let Some(agent) = agent
+                && unlisted(s, agent)
             {
                 s.models.wanted = Some(agent)
             }

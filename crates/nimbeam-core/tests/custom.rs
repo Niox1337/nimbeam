@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use nimbeam_core::*;
-use std::{fs, os::unix::fs::PermissionsExt, thread, time::Duration};
+use std::{fs, ops::ControlFlow, os::unix::fs::PermissionsExt, thread, time::Duration};
 
 /// Speaks ACP when it gets the two arguments of its command line. Writes each request to a file.
 const PROGRAM: &str = r#"#!/bin/sh
@@ -9,8 +9,9 @@ cd "${0%/*}"
 while read -r line; do
   echo "$line" >>heard
   case $line in
-  *'"initialize"'*) echo '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}' ;;
-  *'"session/new"'*) echo '{"id":2,"result":{"sessionId":"own"}}' ;;
+  *'"initialize"'*) echo '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"delete":{}}}}}' ;;
+  *'"session/new"'*) echo '{"id":2,"result":{"sessionId":"own","models":{"currentModelId":"b","availableModels":[{"modelId":"a","name":"A"},{"modelId":"b","name":"B"}]}}}' ;;
+  *'"session/delete"'*) echo '{"id":8,"result":{}}' ;;
   *'"session/load"'*) echo '{"id":2,"result":{}}' ;;
   *'"session/prompt"'*)
     echo '{"id":"9","method":"session/request_permission","params":{"sessionId":"own","toolCall":{"toolCallId":"t","kind":"execute","title":"rm"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}' ;;
@@ -96,4 +97,18 @@ fn an_added_agent_runs_its_command_and_goes_on_in_its_own_session() {
         (count(r#""optionId":"no""#), count(r#""optionId":"yes""#)),
         (2, 0)
     );
+
+    fs::remove_file(format!("{dir}/heard")).unwrap();
+    let mut search = list_models(agent, &mut g, 1, &wake).unwrap();
+    let (list, fault) = loop {
+        match search.poll(1, &wake) {
+            ControlFlow::Continue(next) => search = next,
+            ControlFlow::Break(found) => break found,
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    let names: Vec<_> = list.names.iter().map(|m| &*m.id).collect();
+    assert_eq!((names, &*list.default, &*fault), (vec!["a", "b"], "b", ""));
+    let heard = fs::read_to_string(format!("{dir}/heard")).unwrap();
+    assert!(heard.contains("session/delete") && !heard.contains("session/prompt"));
 }

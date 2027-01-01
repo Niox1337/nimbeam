@@ -431,6 +431,12 @@ fn pi_reports_models_and_leaves_plan_costs_out() {
         ["minimal", "low", "medium", "high", "max"]
     );
     assert!(list.levels("q/c").is_empty());
+    let mut asked = job(Agent::Pi);
+    asked.listing = true;
+    let opening = (Agent::Pi.profile().opening)(asked.clone());
+    assert_eq!(opening, "{\"type\":\"get_available_models\"}\n");
+    let none = r#"{"type":"response","command":"get_available_models","success":false}"#;
+    assert_eq!(decode(&mut asked, none), [Event::Finished]);
     let stats = r#"{"type":"response","command":"get_session_stats","success":true,"data":{"tokens":{"total":9},"cost":0.5,"contextUsage":{"tokens":60,"contextWindow":200}}}"#;
     for (status, money) in [("", Some(500000)), ("subscription", None)] {
         decode(

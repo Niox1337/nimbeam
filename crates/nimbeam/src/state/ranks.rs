@@ -33,11 +33,9 @@ pub fn rank_models(s: &mut State) {
 
 /// Asks for the models that are not known yet and for new data when the kept one is old.
 pub fn open_ranks(s: &mut State) {
-    let listed = |agent| s.models.listed.iter().any(|l| l.agent == agent);
     let asking = s.stage.agents().into_iter();
     let here = |agent| s.finding || s.installed.contains(&agent);
-    let asking =
-        asking.filter(|&a| matches!(a, Agent::Codex | Agent::Antigravity) && here(a) && !listed(a));
+    let asking = asking.filter(|&a| here(a) && unlisted(s, a));
     s.ranks.asking = asking.collect();
     if s.models.wanted.is_none() {
         s.models.wanted = s.ranks.asking.pop()

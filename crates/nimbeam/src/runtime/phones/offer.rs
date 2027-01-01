@@ -198,12 +198,8 @@ impl Catalogue {
             .collect();
         members.sort_by_cached_key(|&m| std::cmp::Reverse(prompts_to(&s.stage.threads, m)));
         if !s.finding && !s.models.searching && s.models.wanted.is_none() {
-            use nimbeam_core::Agent::{Antigravity, Codex};
             s.models.wanted = members.iter().map(|m| m.agent).find(|a| {
-                matches!(a, Codex | Antigravity)
-                    && s.installed.contains(a)
-                    && !s.models.listed.iter().any(|l| l.agent == *a)
-                    && self.requested.insert(*a)
+                s.installed.contains(a) && crate::unlisted(s, *a) && self.requested.insert(*a)
             });
         }
         let agents: Vec<_> = members.iter().map(|&m| agent(s, m)).collect();

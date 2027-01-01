@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::{self, Read},
+    ops::ControlFlow,
     process::Stdio,
     sync::mpsc,
 };
@@ -39,12 +40,28 @@ pub(crate) const AGY_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
 /// One request for the models of an installed program.
 pub struct ModelSearch {
-    pub agent: Agent,
-    pub(crate) child: std::process::Child,
-    pub(crate) out: Vec<u8>,
-    pub(crate) until_ns: u64,
-    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    agent: Agent,
+    work: Work,
+}
+
+enum Work {
+    /// A command that prints the models.
+    Print(Box<Print>),
+    /// The agent itself, which tells its models when a session starts.
+    Run(Box<Aside>),
+}
+
+struct Print {
+    child: std::process::Child,
+    out: Vec<u8>,
+    until_ns: u64,
+    rx: mpsc::Receiver<Vec<u8>>,
     eof: bool,
+}
+
+/// Whether a command of the agent prints its models.
+pub fn prints_models(agent: Agent) -> bool {
+    matches!(agent, Agent::Codex | Agent::Antigravity)
 }
 
 pub(crate) fn named(id: &str, name: &str) -> ModelItem {
@@ -228,11 +245,21 @@ fn agy_models(text: &str) -> Models {
     list
 }
 
-pub fn list_models(agent: Agent, now_ns: u64) -> Option<ModelSearch> {
+pub fn list_models(
+    agent: Agent,
+    g: &mut Stage,
+    now_ns: u64,
+    wake: &Wake,
+) -> io::Result<ModelSearch> {
+    let until_ns = now_ns.saturating_add(ERRAND_NS);
     let args: &[&str] = match agent {
         Agent::Codex => &["debug", "models", "--bundled"],
         Agent::Antigravity => &["models"],
-        _ => return None,
+        _ => {
+            let run = Aside::list_models(g, agent, until_ns, wake)?;
+            let work = Work::Run(Box::new(run));
+            return Ok(ModelSearch { agent, work });
+        }
     };
     let home = home_dir().unwrap_or_else(|| "/".into());
     let mut cmd = command(
@@ -240,8 +267,7 @@ pub fn list_models(agent: Agent, now_ns: u64) -> Option<ModelSearch> {
         args.iter().copied().map(String::from).collect(),
         &home,
         false,
-    )
-    .ok()?;
+    )?;
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(
         &mut cmd,
@@ -251,43 +277,84 @@ pub fn list_models(agent: Agent, now_ns: u64) -> Option<ModelSearch> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
-        .spawn()
-        .ok()?;
+        .spawn()?;
     let (tx, rx) = mpsc::sync_channel(2);
-    let mut search = ModelSearch {
-        agent,
+    let mut print = Box::new(Print {
         child,
         out: Vec::new(),
-        until_ns: now_ns.saturating_add(ERRAND_NS),
+        until_ns,
         rx,
         eof: false,
-    };
-    let mut pipe = search.child.stdout.take()?;
-    std::thread::Builder::new()
-        .spawn(move || {
-            loop {
-                let mut bytes = vec![0; 65536];
-                let n = match pipe.read(&mut bytes) {
-                    Ok(n) => n,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                };
-                bytes.truncate(n);
-                if tx.send(bytes).is_err() || n == 0 {
-                    break;
-                }
+    });
+    let pipe = print.child.stdout.take();
+    let mut pipe = pipe.ok_or(io::ErrorKind::BrokenPipe)?;
+    std::thread::Builder::new().spawn(move || {
+        loop {
+            let mut bytes = vec![0; 65536];
+            let n = match pipe.read(&mut bytes) {
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            bytes.truncate(n);
+            if tx.send(bytes).is_err() || n == 0 {
+                break;
             }
-        })
-        .ok()?;
-    Some(search)
+        }
+    })?;
+    let work = Work::Print(print);
+    Ok(ModelSearch { agent, work })
 }
 
 impl ModelSearch {
-    pub fn poll(mut self, now_ns: u64, list: &mut Models) -> Option<Self> {
+    /// Goes on, or ends with the models and what the agent said when it failed.
+    pub fn poll(mut self, now_ns: u64, wake: &Wake) -> ControlFlow<(Models, String), Self> {
+        let agent = self.agent;
+        let none = Models {
+            agent,
+            ..Models::default()
+        };
+        match &mut self.work {
+            Work::Run(run) => {
+                if !run.over(now_ns, wake) {
+                    return ControlFlow::Continue(self);
+                }
+                ControlFlow::Break(match run.models() {
+                    Some(list) => (list, String::new()),
+                    None => (
+                        none,
+                        run.fault().map_or_else(|| no_models(agent), String::from),
+                    ),
+                })
+            }
+            Work::Print(print) => match print.poll(now_ns) {
+                Some(true) => {
+                    let text = std::str::from_utf8(&print.out).unwrap_or_default();
+                    let list = if agent == Agent::Codex {
+                        bundled_models(text)
+                    } else {
+                        agy_models(text)
+                    };
+                    ControlFlow::Break((list, String::new()))
+                }
+                Some(false) => ControlFlow::Break((none, no_models(agent))),
+                None => ControlFlow::Continue(self),
+            },
+        }
+    }
+}
+
+pub fn no_models(agent: Agent) -> String {
+    t!("Could not list models for {agent}.", agent = agent.label())
+}
+
+impl Print {
+    /// Whether the command has succeeded, once it has ended.
+    fn poll(&mut self, now_ns: u64) -> Option<bool> {
         let from = self.out.len();
         while now_ns < self.until_ns && self.out.len() < 16_777_216 {
             if self.out.len() - from >= TURN_BYTES as usize {
-                return Some(self);
+                return None;
             }
             if !self.eof {
                 match self.rx.try_recv() {
@@ -296,28 +363,20 @@ impl ModelSearch {
                         self.out.extend(chunk);
                         continue;
                     }
-                    Err(mpsc::TryRecvError::Empty) => return Some(self),
-                    Err(mpsc::TryRecvError::Disconnected) => return None,
+                    Err(mpsc::TryRecvError::Empty) => return None,
+                    Err(mpsc::TryRecvError::Disconnected) => return Some(false),
                 }
             }
-            let Some(exit) = self.child.try_wait().ok()? else {
-                return Some(self);
+            return match self.child.try_wait() {
+                Ok(exit) => exit.map(|exit| exit.success()),
+                Err(_) => Some(false),
             };
-            if exit.success() {
-                let text = std::str::from_utf8(&self.out).unwrap_or_default();
-                *list = if self.agent == Agent::Codex {
-                    bundled_models(text)
-                } else {
-                    agy_models(text)
-                };
-            }
-            return None;
         }
-        None
+        Some(false)
     }
 }
 
-impl Drop for ModelSearch {
+impl Drop for Print {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

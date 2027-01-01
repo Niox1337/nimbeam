@@ -36,7 +36,7 @@ fn pi_arguments(job: Job) -> Vec<String> {
     if !job.effort.is_empty() {
         args.extend(["--thinking".into(), job.effort])
     }
-    if job.compact {
+    if job.compact || job.listing {
         args.push("--no-mcp".into())
     } else if job.mode == Mode::ReadOnly {
         args.extend([
@@ -67,6 +67,9 @@ pub(crate) fn pi_extension() -> io::Result<String> {
 }
 
 fn pi_opening(job: Job) -> String {
+    if job.listing {
+        return "{\"type\":\"get_available_models\"}\n".into();
+    }
     let mut line = String::from("{\"type\":\"get_state\"}\n");
     if job.seat.part.is_none() && !job.compact {
         line.push_str("{\"type\":\"get_commands\"}\n{\"type\":\"get_available_models\"}\n")
@@ -187,6 +190,9 @@ fn pi_response(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
         let list = pi_models(&v["data"]["models"]);
         if !list.names.is_empty() {
             out.push(Event::Models(list))
+        }
+        if job.listing {
+            out.push(Event::Finished)
         }
         return;
     }

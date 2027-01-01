@@ -85,13 +85,19 @@ pub fn known_model<'a>(s: &'a State, agent: Agent, model: &str) -> Option<&'a Mo
     let mut names = lists.filter(|l| l.agent == agent).flat_map(|l| &l.names);
     names.find(|m| m.id == model)
 }
+fn offers_models(s: &State, agent: Agent) -> bool {
+    let mut lists = s.models.cached.iter().filter(|l| l.agent == agent);
+    lists.any(|l| !l.names.is_empty() || !l.efforts.is_empty())
+}
+/// Whether the agent has not been asked for its models yet.
+pub fn unlisted(s: &State, agent: Agent) -> bool {
+    !s.models.listed.iter().any(|l| l.agent == agent)
+        && (prints_models(agent) || !offers_models(s, agent))
+}
+/// Whether the agent has models to choose from, as far as it is known.
 pub fn has_models(s: &State) -> bool {
     let a = s.setup.conductor;
-    matches!(a, Agent::Claude | Agent::Codex | Agent::Antigravity)
-        || s.models
-            .cached
-            .iter()
-            .any(|l| l.agent == a && (!l.names.is_empty() || !l.efforts.is_empty()))
+    a == Agent::Claude || prints_models(a) || offers_models(s, a) || unlisted(s, a)
 }
 pub fn default_model(s: &mut State) {
     let choice = s.stage.default_choice(s.setup.conductor);
@@ -115,9 +121,7 @@ pub fn update_model(s: &mut State, msg: ModelMsg) {
             s.models.open = true;
             request_rankings(s);
             s.models.custom.clone_from(&s.setup.model);
-            if matches!(agent, Agent::Codex | Agent::Antigravity)
-                && !s.models.listed.iter().any(|l| l.agent == agent)
-            {
+            if unlisted(s, agent) {
                 s.models.wanted = Some(agent)
             }
             s.focus(Focus::Menu("name"));
@@ -175,6 +179,11 @@ pub fn keep_models(s: &mut State, dir: &str) {
             list.default.clone_from(&old.default);
             list.level.clone_from(&old.level)
         }
+        // A run of these agents only tells the default.
+        if let Some(old) = old.filter(|_| prints_models(list.agent) && list.names.is_empty()) {
+            list.names.clone_from(&old.names);
+            list.efforts.clone_from(&old.efforts)
+        }
         if cached.contains(&list) {
             continue;
         }
@@ -199,15 +208,33 @@ pub fn keep_models(s: &mut State, dir: &str) {
     }
     rank_models(s)
 }
-pub fn find_models(s: &mut State, result: Option<Models>) -> Option<Agent> {
-    if let Some(list) = result {
+/// Takes what an agent answered, with the reason when it told nothing. Returns whom to ask next.
+pub fn find_models(s: &mut State, result: Option<(Models, String)>) -> Option<Agent> {
+    if let Some((list, fault)) = result {
         let agent = list.agent;
         s.models.searching = false;
-        if list.names.is_empty() {
-            s.notice = t!("Could not list models for {agent}.", agent = agent.label())
-        } else {
-            s.models.listed.push(list);
+        let found = !list.names.is_empty() || !prints_models(agent) && !list.efforts.is_empty();
+        if !found && (s.models.open || s.flow.menu.is_some()) {
+            s.notice = if fault.is_empty() {
+                no_models(agent)
+            } else {
+                nimbeam_core::headline(&fault, 200)
+            }
+        }
+        if found && prints_models(agent) {
+            s.models.listed.push(list.clone());
+            s.stage.offers.push(list);
             rank_models(s)
+        } else if !prints_models(agent) && fault.is_empty() {
+            if !found {
+                s.models.listed.push(list.clone());
+                if s.models.open && s.setup.conductor == agent {
+                    s.models.open = false;
+                    s.focus(Focus::Composer)
+                }
+            }
+            s.stage.note_modes(&list);
+            s.stage.offers.push(list)
         }
         if s.models.wanted == Some(agent) {
             s.models.wanted = None
