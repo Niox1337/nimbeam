@@ -40,13 +40,19 @@ impl State {
             .map(|i| self.stage.threads[i].context(self.setup.lead()))
             .unwrap_or_default()
     }
-    /// The services, commands and setups of a conversation that still run, or of all.
+    /// The services, commands, programs in terminals and setups of a conversation that still run, or of all.
     pub fn running_programs(&self, thread: Option<u64>) -> usize {
         let services = self.services.iter().filter(|row| row.end.is_none());
         let copies = self.project.copies.iter().map(|c| c.thread);
         services
             .map(|row| row.thread)
             .chain(copies.filter(|&id| self.project.preparing(id)))
+            .chain(
+                self.shells
+                    .iter()
+                    .filter(|shell| shell.1)
+                    .map(|shell| shell.0),
+            )
             .filter(|&id| thread.is_none_or(|wanted| id == wanted))
             .count()
     }
@@ -59,14 +65,16 @@ impl State {
                 .chain(first)
                 .any(|c| !matches!(c.trigger, Trigger::Waiting | Trigger::Missed(_)))
     }
+    /// Whether something runs that ends when Nimbeam quits.
+    pub fn is_working(&self) -> bool {
+        !self.stage.live.is_empty()
+            || self.sides.keys().any(|&id| self.side_open(id))
+            || !self.stage.jobs.is_empty()
+            || !self.stage.preparations.is_empty()
+            || self.running_programs(None) > 0
+    }
     pub fn asks_to_quit(&self) -> bool {
-        self.settings.prefs.confirm_quit
-            && (!self.stage.live.is_empty()
-                || self.cue_waits()
-                || self.sides.keys().any(|&id| self.side_open(id))
-                || !self.stage.jobs.is_empty()
-                || !self.stage.preparations.is_empty()
-                || self.running_programs(None) > 0)
+        self.settings.prefs.confirm_quit && (self.is_working() || self.cue_waits())
     }
     pub fn can_compact(&self) -> bool {
         let Some(i) = self.at() else { return false };
