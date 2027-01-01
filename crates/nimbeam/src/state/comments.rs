@@ -1,6 +1,7 @@
 use crate::*;
 use nimbeam_core::LineKind;
 pub use nimbeam_core::{Comment, ReviewLine};
+use nimbeam_locale::t;
 use std::fmt::Write;
 pub struct NoteField {
     pub line: ReviewLine,
@@ -10,12 +11,25 @@ pub struct NoteField {
 pub enum ReviewMsg {
     Ask(usize),
     Restore,
-    Write { thread: u64, ix: usize, part: usize },
+    Write {
+        thread: u64,
+        ix: usize,
+        part: usize,
+    },
     Edit(String),
     Keep,
     Cancel,
     Remove(usize),
     Collect,
+    Change {
+        file: usize,
+        id: String,
+    },
+    Typed(String, String),
+    Save(String),
+    Discard(String),
+    /// Gives up the edit at this place in the list.
+    Forget(usize),
 }
 /// Stores the comment that is being written unless it is empty.
 pub fn keep_comment(s: &mut State) {
@@ -65,6 +79,7 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
                 path: s.listed_path(path),
                 number: source.number(),
                 removed: source.kind == LineKind::Removed,
+                context: source.kind == LineKind::Same,
                 text: text.into(),
             };
             keep_comment(s);
@@ -98,6 +113,82 @@ pub fn update_review(s: &mut State, action: ReviewMsg) {
                 .is_some_and(|c| c.line.thread == thread)
             {
                 s.history.comments.remove(k);
+                s.composer.drafts.dirty = true;
+            }
+        }
+        ReviewMsg::Change { file, id } => {
+            let change = s.review.report.changes.get(file);
+            let hunk = change.and_then(|c| Some((c, c.hunks.iter().position(|h| h.id == id)?)));
+            let Some((change, place)) = hunk.filter(|_| s.review.selected == Some(file)) else {
+                return;
+            };
+            if s.edit_at(&id).is_none() {
+                if !s.can_apply() {
+                    return;
+                }
+                let Some(edit) = change.edit(&change.hunks[place]) else {
+                    s.notice =
+                        t!("This file mixes two kinds of line ends and cannot be edited here.")
+                            .into();
+                    return;
+                };
+                let field = HunkField {
+                    thread,
+                    repo: s.review.repo.clone(),
+                    path: change.path.clone(),
+                    field: edit.text.clone(),
+                    saving: false,
+                    place: Some(place),
+                    edit,
+                    id: id.clone(),
+                };
+                s.review.edits.push(field)
+            }
+            s.layout_review();
+            s.show_edit(&id);
+            s.focus = Some(Focus::Change(id));
+            return;
+        }
+        ReviewMsg::Typed(id, text) => {
+            let Some(k) = s.edit_at(&id) else { return };
+            let e = &mut s.review.edits[k];
+            let rows = e.rows();
+            e.field = text;
+            s.composer.drafts.dirty = true;
+            if e.rows() != rows {
+                s.layout_review();
+                s.show_edit(&id)
+            }
+            return;
+        }
+        ReviewMsg::Save(id) => {
+            let Some(k) = s.edit_at(&id) else { return };
+            let e = &s.review.edits[k];
+            if !e.is_changed() {
+                s.remove_saved_edit(k);
+                s.focus = Some(Focus::Change(id))
+            } else if s.can_save_edit() {
+                s.review.pending = Some(Patch {
+                    text: e.edit.patch(&e.field),
+                    reverse: false,
+                    thread,
+                    repo: e.repo.clone(),
+                    edit: Some((id, e.field.clone())),
+                });
+                return;
+            } else {
+                return;
+            }
+        }
+        ReviewMsg::Discard(id) => {
+            let Some(k) = s.edit_at(&id) else { return };
+            s.review.edits.remove(k);
+            s.composer.drafts.dirty = true;
+            s.focus = Some(Focus::Change(id))
+        }
+        ReviewMsg::Forget(k) => {
+            if s.review.edits.get(k).is_some_and(|e| e.thread == thread) {
+                s.review.edits.remove(k);
                 s.composer.drafts.dirty = true;
             }
         }
@@ -187,6 +278,9 @@ pub fn relocate(comments: &mut [Comment], thread: u64, path: &str, grid: &DiffGr
     let mut moved = false;
     for c in comments {
         if c.line.thread != thread || c.line.path != path {
+            continue;
+        }
+        if c.line.context && !grid.lines.iter().any(|l| l.new == c.line.number) {
             continue;
         }
         let mut matches = grid.lines.iter().filter(|l| c.line.quote(l));

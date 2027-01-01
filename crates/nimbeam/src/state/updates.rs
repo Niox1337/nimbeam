@@ -55,6 +55,7 @@ impl State {
             && self.cue.limited.is_empty()
             && !self.file.open()
             && self.composer.text().is_empty()
+            && !self.has_edits()
     }
 }
 
@@ -74,7 +75,7 @@ pub fn update_release(s: &mut State, msg: UpdateMsg) {
         }
         UpdateMsg::Go if matches!(s.updates.step, UpdateStep::Ready(_)) => {
             s.updates.later = false;
-            if s.is_working() {
+            if s.is_working() || s.has_edits() {
                 preference(s, Preference::Ask(Confirmation::Update))
             } else {
                 restart(s)

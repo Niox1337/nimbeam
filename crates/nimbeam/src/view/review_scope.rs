@@ -2,7 +2,7 @@ use super::{
     common::*,
     feed::working,
     pull::pull_status,
-    theme::{Face, caption},
+    theme::{Face, caption, ink},
     widgets::*,
 };
 use crate::*;
@@ -357,7 +357,7 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                 ui.replace_text(&r, 0..s.review.message.len(), &text);
                 ui.focus(&r)
             }
-            let commit = ui
+            let (commit, area) = ui
                 .row()
                 .size(68, 28)
                 .center()
@@ -367,7 +367,7 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                         .hover(|h| h.bg(look.color(HOVER)))
                         .active(|a| a.bg(look.color(look.chosen())))
                 })
-                .children(|ui| {
+                .children_with_response(|ui| {
                     caption(
                         ui,
                         look,
@@ -391,6 +391,10 @@ pub fn commit_bar(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                         })
                     })
                 });
+            if s.unsaved_edits().next().is_some() {
+                let target = if ready { &commit } else { &area };
+                hint_label(ui, look, target, t!("Unsaved edits won't be committed"), "");
+            }
             if ready {
                 on(s, commit, || Msg::Git(GitMsg::Commit));
             }

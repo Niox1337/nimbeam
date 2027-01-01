@@ -1,8 +1,8 @@
 use crate::shots::{audit, sample, shot, window_of};
 use crate::*;
 use nimbeam_core::{
-    Check, CheckResult, DiffHit, EntryKind, GitReply, Pull, PullBranch, PullPhase, PullText,
-    Report, Scope, Theme, Worktree, read_diff, reader,
+    Check, CheckResult, DiffHit, EntryKind, GitReply, LineKind, Pull, PullBranch, PullPhase,
+    PullText, Report, Scope, Theme, Worktree, read_diff, reader,
 };
 use std::process::Command;
 
@@ -117,6 +117,7 @@ pub(super) fn review_sample() -> State {
                 path: "src/cache.rs".into(),
                 number: line.number(),
                 removed: false,
+                context: line.kind == LineKind::Same,
                 text: text.into(),
             },
             text: "Avoid cloning if the caller only borrows slices.".into(),
@@ -131,6 +132,7 @@ pub(super) fn review_sample() -> State {
                 path: "src/cache.rs".into(),
                 number: line.number(),
                 removed: false,
+                context: line.kind == LineKind::Same,
                 text: text.into(),
             },
             part: 0,
@@ -163,6 +165,30 @@ fn review_view_shots() {
         s.settings.prefs.theme = theme;
         s
     });
+}
+
+#[test]
+fn scrolling_keeps_the_edit_caret_and_undo_history() {
+    use cpui_test::Role::MultilineTextInput;
+    let mut s = review_sample();
+    let id = s.review.report.changes[0].hunks[0].id.clone();
+    update_review(&mut s, ReviewMsg::Change { file: 0, id });
+    let mut h = window_of(s, 760., 460.);
+    h.type_text("ab");
+    h.key(cpui::Key::Left);
+    h.app.s.review.reveal = Some(500.);
+    h.settle();
+    assert!(h.app.s.review.offset > 50. + h.app.s.review.grid.rows[0].height);
+    h.app.s.review.reveal = Some(0.);
+    h.settle();
+    h.type_text("x");
+    h.frame();
+    assert!(h.app.s.review.edits[0].field.starts_with("axb"));
+    h.click(MultilineTextInput, "Edit");
+    h.key(cpui::Key::Undo);
+    h.key(cpui::Key::Undo);
+    h.frame();
+    assert!(!h.app.s.review.edits[0].is_changed());
 }
 
 #[test]

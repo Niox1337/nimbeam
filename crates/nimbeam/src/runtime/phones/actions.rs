@@ -461,6 +461,7 @@ impl PhoneWork {
                 let i = s.stage.find(thread).ok_or(Outcome::Gone)?;
                 let writing = s.current == Some(thread) && s.composer.has_prompt();
                 if writing
+                    || s.has_thread_edits(thread)
                     || s.timeline.renaming == Some(thread)
                     || s.running_programs(Some(thread)) > 0
                     || s.stage.prompts.editing.contains_key(&thread)

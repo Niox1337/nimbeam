@@ -34,6 +34,7 @@ fn at_rest(s: &State, t: &Thread) -> bool {
         && s.stage.question(id).is_none()
         && !s.stage.saves.contains(&id)
         && !s.unsaved.contains(&id)
+        && !s.has_thread_edits(id)
         && s.git.thread != Some(id)
         && !s.history.active.contains_key(&id)
         && s.running_programs(Some(id)) == 0

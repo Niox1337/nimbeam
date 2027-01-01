@@ -272,11 +272,20 @@ pub fn git_update(s: &mut State, action: GitMsg) {
                 if !s.git_ready() {
                     return;
                 }
+                if s.review
+                    .edits
+                    .iter()
+                    .any(|e| e.thread == t.id && e.is_changed())
+                {
+                    s.notice = t!("Save or discard your edits before removing this copy.").into();
+                    return;
+                }
                 if s.settings.prefs.confirm_delete && !s.git.confirm {
                     s.git.confirm = true;
                     return;
                 }
                 s.git.confirm = false;
+                s.review.edits.retain(|e| e.thread != t.id);
                 s.git.pending = Some(GitWork::Remove(copy.clone()))
             }
         }
@@ -388,7 +397,16 @@ pub fn git_tick(
         return changed;
     }
     if let Some(p) = s.review.pending.take() {
-        if s.current == Some(p.thread) && s.can_apply() {
+        if s.current == Some(p.thread) && s.git_ready() && (p.edit.is_some() || !s.review.ignore) {
+            if let Some((id, _)) = &p.edit
+                && let Some(e) = s
+                    .review
+                    .edits
+                    .iter_mut()
+                    .find(|e| e.thread == p.thread && e.repo == p.repo && e.id == *id)
+            {
+                e.saving = true;
+            }
             s.git.thread = s.current;
             s.git.repo.clone_from(&p.repo);
             s.git.pending = Some(GitWork::Apply {
@@ -459,11 +477,45 @@ fn patched(s: &mut State, ok: bool) {
     let Some(p) = s.review.applying.take() else {
         return;
     };
-    if !ok {
-        s.notice = if p.reverse {
-            t!("Could not reject this change.")
+    if let Some((id, text)) = &p.edit {
+        let r = &mut s.review;
+        let at = r
+            .edits
+            .iter()
+            .position(|e| e.thread == p.thread && e.repo == p.repo && e.id == *id);
+        if let Some(k) = at {
+            r.edits[k].saving = false;
+            s.composer.drafts.dirty = true;
+        }
+        if ok {
+            if let Some(k) = at
+                && r.edits[k].edit.patch(text) == p.text
+            {
+                if r.edits[k].field != *text {
+                    r.edits[k].edit.saved(text);
+                    return;
+                }
+                let saved = s.remove_saved_edit(k);
+                s.review.edits.retain(|e| {
+                    e.thread != p.thread
+                        || e.repo != p.repo
+                        || e.path != saved.path
+                        || e.field != saved.field
+                        || !e.edit.same_place(&saved.edit)
+                });
+            }
+            let r = &mut s.review;
+            let open = r.selected.and_then(|k| r.report.changes.get(k));
+            r.saved = open.and_then(|c| c.hunks.iter().position(|h| h.id == *id));
+            s.layout_review()
         } else {
-            t!("Could not undo the rejection.")
+            s.notice = t!("Not saved because the file has changed. Your edit is kept.").into()
+        }
+    } else if !ok {
+        s.notice = if p.reverse {
+            t!("Could not reject this change because the file has changed.")
+        } else {
+            t!("Could not undo the rejection because the file has changed.")
         }
         .into()
     } else {
@@ -659,6 +711,7 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                     keep_comment(s);
                     s.setup.folder = copy.origin;
                     s.review = Review {
+                        edits: std::mem::take(&mut s.review.edits),
                         open: here,
                         wanted: here,
                         scanning: s.review.scanning,
@@ -671,11 +724,22 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
             }
         }
         GitReply::Failed(message) => {
-            if s.review.applying.is_some() {
-                patched(s, false)
-            }
             s.history.asking = false;
             s.history.cut = None;
+            let outdated = [
+                "patch failed",
+                "does not apply",
+                "does not exist",
+                "No such file",
+            ];
+            let outdated = message == t!("The file changed. Refresh Changes.")
+                || outdated.iter().any(|part| message.contains(part));
+            if s.review.applying.is_some() {
+                patched(s, false);
+                if outdated {
+                    return;
+                }
+            }
             s.notice = message
         }
     }

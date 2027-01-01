@@ -16,6 +16,8 @@ pub enum Focus {
     Composer,
     Account(Member),
     Question(String),
+    /// The edit of the change with this id.
+    Change(String),
     Menu(&'static str),
     Row(&'static str, usize),
 }

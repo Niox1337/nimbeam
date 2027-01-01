@@ -8,7 +8,10 @@ use super::{
     read_diff,
     search::PATCH_LIMIT,
 };
-use crate::remote::{Call, there};
+use crate::{
+    files::FILE_LIMIT,
+    remote::{Call, there},
+};
 use nimbeam_locale::t;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -121,6 +124,71 @@ pub fn load_change(folder: &str, c: &Comparison, file: &Change) -> Result<Change
     )?
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct ReviewFile {
+    pub change: Change,
+    pub lines: u64,
+    #[serde(default)]
+    pub old_lines: Option<u64>,
+    pub text: Option<String>,
+}
+
+/// Returns the right side only for an expansion of this exact patch.
+pub fn load_review(
+    folder: &str,
+    c: &Comparison,
+    file: &Change,
+    expand: &str,
+) -> Result<ReviewFile, GitError> {
+    there(
+        folder,
+        || Call::Review(c.clone(), file.summary(), expand.into()),
+        || {
+            let root = reader(folder)?.at(c.root.clone());
+            let mut change = root.load_change(c, file)?;
+            let mut lines = 0;
+            let mut text = None;
+            if change.has_context() {
+                let expanding = !expand.is_empty() && change.mark() == expand;
+                let working = !c.cached && c.target.is_empty() && !c.ignore;
+                let source = if expanding {
+                    Some(root.review_text(c, &change)?)
+                } else if working {
+                    root.review_text(c, &change).ok()
+                } else {
+                    None
+                };
+                if let Some(value) = source {
+                    if working {
+                        change.check_copies(&value);
+                    }
+                    lines = value.lines().count() as u64;
+                    text = expanding.then_some(value);
+                } else if change.runs.last().is_some_and(|run| {
+                    run.kind == super::LineKind::Same && run.text.lines().nth(2).is_some()
+                }) {
+                    lines = root.review_lines(c, &change).unwrap_or(0);
+                }
+            }
+            let old_lines = (c.ignore && lines > 0).then(|| {
+                root.run(
+                    &["grep", "-h", "-c", "-e", "^", &c.base, "--", &change.path],
+                    "",
+                )
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0)
+            });
+            Ok(ReviewFile {
+                change,
+                lines,
+                old_lines,
+                text,
+            })
+        },
+    )?
+}
+
 /// Loads all files at once and without their lines. A file that is no longer changed is left out.
 pub fn load_marks(folder: &str, c: &Comparison, files: &[Change]) -> Result<Vec<Change>, GitError> {
     there(
@@ -131,6 +199,63 @@ pub fn load_marks(folder: &str, c: &Comparison, files: &[Change]) -> Result<Vec<
 }
 
 impl Repository {
+    fn review_lines(&self, c: &Comparison, file: &Change) -> Option<u64> {
+        let size = if c.cached || !c.target.is_empty() {
+            self.run(&["cat-file", "-s", &file.right_blob], "")
+                .ok()?
+                .parse()
+                .ok()?
+        } else {
+            Path::new(&c.root)
+                .join(&file.path)
+                .symlink_metadata()
+                .ok()?
+                .len()
+        };
+        if size > FILE_LIMIT {
+            return None;
+        }
+        let mut args = vec!["grep", "-h", "-c", "-e", "^"];
+        if c.cached {
+            args.push("--cached");
+        } else if !c.target.is_empty() {
+            args.push(&c.target);
+        } else if file.replaced {
+            args.push("--untracked");
+        }
+        args.extend(["--", &file.path]);
+        self.run(&args, "").ok()?.parse().ok()
+    }
+
+    fn review_text(&self, c: &Comparison, file: &Change) -> Result<String, GitError> {
+        let changed = || GitError::new(t!("The file changed. Refresh Changes."));
+        let large = || GitError::new(t!("File larger than 2 MB"));
+        let bytes = if c.cached || !c.target.is_empty() {
+            let blob = self.output(
+                &["cat-file", "blob", &file.right_blob],
+                "",
+                false,
+                Some(FILE_LIMIT),
+            )?;
+            if blob.truncated {
+                return Err(large());
+            }
+            blob.stdout
+        } else {
+            let path = Path::new(&c.root).join(&file.path);
+            if path.symlink_metadata().is_ok_and(|m| m.len() > FILE_LIMIT) {
+                return Err(large());
+            }
+            let bytes = crate::bounded(&path, FILE_LIMIT, true).ok_or_else(changed)?;
+            let args = ["hash-object", "--stdin", &format!("--path={}", file.path)];
+            if read_text(&args, self.execute(&args, "", bytes.clone(), None)?)? != file.right_blob {
+                return Err(changed());
+            }
+            bytes
+        };
+        String::from_utf8(bytes).map_err(|_| GitError::new(t!("Could not read changes.")))
+    }
+
     fn default_ref(&self, remotes: &str) -> String {
         let mut names = remotes.lines();
         let remote = match (names.next(), names.next()) {

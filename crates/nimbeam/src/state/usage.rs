@@ -91,7 +91,8 @@ impl State {
             || self.running_programs(None) > 0
     }
     pub fn asks_to_quit(&self) -> bool {
-        self.settings.prefs.confirm_quit && (self.is_working() || self.cue_waits())
+        self.has_edits()
+            || self.settings.prefs.confirm_quit && (self.is_working() || self.cue_waits())
     }
     pub fn can_compact(&self) -> bool {
         let Some(i) = self.at() else { return false };

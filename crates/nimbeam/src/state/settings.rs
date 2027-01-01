@@ -659,6 +659,10 @@ pub fn preference(s: &mut State, action: Preference) {
                     s.quit = true
                 }
                 Confirmation::Store => {
+                    if s.has_edits() {
+                        s.notice = t!("An edit in the review is not saved.").into();
+                        return;
+                    }
                     if !saved_document(s) {
                         return;
                     }

@@ -158,6 +158,135 @@ fn reject_and_undo_one_hunk_leave_the_index_other_hunks_and_other_files_alone() 
 }
 
 #[test]
+fn a_review_patch_follows_a_moved_block_but_never_its_copy() -> Result {
+    let temp = TempDir::new()?;
+    let dir = temp.0.to_str().ok_or("Invalid temporary path")?;
+    git(dir, &["init", "-q"])?;
+    git(dir, &["config", "core.autocrlf", "false"])?;
+    let repo = test_git(dir);
+    let path = temp.0.join("file");
+    let block = "a\r\nb\r\nc\r\nX\r\nY\r\nd\r\ne\r\nf\r\n";
+    let original = format!(
+        "{}{}{}{block}",
+        "top\r\n".repeat(5),
+        block,
+        "gap\r\n".repeat(9)
+    );
+    let base = original.replace("X\r\nY", "old");
+    fs::write(&path, &base)?;
+    git(dir, &["add", "file"])?;
+    fs::write(&path, &original)?;
+    let change = read_diff(git(dir, &["diff"])?.as_bytes(), false).remove(0);
+    let hunk = &change.hunks[0];
+    assert_ne!(hunk.id, change.hunks[1].id);
+    let save = change.edit(hunk).ok_or("No edit")?.patch("mine");
+    let reject = change.patch(hunk);
+    for changed in [
+        original.replacen('X', "other", 1),
+        original.replacen('c', "other", 1),
+        original.replacen(block, "", 1),
+    ] {
+        fs::write(&path, &changed)?;
+        assert!(repo.apply(&save, false).is_err());
+        assert!(repo.apply(&reject, true).is_err());
+        assert_eq!(fs::read(&path)?, changed.as_bytes());
+    }
+
+    let changed = base.replacen("old", "other", 1);
+    fs::write(&path, &changed)?;
+    assert!(repo.apply(&reject, false).is_err());
+    assert_eq!(fs::read(&path)?, changed.as_bytes());
+
+    fs::write(&path, &original)?;
+    let second = change.patch(&change.hunks[1]);
+    repo.apply(&second, true)?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        base.replacen("old", "X\r\nY", 1)
+    );
+    repo.apply(&second, false)?;
+    repo.apply(&save, false)?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        original.replacen("X\r\nY", "mine", 1)
+    );
+    let change = read_diff(git(dir, &["diff"])?.as_bytes(), false).remove(0);
+    let moved = format!("{}{}", "top\r\n".repeat(2), block);
+    let edit = change.edit(&change.hunks[1]).ok_or("No edit")?;
+    fs::write(&path, &moved)?;
+    repo.apply(&edit.patch("mine"), false)?;
+    assert_eq!(fs::read_to_string(&path)?, moved.replace("X\r\nY", "mine"));
+
+    let mut single = read_diff(b"diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -6,7 +6,8 @@\n a\r\n b\r\n c\r\n-old\r\n+X\r\n+Y\r\n d\r\n e\r\n f\r\n", false).remove(0);
+    single.check_copies(&original);
+    let remaining = original.replacen(block, "", 1);
+    fs::write(&path, &remaining)?;
+    assert!(repo.apply(&single.patch(&single.hunks[0]), true).is_err());
+    assert_eq!(fs::read_to_string(&path)?, remaining);
+    Ok(())
+}
+
+#[test]
+fn an_edit_of_a_change_replaces_only_its_lines() -> Result {
+    let temp = TempDir::new()?;
+    let dir = temp.0.to_str().ok_or("Invalid temporary path")?;
+    git(dir, &["init", "-q"])?;
+    git(dir, &["config", "core.autocrlf", "false"])?;
+    let repo = test_git(dir);
+    let path = format!("{dir}/my file");
+    let cases = [
+        ("a\nb\nc\nd\n", "a\nX\nY\nd\n", "X\nY", "Z", "a\nZ\nd\n"),
+        ("a\nb\nc\n", "a\nc\n", "", "n\nm", "a\nn\nm\nc\n"),
+        ("a\nb\nc", "a\nb\nX", "X", "Y\nZ", "a\nb\nY\nZ"),
+        (
+            "a\r\nb\r\nc",
+            "a\r\nX\r\nc",
+            "X",
+            "Y\nZ",
+            "a\r\nY\r\nZ\r\nc",
+        ),
+        (
+            "a\r\nb\r\nc",
+            "a\r\nb\r\nX",
+            "X",
+            "Y\nZ",
+            "a\r\nb\r\nY\r\nZ",
+        ),
+        ("a\nb\n", "a\nX\nb\n", "X", "", "a\nb\n"),
+        ("", "X\nY\n", "X\nY", "Z", "Z\n"),
+        ("old\n", "X\n", "X", "", ""),
+    ];
+    for (old, new, text, typed, result) in cases {
+        fs::write(&path, old)?;
+        git(dir, &["add", "."])?;
+        fs::write(&path, new)?;
+        let change = read_diff(git(dir, &["diff"])?.as_bytes(), false).remove(0);
+        let edit = change.edit(&change.hunks[0]).ok_or("No edit")?;
+        assert_eq!(edit.text, text);
+        repo.apply(&edit.patch(typed), false)?;
+        assert_eq!(fs::read_to_string(&path)?, result);
+        assert!(repo.apply(&edit.patch("late"), false).is_err());
+    }
+    git(dir, &["rm", "-q", "-f", "--cached", "my file"])?;
+    fs::write(&path, "X\nY\n")?;
+    git(dir, &["add", "-N", "."])?;
+    let change = read_diff(git(dir, &["diff"])?.as_bytes(), false).remove(0);
+    let edit = change.edit(&change.hunks[0]).ok_or("No edit")?;
+    repo.apply(&edit.patch("Z"), false)?;
+    assert_eq!(fs::read_to_string(&path)?, "Z\n");
+    fs::write(&path, "a\r\nb\n")?;
+    let change = read_diff(git(dir, &["diff"])?.as_bytes(), false).remove(0);
+    assert!(change.edit(&change.hunks[0]).is_none());
+    git(dir, &["config", "core.autocrlf", "true"])?;
+    fs::write(&path, "X\r\nY\r\n")?;
+    let change = read_diff(git(dir, &["diff"])?.as_bytes(), false).remove(0);
+    let edit = change.edit(&change.hunks[0]).ok_or("No edit")?;
+    repo.apply(&edit.patch("Z"), false)?;
+    assert_eq!(fs::read(&path)?, b"Z\r\n");
+    Ok(())
+}
+
+#[test]
 fn large_untracked_changes_do_not_hide_later_files_or_enter_staged_changes() -> Result {
     let temp = TempDir::new()?;
     let dir = temp.0.to_str().ok_or("Invalid temporary path")?;

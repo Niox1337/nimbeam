@@ -17,6 +17,8 @@ pub struct SavedPrompt {
     pub revision: Option<Revision>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "read_edits")]
+    pub edits: Vec<SavedEdit>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub commits: std::collections::BTreeMap<String, CommitDraft>,
 }
@@ -27,8 +29,28 @@ impl SavedPrompt {
             && self.prompt.files.is_empty()
             && self.revision.is_none()
             && self.comments.is_empty()
+            && self.edits.is_empty()
             && self.commits.is_empty()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedEdit {
+    pub repo: String,
+    pub path: String,
+    pub id: String,
+    pub edit: HunkEdit,
+    pub field: String,
+}
+
+fn read_edits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedEdit>, D::Error> {
+    let serde_json::Value::Array(items) = serde::Deserialize::deserialize(d)? else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -44,6 +66,8 @@ pub struct ReviewLine {
     pub path: String,
     pub number: u64,
     pub removed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context: bool,
     pub text: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

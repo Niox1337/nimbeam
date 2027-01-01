@@ -18,7 +18,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const FILE_LIMIT: u64 = 2_097_152;
+pub(crate) const FILE_LIMIT: u64 = 2_097_152;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStamp {

@@ -494,6 +494,7 @@ impl State {
                         text: patch.text.clone(),
                         reverse: false,
                         thread,
+                        edit: None,
                     })
                 }
             }
@@ -508,6 +509,9 @@ impl State {
             Export(file) => self.export = Some(file),
             SaveMedia(folder, link) => self.save_media = Some((folder, link)),
             Front(on) => {
+                if on && !self.front && self.review.open {
+                    self.review.wanted = true
+                }
                 self.front = on;
                 if !on {
                     self.held = None

@@ -5,7 +5,7 @@ use super::{
     diff_pick::DiffPick,
     feed::working,
     review_scope::{commit_bar, review_scope},
-    review_words::diff_cell,
+    review_words::{diff_cell, note_row, ribbon},
     theme::{Face, caption, ink},
     widgets::*,
 };
@@ -21,7 +21,7 @@ pub(super) fn review_height(s: &State) -> f32 {
     } else {
         0.
     };
-    38. + notice + 12. + FILE_STEP + 44.
+    38. + notice + 26. * s.lost_edits().count() as f32 + 12. + FILE_STEP + 44.
 }
 
 /// Draws the changed files view and diff viewer for the active thread.
@@ -53,44 +53,76 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut 
                     on(s, r, || Msg::Inspect(Inspect::Scope(Scope::Staged)))
                 });
         }
-        pick.begin(ui, s);
-        let (_, area) = ui
-            .scroll()
-            .fill()
-            .opacity(alpha)
-            .children_with_response(|ui| {
-                ui.column().w_fill().px(24).pt(12).pb(24).children(|ui| {
-                    let report = &s.review.report;
-                    if !report.tracked {
-                        if s.review.loading || s.review.wanted {
-                            working(ui, look, t!("Looking for changes"));
-                        } else if s.review.failed {
-                            ui.row().gap(4).items_center().children(|ui| {
-                                let label = t!("Couldn't read changes");
-                                ink(ui, look, label, 13., Face::Regular, FAINT, false);
-                                let r = icon_button(ui, look, "arrow.clockwise", t!("Try again"));
-                                on(s, r, || Msg::Inspect(Inspect::Scope(s.review.scope)));
-                            });
-                        } else {
-                            ink(
-                                ui,
-                                look,
-                                t!("Changes unavailable"),
-                                13.,
-                                Face::Regular,
-                                FAINT,
-                                false,
-                            );
-                        }
-                    } else if report.changes.is_empty() {
-                        if staged == 0 {
-                            ink(ui, look, t!("No changes"), 13., Face::Regular, FAINT, false);
-                        }
-                    } else {
-                        visible_files(ui, s, i, look, pick);
-                    }
-                });
+        for (k, e) in s.lost_edits() {
+            let row = ui.row().w_fill().pl(24).pr(16).h(26).gap(6);
+            row.items_center().opacity(alpha).children(|ui| {
+                let path = format!("{}:{}", e.path, e.edit.line());
+                let label = if s.review.ignore {
+                    t!(
+                        "Unsaved edit of {path} hidden by the whitespace filter",
+                        path
+                    )
+                } else {
+                    t!("Unsaved edit of {path}, whose change is gone", path)
+                };
+                let r = caption(ui, look, &label, 13., Face::Regular, WAIT).w_fill();
+                let r = r.response();
+                hint_label(ui, look, &r, &e.field, "");
+                if s.review.ignore {
+                    let r = icon_button(ui, look, "eye", t!("Show whitespace changes"));
+                    on(s, r, || Msg::Inspect(Inspect::Whitespace));
+                    return;
+                }
+                if icon_button(ui, look, "doc.on.doc", t!("Copy")).clicked() {
+                    ui.copy_text(&e.field)
+                }
+                let r = icon_button(ui, look, "xmark", t!("Discard edit"));
+                on(s, r, || Msg::Review(ReviewMsg::Forget(k)));
             });
+        }
+        pick.begin(ui, s);
+        let area = ui.stack().fill().children(|ui| {
+            let (_, area) = ui
+                .scroll()
+                .fill()
+                .opacity(alpha)
+                .children_with_response(|ui| {
+                    ui.column().w_fill().px(24).pt(12).pb(24).children(|ui| {
+                        let report = &s.review.report;
+                        if !report.tracked {
+                            if s.review.loading || s.review.wanted {
+                                working(ui, look, t!("Looking for changes"));
+                            } else if s.review.failed {
+                                ui.row().gap(4).items_center().children(|ui| {
+                                    let label = t!("Couldn't read changes");
+                                    ink(ui, look, label, 13., Face::Regular, FAINT, false);
+                                    let r =
+                                        icon_button(ui, look, "arrow.clockwise", t!("Try again"));
+                                    on(s, r, || Msg::Inspect(Inspect::Scope(s.review.scope)));
+                                });
+                            } else {
+                                ink(
+                                    ui,
+                                    look,
+                                    t!("Changes unavailable"),
+                                    13.,
+                                    Face::Regular,
+                                    FAINT,
+                                    false,
+                                );
+                            }
+                        } else if report.changes.is_empty() {
+                            if staged == 0 {
+                                ink(ui, look, t!("No changes"), 13., Face::Regular, FAINT, false);
+                            }
+                        } else {
+                            visible_files(ui, s, i, look, pick);
+                        }
+                    });
+                });
+            overview(ui, &s.review, look, &area);
+            area
+        });
         pick.finish(ui, &s.review.grid, &area);
         export_patch(ui, s, i, pick.export_file.take(), copy_all);
         if let Some(rect) = ui.scroll_viewport(&area)
@@ -134,6 +166,38 @@ pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut 
     });
 }
 
+fn overview(ui: &mut Ui<'_>, r: &Review, look: &Look, area: &cpui::Response) {
+    if r.grid.marks.is_empty() {
+        return;
+    }
+    let track = ui
+        .row()
+        .absolute()
+        .right(10)
+        .top(0)
+        .bottom(0)
+        .children(|ui| {
+            ui.canvas(12, cpui::Sizing::FILL).paint(|p| {
+                for &(y, bottom, tone) in &r.grid.marks {
+                    let color = look.foreground(tone);
+                    p.rect(
+                        cpui::Rect::new(6., y, 4., bottom - y),
+                        color.alpha(color.a * 0.72),
+                    );
+                }
+            })
+        });
+    if track.hovered()
+        && let Some((_, y)) = ui.pointer()
+        && let Some(to) = r.mark_offset(y - track.rect().y)
+    {
+        ui.set_cursor(cpui::CursorIcon::Pointer);
+        if track.clicked() {
+            ui.set_scroll_offset(area, to);
+        }
+    }
+}
+
 /// Draws the button in the status line that collects inline diff comments.
 pub fn collect_comments(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look) {
     let n = s
@@ -154,6 +218,16 @@ pub fn collect_comments(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look) {
     on(s, r, || Msg::Review(ReviewMsg::Collect));
 }
 
+// A text field keeps its caret and undo history only while built every frame.
+fn with_edits(start: usize, end: usize, edits: &[usize]) -> impl Iterator<Item = usize> {
+    let edits = edits.iter().copied();
+    edits
+        .clone()
+        .take_while(move |&k| k < start)
+        .chain(start..end)
+        .chain(edits.skip_while(move |&k| k < end))
+}
+
 fn visible_files(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, pick: &mut DiffPick) {
     let files = &s.review.report.changes;
     let top = (s.review.offset - 12.).max(0.);
@@ -171,22 +245,29 @@ fn visible_files(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, pick: &mut D
     } else {
         s.review.grid.height
     };
-    let mut start = open.min((top / FILE_STEP) as usize);
-    if top >= (open + 1) as f32 * FILE_STEP + extra {
-        start = ((top - extra) / FILE_STEP) as usize;
-    }
-    start = start.min(files.len());
-    let mut y = start as f32 * FILE_STEP + if open < start { extra } else { 0. };
-    if y > 0. {
-        ui.row().w_fill().h(y).children(|_| {});
-    }
-    let mut k = start;
-    while k < files.len() && y < bottom {
+    let file_at = |y: f32| {
+        if y >= (open + 1) as f32 * FILE_STEP + extra {
+            ((y - extra) / FILE_STEP) as usize
+        } else {
+            open.min((y / FILE_STEP) as usize)
+        }
+    };
+    let start = file_at(top);
+    let end = (file_at(bottom) + 1).min(files.len());
+    let keep = s
+        .review
+        .selected
+        .filter(|_| !s.review.grid.edit_rows.is_empty());
+    let mut y = 0.;
+    for k in with_edits(start, end, keep.as_slice()) {
+        let at = k as f32 * FILE_STEP + if open < k { extra } else { 0. };
+        if at > y {
+            ui.row().w_fill().h(at - y).children(|_| {});
+        }
         let card_h = 38. + if k == open { extra } else { 0. };
         file_card(ui, s, i, k, (open == k, card_h), look, pick);
         ui.row().w_fill().h(8).children(|_| {});
-        y += FILE_STEP + if k == open { extra } else { 0. };
-        k += 1;
+        y = at + card_h + 8.;
     }
     let after = (files.len() as f32 * FILE_STEP + extra - y).max(0.);
     if after > 0. {
@@ -206,6 +287,7 @@ fn file_card(
     let change = &s.review.report.changes[k];
     let included = s.included(&change.path);
     let seen = s.review.seen.contains(&change.path);
+    let unsaved = s.unsaved_edits().any(|(_, e)| e.path == change.path);
     ui.key(change.path.as_str(), |ui| {
         ui.column()
             .w_fill()
@@ -246,6 +328,9 @@ fn file_card(
                             };
                             symbol(ui, look, fold, 9., FAINT);
                             path_text(ui, look, &change.path, 13.);
+                            if unsaved {
+                                symbol(ui, look, "pencil", 12., WAIT);
+                            }
                             if !change.large
                                 && !s.review.loading
                                 && !s.review.wanted
@@ -289,7 +374,8 @@ fn file_card(
                             }
                             head
                         });
-                    hint_label(ui, look, &head, &change.path, "");
+                    let hint = unsaved.then(|| t!("Unsaved edit in {path}", path = change.path));
+                    hint_label(ui, look, &head, hint.as_deref().unwrap_or(&change.path), "");
                     on(s, head, || Msg::OpenFile(change.path.clone()));
                     if let Some(name) = change.path.strip_prefix(&s.review.report.comparison.prefix)
                     {
@@ -336,8 +422,12 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
             .children(|ui| {
                 let label = if change.large {
                     t!("Patch over 1 MB")
-                } else if change.loaded() && change.hunks.is_empty() {
-                    t!("File metadata changed")
+                } else if !change.mark().is_empty() && change.hunks.is_empty() {
+                    if change.extra {
+                        t!("Empty file")
+                    } else {
+                        t!("File metadata changed")
+                    }
                 } else if s.review.scanning {
                     t!("Loading changes")
                 } else {
@@ -363,29 +453,60 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
     };
     let bottom = top + view_h;
     let path = &*s.listed_path(&change.path);
-    let mut start = grid.rows.partition_point(|r| r.top + r.height <= top);
-    let mut y = grid.rows.get(start).map_or(grid.height, |r| r.top);
-    if y > 0. {
-        ui.row().w_fill().h(y).children(|_| {});
-    }
-    while start < grid.rows.len() && y < bottom {
-        let run = grid.lines[grid.rows[start].line].run;
-        let first = start;
-        while start < grid.rows.len() && y < bottom && grid.lines[grid.rows[start].line].run == run
-        {
-            y += grid.rows[start].height;
-            start += 1;
+    let start = grid.rows.partition_point(|r| r.top + r.height <= top);
+    let end = grid.rows.partition_point(|r| r.top < bottom);
+    let mut rows = with_edits(start, end, &grid.edit_rows).peekable();
+    let mut y = 0.;
+    while let Some(first) = rows.next() {
+        let row = grid.rows[first];
+        if row.top > y {
+            ui.row().w_fill().h(row.top - y).children(|_| {});
         }
+        let run_of = |k: usize| {
+            let line = &grid.lines[grid.rows[k].line];
+            (line.run, line.kind == LineKind::Place)
+        };
+        let run = run_of(first);
+        let mut last = first;
+        while let Some(k) = rows.next_if(|&k| run_of(k) == run) {
+            last = k;
+        }
+        y = grid.rows[last].top + grid.rows[last].height;
         ui.key(("run", run), |ui| {
             ui.column().w_fill().children(|ui| {
-                for (offset, &row) in grid.rows[first..start].iter().enumerate() {
+                for (offset, &row) in grid.rows[first..=last].iter().enumerate() {
                     let at_row = first + offset;
                     let line = &grid.lines[row.line];
+                    let inline = row.part == 0 && grid.inline_actions(row.line, s.review.scope);
+                    let actions = |ui: &mut Ui<'_>| {
+                        let hunk = grid.lines[row.line - 1].index;
+                        ui.row().absolute().top(0).right(10).children(|ui| {
+                            hunk_actions(ui, s, i, file, hunk, look);
+                        });
+                    };
                     if line.kind == LineKind::Place {
-                        hunk_bar(ui, s, i, file, line, look);
+                        if !grid.joined(line) {
+                            hunk_bar(ui, s, i, file, line, look);
+                        }
+                        if let Some(edit) = s.edit_below(line.index) {
+                            hunk_field(ui, s, edit, look)
+                        }
+                        for &k in grid.lost.iter().filter(|_| line.index == 0) {
+                            let number = s.history.comments.get(k).map_or(0, |c| c.line.number);
+                            let place = t!("Line {number} is not in these changes", number);
+                            note_row(ui, s, k, Some(&place), look)
+                        }
                     } else if grid.split {
                         ui.key(("pair", at_row), |ui| {
                             ui.row().w_fill().h(row.height).children(|ui| {
+                                let band = if line.kind == LineKind::Same {
+                                    None
+                                } else {
+                                    grid.bands.get(
+                                        grid.bands
+                                            .partition_point(|b| b.left.max(b.right) <= row.top),
+                                    )
+                                };
                                 for right in [false, true] {
                                     let at = if right && line.kind == LineKind::Removed {
                                         line.mate
@@ -397,17 +518,30 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
                                     ui.column().w_fill().min_w(0).h_fill().children(|ui| {
                                         if let Some(ix) = at {
                                             diff_cell(ui, s, path, row, (ix, right), look, pick);
+                                        } else if let Some(b) = band
+                                            && row.top == b.top
+                                        {
+                                            let edge = look.foreground(b.tone());
+                                            ui.row()
+                                                .w_fill()
+                                                .h(1)
+                                                .bg(edge.alpha(edge.a * 0.6))
+                                                .children(|_| {});
                                         }
                                     });
+                                    if right && inline {
+                                        actions(ui);
+                                    }
                                     if !right {
-                                        ui.row()
-                                            .w(1)
-                                            .h_fill()
-                                            .bg(look.color(LINE))
-                                            .children(|_| {});
+                                        ribbon(ui, look, row, band)
                                     }
                                 }
                             });
+                        });
+                    } else if inline {
+                        ui.column().w_fill().h(row.height).children(|ui| {
+                            diff_cell(ui, s, path, row, (row.line, true), look, pick);
+                            actions(ui);
                         });
                     } else {
                         diff_cell(ui, s, path, row, (row.line, true), look, pick);
@@ -423,10 +557,8 @@ fn file_lines(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, look: &Look, pi
 }
 
 fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, look: &Look) {
-    let change = &s.review.report.changes[file];
-    let accepted = &s.stage.threads[i].accepted;
-    let can_apply = s.can_apply();
     let hunk = line.index;
+    let tail = line.raw.is_empty();
     ui.row()
         .w_fill()
         .h(28)
@@ -434,38 +566,138 @@ fn hunk_bar(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, line: &DiffText, 
         .items_center()
         .bg(look.color(MIST))
         .children(|ui| {
-            caption(ui, look, tr(&line.raw), 12., Face::Mono, SOFT)
-                .tabular_nums(true)
-                .w_fill();
-            if s.review.scope == Scope::Working
-                && let Some(h) = change.hunks.get(hunk)
-                && !h.id.is_empty()
+            if let Some(&Some(n)) = s.review.grid.hidden.get(hunk)
+                && n > 0
             {
-                if can_apply {
-                    let r = icon_button(ui, look, "xmark", t!("Reject"));
-                    on(s, r, || Msg::Hunk {
-                        file,
-                        hunk,
-                        id: h.id.clone(),
-                        reject: true,
-                    });
-                }
-                let seen = accepted.contains(&s.review.mark_of(&h.id));
-                let label = if seen {
-                    t!("Review again")
+                let label = if n == 1 {
+                    t!("1 unchanged line").to_owned()
                 } else {
-                    t!("Mark reviewed")
+                    t!("{n} unchanged lines", n)
                 };
-                let tone = if seen { DONE } else { SOFT };
-                let r = toggle(ui, look, "checkmark", label, seen, tone);
-                on(s, r, || Msg::Hunk {
-                    file,
-                    hunk,
-                    id: h.id.clone(),
-                    reject: false,
+                let r = menu_item(ui, look, false, 6.).gap(5).h(26).children(|ui| {
+                    symbol(
+                        ui,
+                        look,
+                        if tail { "arrow.down" } else { "arrow.up" },
+                        12.,
+                        ACCENT,
+                    );
+                    caption(ui, look, &label, 12., Face::Regular, ACCENT);
+                    action(ui, &label, false, 26.)
                 });
+                on(s, r, || Msg::Inspect(Inspect::Expand(hunk, false)));
+                if n > EXPAND_LINES {
+                    let label = t!("Show all");
+                    let r = menu_item(ui, look, false, 6.).h(26).children(|ui| {
+                        caption(ui, look, label, 12., Face::Medium, ACCENT);
+                        action(ui, label, false, 26.)
+                    });
+                    on(s, r, || Msg::Inspect(Inspect::Expand(hunk, true)));
+                }
+                ui.row().w(8).children(|_| {});
+            }
+            if !tail {
+                caption(ui, look, tr(&line.raw), 12., Face::Mono, SOFT)
+                    .tabular_nums(true)
+                    .w_fill();
+                hunk_actions(ui, s, i, file, hunk, look);
             }
         });
+}
+
+fn hunk_actions(ui: &mut Ui<'_>, s: &State, i: usize, file: usize, hunk: usize, look: &Look) {
+    let change = &s.review.report.changes[file];
+    let accepted = &s.stage.threads[i].accepted;
+    let can_apply = s.can_apply();
+    if s.review.scope == Scope::Working
+        && let Some(h) = change.hunks.get(hunk)
+        && !h.id.is_empty()
+    {
+        if can_apply {
+            if change.has_file() && s.edit_at(&h.id).is_none() {
+                let r = icon_button(ui, look, "pencil", t!("Edit"));
+                claim(ui, s, &r, Focus::Change(h.id.clone()));
+                on(s, r, || {
+                    Msg::Review(ReviewMsg::Change {
+                        file,
+                        id: h.id.clone(),
+                    })
+                })
+            }
+            let r = icon_button(ui, look, "xmark", t!("Reject"));
+            on(s, r, || Msg::Hunk {
+                file,
+                hunk,
+                id: h.id.clone(),
+                reject: true,
+            });
+        }
+        let seen = accepted.contains(&s.review.mark_of(&h.id));
+        let label = if seen {
+            t!("Review again")
+        } else {
+            t!("Mark reviewed")
+        };
+        let tone = if seen { DONE } else { SOFT };
+        let r = toggle(ui, look, "checkmark", label, seen, tone);
+        on(s, r, || Msg::Hunk {
+            file,
+            hunk,
+            id: h.id.clone(),
+            reject: false,
+        });
+    }
+}
+
+/// The lines of a change as a field, with the buttons that save them or give them up.
+fn hunk_field(ui: &mut Ui<'_>, s: &State, e: &HunkField, look: &Look) {
+    ui.key(("edit", &e.id), |ui| {
+        let frame = ui.column().w_fill().h(s.edit_height(e));
+        let frame = frame.px(10).pt(6).gap(6);
+        frame.children(|ui| {
+            let high = e.rows() as f32 * s.code_step() + 12.;
+            // The text field gives up the focus on Escape, so the key is read before it.
+            let focused = ui.local("focused", || false);
+            let escape = focused && ui.take_key(cpui::Key::Escape);
+            let mut text = e.field.clone();
+            let theme = multiline_theme(ui, look.font(12., Face::Mono, false).size);
+            let r = ui.with_theme(theme, |ui| {
+                ui.textarea(&mut text)
+                    .multiline(3)
+                    .mono()
+                    .no_wrap()
+                    .aria_label(t!("Edit"))
+                    .w_fill()
+                    .h(high)
+                    .response()
+            });
+            if text != e.field {
+                s.send(Msg::Review(ReviewMsg::Typed(e.id.clone(), text)))
+            }
+            let target = Focus::Change(e.id.clone());
+            if s.focus.as_ref() == Some(&target) {
+                ui.select_text(&r, 0..0)
+            }
+            claim(ui, s, &r, target);
+            ui.local_mut("focused", || false, |f| *f = r.focused());
+            let save = || Msg::Review(ReviewMsg::Save(e.id.clone()));
+            let discard = || Msg::Review(ReviewMsg::Discard(e.id.clone()));
+            if r.focused() && pressed(ui, s, "save") {
+                s.send(save())
+            }
+            if escape && !e.is_changed() {
+                s.send(discard())
+            }
+            let buttons = ui.row().w_fill().h(26).gap(6).items_center().justify_end();
+            buttons.children(|ui| {
+                let r = chip(ui, look, t!("Cancel"), |_| {});
+                on(s, r, discard);
+                let ready = s.can_save_edit() || !e.is_changed();
+                let r = main_button(ui, look, t!("Save"), if ready { INK } else { FAINT });
+                on(s, r, save)
+            });
+        })
+    });
 }
 
 struct PatchJob {
@@ -571,7 +803,7 @@ fn append_patch(out: &mut String, change: &Change) -> Result<(), String> {
         return Err(t!("No complete text patch for {path}.", path = change.path));
     }
     for (i, hunk) in change.hunks.iter().enumerate() {
-        let patch = change.patch(hunk);
+        let patch = change.raw_patch(hunk);
         let Some(start) = patch.find("\n@@ ") else {
             return Err(t!(
                 "Could not read the patch for {path}.",

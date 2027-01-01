@@ -122,6 +122,98 @@ fn checkpoints_of_a_removed_thread_are_kept_in_mind_until_they_are_gone() {
     assert_eq!(sent.try_iter().count(), 0);
 }
 #[test]
+fn expanded_context_keeps_the_patch_and_numbers_both_sides() {
+    let mut s = sample();
+    let report = Report {
+        changes: read_diff(b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -5,2 +6 @@\n-f\n g\n", false),
+        ..Report::default()
+    };
+    let file = &report.changes[0];
+    let patch = file.patch(&file.hunks[1]);
+    s.review.open = true;
+    s.review.open_file = Some("f".into());
+    s.show_report(report.clone());
+    s.review.grid.context.total = 8;
+    s.show_report(report.clone());
+    assert_eq!(s.review.grid.hidden, [Some(0), Some(2), Some(2)]);
+    inspect(&mut s, Inspect::Expand(1, false));
+    inspect(&mut s, Inspect::Expand(2, false));
+    s.review.grid.context.text = Some("a\nb\nc\ndGg\ne\ng\nhg\ni".into());
+    s.show_report(report);
+    let grid = &s.review.grid;
+    let lines: Vec<_> = grid
+        .rows
+        .iter()
+        .map(|row| &grid.lines[row.line])
+        .filter(|l| l.kind == LineKind::Same)
+        .map(|l| (l.raw.as_str(), l.old, l.new))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (" a", 1, 1),
+            (" c", 2, 3),
+            (" dGg", 3, 4),
+            (" e", 4, 5),
+            (" g", 6, 6),
+            (" hg", 7, 7),
+            (" i", 8, 8)
+        ]
+    );
+    assert_eq!(grid.hidden, [Some(0), Some(0), Some(0)]);
+    assert_eq!(grid.lines[grid.patch_line(5)].raw, "-f");
+    let file = &s.review.report.changes[0];
+    assert_eq!(file.patch(&file.hunks[1]), patch);
+    s.review.grid.split = true;
+    s.layout_review();
+    inspect(&mut s, Inspect::Query("g".into()));
+    let hit = nimbeam_core::DiffHit {
+        file: 0,
+        line: 6,
+        at: 1,
+    };
+    scanned(&mut s, ReviewResult::Found("g".into(), 1, vec![hit]));
+    let r = &s.review;
+    let hits: Vec<_> = r
+        .find
+        .hits
+        .iter()
+        .map(|h| (r.grid.lines[h.line as usize].new, h.at))
+        .collect();
+    assert_eq!(hits, [(4, 2), (4, 3), (6, 1), (7, 2)]);
+    inspect(&mut s, Inspect::Move(true));
+    let r = &s.review;
+    assert_eq!(r.reveal, Some(50. + r.grid.rows[r.grid.rows.len() - 2].top));
+    inspect(&mut s, Inspect::Query("d".into()));
+    let later = nimbeam_core::DiffHit { file: 1, ..hit };
+    scanned(&mut s, ReviewResult::Found("d".into(), 2, vec![later]));
+    assert_eq!(s.review.find.current, 0);
+    assert_eq!(s.review.find.hits[0].file, 0);
+    place_review(&mut s, cpui::Rect::new(0., 0., 760., 80.), 0.);
+    let r = &s.review;
+    let band = &r.grid.bands[1];
+    let centre = 50. + (band.top + band.left) / 2.;
+    assert_eq!(r.mark_offset(r.grid.marks[1].0 - 3.), Some(centre - 40.));
+    s.review.unfold("f");
+    assert_eq!(s.review.find.hits.len(), 1);
+    assert_eq!(s.review.find.hits[0].file, 1);
+    s.review.unfold("f");
+    let mut grid = DiffGrid::default();
+    let changed = read_diff(
+        b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -5,2 +5 @@\n-f\n g\n",
+        false,
+    )
+    .remove(0);
+    grid.context = s.review.grid.context.clone();
+    grid.context.mark = changed.mark().into();
+    grid.context.total = 7;
+    grid.context.text = Some("a\nc\ndGg\ne\ng\nhg\ni".into());
+    grid.read(&changed);
+    assert_eq!(grid.hidden, [Some(4), Some(0)]);
+    assert_eq!(grid.lines.last().unwrap().raw, " i");
+}
+
+#[test]
 fn every_character_of_a_line_with_tabs_is_in_a_row_that_fits() {
     let mut s = sample();
     let raw = "+\t\treturn fmt.Errorf(\"open\t%s\", name) // 打开";
@@ -222,6 +314,7 @@ fn a_late_commit_preserves_other_review_drafts_and_pending_comments() -> Result 
             path: "web/README".into(),
             number: 4,
             removed: true,
+            context: false,
             text: "old".into(),
         },
         part: 0,

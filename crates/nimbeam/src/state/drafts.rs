@@ -179,15 +179,34 @@ impl State {
     }
 }
 pub fn read_drafts(s: &mut State, dir: &str) {
-    let Ok(saved) = load_drafts(dir) else {
+    let Ok(mut saved) = load_drafts(dir) else {
         s.composer.drafts.unreadable = true;
         return;
     };
-    for d in &saved {
+    saved.retain_mut(|d| {
         if let (Some(id), Some(r)) = (d.thread, &d.revision) {
             s.stage.prompts.editing.insert(id, r.ticket);
         }
-    }
+        if d.edits.is_empty() {
+            return true;
+        }
+        let edits = take(&mut d.edits);
+        if let Some(thread) = d.thread.filter(|&id| s.stage.find(id).is_some()) {
+            s.review.edits.extend(edits.into_iter().map(|e| HunkField {
+                thread,
+                repo: e.repo,
+                path: e.path,
+                id: e.id,
+                edit: e.edit,
+                field: e.field,
+                saving: false,
+                place: None,
+            }))
+        } else {
+            s.composer.drafts.dirty = true
+        }
+        !d.is_empty()
+    });
     s.composer.drafts.saved = saved
 }
 /// Saves the drafts in the background about once a second, or directly when `closing`.
@@ -222,6 +241,19 @@ pub fn keep_drafts(s: &mut State, dir: &str, now: u64, closing: bool) {
     let n = d.saved.len();
     s.park();
     let d = &mut s.composer.drafts;
+    for e in &s.review.edits {
+        if e.is_changed() && s.stage.find(e.thread).is_some() {
+            d.edit(e.thread, |draft| {
+                draft.edits.push(SavedEdit {
+                    repo: e.repo.clone(),
+                    path: e.path.clone(),
+                    id: e.id.clone(),
+                    edit: e.edit.clone(),
+                    field: e.field.clone(),
+                })
+            });
+        }
+    }
     d.failed = d.unreadable;
     if !d.failed && closing {
         d.failed = save_drafts(dir, &d.saved).is_err()
@@ -233,6 +265,9 @@ pub fn keep_drafts(s: &mut State, dir: &str, now: u64, closing: bool) {
         d.due_ns = next
     }
     d.saved.truncate(n);
+    for draft in &mut d.saved {
+        draft.edits.clear()
+    }
     if d.failed {
         s.notice = t!("Drafts could not be saved.").into()
     }
@@ -240,6 +275,7 @@ pub fn keep_drafts(s: &mut State, dir: &str, now: u64, closing: bool) {
 }
 pub fn forget_draft(s: &mut State, dir: &str, id: u64) {
     s.inbox.forget(id);
+    s.review.edits.retain(|e| e.thread != id);
     s.composer.drafts.saved.retain(|d| d.thread != Some(id));
     s.composer.drafts.dirty = true;
     keep_drafts(s, dir, 0, true)

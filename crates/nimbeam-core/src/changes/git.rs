@@ -473,6 +473,7 @@ impl Repository {
     pub fn apply(&self, text: &str, reverse: bool) -> Result<(), GitError> {
         let root = self.at(self.run(&["rev-parse", "--show-toplevel"], "")?);
         root.require_trust()?;
+        let text = root.checked_patch(text, reverse)?;
         let patch = TempFile::create()?;
         fs::write(&patch.path, text).map_err(|_| GitError::access(&patch.path))?;
         let mut args = vec![

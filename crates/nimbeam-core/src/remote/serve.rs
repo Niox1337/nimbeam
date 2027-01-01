@@ -275,6 +275,7 @@ fn answer(
         Call::Repositories => json(&changes::repositories(folder))?,
         Call::Changes(sources) => json(&changes::list_changes(folder, &sources))?,
         Call::Change(c, file) => json(&changes::load_change(folder, &c, &file))?,
+        Call::Review(c, file, mark) => json(&changes::load_review(folder, &c, &file, &mark))?,
         Call::Marks(c, files) => json(&changes::load_marks(folder, &c, &files))?,
         Call::Find(c, needle, first, files) => {
             json(&changes::search_changes(folder, &c, &needle, first, &files))?

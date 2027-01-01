@@ -40,6 +40,7 @@ pub enum Call {
     Repositories,
     Changes(Sources),
     Change(Comparison, Change),
+    Review(Comparison, Change, String),
     Marks(Comparison, Vec<Change>),
     Find(Comparison, String, u64, Vec<Change>),
     Pull,
