@@ -13,6 +13,7 @@ pub enum Focus {
     Member(Member),
     Part(u64, usize),
     Thread(u64, bool),
+    Tab(u64),
     Composer,
     Account(Member),
     Question(String),
@@ -49,6 +50,7 @@ impl State {
             && let Some(id) = self.current
             && self.unread.contains_key(&id)
             && let Some(i) = self.at()
+            && self.stage.threads[i].away.is_none()
         {
             self.note(i, None)
         }
@@ -236,6 +238,7 @@ pub struct State {
     pub name: String,
     pub asking: bool,
     pub finding: bool,
+    pub tabs: Tabs,
     pub current: Option<u64>,
     pub open_part: Option<usize>,
     pub history: History,
@@ -332,6 +335,7 @@ impl Default for State {
             name: Default::default(),
             asking: Default::default(),
             finding: Default::default(),
+            tabs: Tabs::default(),
             current: Default::default(),
             open_part: Default::default(),
             history: Default::default(),

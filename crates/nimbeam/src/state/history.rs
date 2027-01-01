@@ -97,6 +97,7 @@ pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
         return true;
     }
     s.timeline.close();
+    s.tabs.menu = None;
     false
 }
 /// The bytes of tool calls that stay for threads that are closed.

@@ -13,6 +13,8 @@ mod update;
 pub use update::*;
 mod updates;
 pub use updates::*;
+mod tabs;
+pub use tabs::*;
 mod timeline;
 pub use timeline::*;
 mod search;

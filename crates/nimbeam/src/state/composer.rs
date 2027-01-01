@@ -219,7 +219,7 @@ pub fn send_prompt(s: &mut State) {
             return;
         };
         if !s.sending.background || s.current.is_some() {
-            s.current = Some(id);
+            s.select_thread(id);
             s.git.own = false
         }
         s.composer.editing_cue = None;

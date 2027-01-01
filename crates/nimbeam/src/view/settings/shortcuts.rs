@@ -76,6 +76,9 @@ pub(super) fn shortcut_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let rows = &s.settings.bindings().rows;
     let key_font = look.font(13., Face::Medium, false);
     for (i, row) in rows.iter().enumerate() {
+        if tab_command_disabled(s, &row.id) {
+            continue;
+        }
         let filtered_keys;
         let keys: &[Chord] = if row.id == "new_line" && row.keys == row.defaults {
             filtered_keys = row

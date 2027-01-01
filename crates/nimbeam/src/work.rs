@@ -7,6 +7,7 @@ use nimbeam_core::{
 };
 use nimbeam_locale::t;
 use std::{
+    collections::VecDeque,
     mem::take,
     ops::ControlFlow,
     sync::{
@@ -367,7 +368,7 @@ impl Work {
     }
 
     /// Takes in what threads and processes have sent, and starts what the state asks for.
-    pub fn tick(&mut self, s: &mut State) {
+    pub fn tick(&mut self, s: &mut State, place: &mut Placing) {
         self.wake.begin_pass();
         let now = now_ns();
         clock(s);
@@ -534,6 +535,7 @@ impl Work {
             s.inbox.undo_ns = now + 5_000_000_000
         }
         keep_drafts(s, &self.dir, now, false);
+        due = earlier(due, place.keep_tabs(s, now));
         clock(s);
         let left = s.due_ms(now).map(|at| at.saturating_sub(s.now_ms));
         let look = update_work(s, &mut self.release, &self.notify);

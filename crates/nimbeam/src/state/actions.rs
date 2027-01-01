@@ -223,8 +223,10 @@ pub fn update_commands(s: &mut State, msg: CommandMsg) {
             item.msg,
             Msg::Timeline(TimelineMsg::Pin | TimelineMsg::Rename | TimelineMsg::Export)
         ) {
-            s.timeline.menu = s.current
+            s.timeline.menu = s.current;
+            s.update(item.msg)
+        } else {
+            s.send(item.msg)
         }
-        s.update(item.msg)
     }
 }

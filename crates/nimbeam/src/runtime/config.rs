@@ -101,7 +101,11 @@ pub fn adopt(s: &mut State, settings: &Settings) {
         s.flow
             .retain_history(&s.settings.workflows, &settings.workflows)
     }
+    let tabs_changed = s.settings.prefs.thread_tabs != settings.prefs.thread_tabs;
     s.settings.clone_from(settings);
+    if tabs_changed {
+        s.reset_tabs()
+    }
     if let Some(name) = open.filter(|name| s.workflow().is_none_or(|w| w.name != *name)) {
         match s.settings.workflows.iter().position(|w| w.name == name) {
             Some(at) => s.flow.at = at,

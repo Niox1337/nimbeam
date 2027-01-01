@@ -90,6 +90,22 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
     add(
         THREADS,
         Window,
+        "previous_tab",
+        mark!("Previous tab"),
+        "ctrl+shift+tab",
+    );
+    add(THREADS, Window, "next_tab", mark!("Next tab"), "ctrl+tab");
+    add(THREADS, Window, "close_tab", mark!("Close tab"), "mod+w");
+    add(
+        THREADS,
+        Window,
+        "reopen_tab",
+        mark!("Reopen closed tab"),
+        "mod+shift+t",
+    );
+    add(
+        THREADS,
+        Window,
         "next_question",
         mark!("Next question"),
         "mod+shift+j",

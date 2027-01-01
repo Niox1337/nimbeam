@@ -11,7 +11,7 @@ use nimbeam_locale::t;
 const DELETE_WIDTH: f32 = 360.;
 const EVENING_MS: u64 = 18 * HOUR_MS;
 
-/// Inline rename field for a thread row in the sidebar.
+/// Inline rename field for a thread in the sidebar or tab strip.
 pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
     ui.row()
         .w_fill()
@@ -26,7 +26,10 @@ pub fn thread_name(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64) {
             let r = field(ui, look, t!("Thread title"), &s.timeline.field, |text| {
                 s.send(Msg::Timeline(TimelineMsg::Edit(text)));
             });
-            if s.timeline.reveal == Some(id) || s.focus == Some(Focus::Thread(id, true)) {
+            if s.timeline.reveal == Some(id)
+                || s.focus == Some(Focus::Thread(id, true))
+                || s.timeline.in_tab && s.focus == Some(Focus::Tab(id))
+            {
                 ui.focus(&r)
             }
             if r.focused() {
@@ -63,29 +66,16 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
     };
     menu(ui, s, |ui| {
         popup(ui, look, left, edge, width, up, |ui| {
-            let busy = s.stage.busy(id) || s.git.thread == Some(id);
+            let busy = thread_busy(s, id);
             if s.timeline.times {
                 snooze_choices(ui, s, look);
                 return;
             }
             if s.timeline.confirm {
-                confirm_delete(ui, s, look, &s.stage.threads[i].title, busy);
+                confirm_delete(ui, s, look, &s.stage.threads[i], busy);
                 return;
             }
-            let pin = s.stage.threads[i].pinned;
-            let r = thread_action(
-                ui,
-                s,
-                look,
-                ActionRow::new(
-                    if pin { "pin.slash" } else { "pin" },
-                    if pin { t!("Unpin") } else { t!("Pin") },
-                ),
-                || Msg::Timeline(TimelineMsg::Pin),
-            );
-            if let Some(r) = r {
-                claim(ui, s, &r, Focus::Menu("pin"));
-            }
+            pin_action(ui, s, look, &s.stage.threads[i]);
             let place = s.stage.threads[i].inbox.place;
             if matches!(place, Place::Snoozed(_)) {
                 thread_action(ui, s, look, ActionRow::new("clock", t!("Wake")), || {
@@ -116,19 +106,7 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
                     s.send(Msg::Inbox(InboxMsg::Times));
                 }
             }
-            thread_action(
-                ui,
-                s,
-                look,
-                ActionRow::new("circle", t!("Mark as unread")),
-                || Msg::Inbox(InboxMsg::Unread(id)),
-            );
-            thread_action(ui, s, look, ActionRow::new("pencil", t!("Rename")), || {
-                Msg::Timeline(TimelineMsg::Rename)
-            });
-            let fork = ActionRow::new("arrow.triangle.branch", t!("Fork"))
-                .disabled(s.stage.threads[i].entry_count() == 0);
-            thread_action(ui, s, look, fork, || Msg::Fork(id, None));
+            thread_actions(ui, s, look, &s.stage.threads[i]);
             let apart = ActionRow::new("square.on.square", t!("Fork into own copy"))
                 .disabled(s.stage.threads[i].entry_count() == 0 || s.git.busy());
             thread_action(ui, s, look, apart, || Msg::ForkApart(id));
@@ -139,11 +117,7 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
                 ActionRow::new("square.and.arrow.down", t!("Export")),
                 || Msg::Timeline(TimelineMsg::Export),
             );
-            let keys = shortcut(s, "Archive thread");
-            let archive = ActionRow::new("archivebox", t!("Archive"))
-                .disabled(busy)
-                .hint(&keys);
-            thread_action(ui, s, look, archive, || Msg::Archive(id));
+            archive_action(ui, s, look, id, busy);
             thread_action(
                 ui,
                 s,
@@ -151,6 +125,140 @@ pub fn thread_menu(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, anchor: Opt
                 ActionRow::new("trash", t!("Delete")).disabled(busy),
                 || Msg::Timeline(TimelineMsg::Delete),
             );
+        });
+    })
+}
+
+fn pin_action(ui: &mut Ui<'_>, s: &State, look: &Look, thread: &nimbeam_core::Thread) {
+    let pin = thread.pinned;
+    let r = thread_action(
+        ui,
+        s,
+        look,
+        ActionRow::new(
+            if pin { "pin.slash" } else { "pin" },
+            if pin { t!("Unpin") } else { t!("Pin") },
+        ),
+        || Msg::Timeline(TimelineMsg::Pin),
+    );
+    if let Some(r) = r {
+        claim(ui, s, &r, Focus::Menu("pin"));
+    }
+}
+
+fn thread_actions(ui: &mut Ui<'_>, s: &State, look: &Look, thread: &nimbeam_core::Thread) {
+    let id = thread.id;
+    thread_action(ui, s, look, ActionRow::new("pencil", t!("Rename")), || {
+        Msg::Timeline(TimelineMsg::Rename)
+    });
+    thread_action(
+        ui,
+        s,
+        look,
+        ActionRow::new("circle", t!("Mark as unread")).disabled(s.unread.contains_key(&id)),
+        || Msg::Inbox(InboxMsg::Unread(id)),
+    );
+    let fork =
+        ActionRow::new("arrow.triangle.branch", t!("Fork")).disabled(thread.entry_count() == 0);
+    thread_action(ui, s, look, fork, || Msg::Fork(id, None));
+}
+
+fn thread_busy(s: &State, id: u64) -> bool {
+    s.stage.busy(id) || s.git.thread == Some(id)
+}
+
+fn archive_action(ui: &mut Ui<'_>, s: &State, look: &Look, id: u64, busy: bool) {
+    let keys = shortcut(s, "Archive thread");
+    let archive = ActionRow::new("archivebox", t!("Archive"))
+        .disabled(busy)
+        .hint(&keys);
+    thread_action(ui, s, look, archive, || Msg::Archive(id));
+}
+
+pub(super) fn tab_menu(ui: &mut Ui<'_>, s: &State, look: &Look, target: TabMenu) {
+    let (x, y) = target.at;
+    menu(ui, s, |ui| {
+        popup(ui, look, x, y, super::menus::CHOICE_W, false, |ui| {
+            let reopen = |ui: &mut Ui<'_>| {
+                let msg = command(s, "reopen_tab");
+                let keys = shortcut(s, "Reopen closed tab");
+                let row = ActionRow::new("arrow.uturn.backward", t!("Reopen closed tab"))
+                    .hint(&keys)
+                    .disabled(msg.is_none());
+                thread_action(ui, s, look, row, || msg.unwrap())
+            };
+            let Some(id) = target.thread else {
+                let first = reopen(ui);
+                let Some(&id) = s.tabs.ids.first() else {
+                    return;
+                };
+                let close = thread_action(
+                    ui,
+                    s,
+                    look,
+                    ActionRow::new("xmark", t!("Close all")),
+                    || Msg::Tab(TabMsg::Close(id, CloseTabs::All)),
+                );
+                if let Some(r) = first.or(close) {
+                    claim(ui, s, &r, Focus::Menu("tabs"));
+                }
+                thread_action(
+                    ui,
+                    s,
+                    look,
+                    ActionRow::new("square.and.pencil", t!("New thread")),
+                    || Msg::New,
+                );
+                return;
+            };
+            let Some(i) = s.stage.find(id) else { return };
+            let thread = &s.stage.threads[i];
+            let close = shortcut(s, "Close tab");
+            for (label, which, hint) in [
+                (t!("Close"), CloseTabs::One, close.as_str()),
+                (t!("Close others"), CloseTabs::Others, ""),
+                (t!("Close to the left"), CloseTabs::Left, ""),
+                (t!("Close to the right"), CloseTabs::Right, ""),
+                (t!("Close finished"), CloseTabs::Finished, ""),
+                (t!("Close all"), CloseTabs::All, ""),
+            ] {
+                let row = ActionRow::new("xmark", label)
+                    .hint(hint)
+                    .disabled(s.tabs_to_close(id, which).next().is_none());
+                let r = thread_action(ui, s, look, row, || Msg::Tab(TabMsg::Close(id, which)));
+                if matches!(which, CloseTabs::One)
+                    && let Some(r) = r
+                {
+                    claim(ui, s, &r, Focus::Menu("tabs"));
+                }
+            }
+            menu_rule(ui, look);
+            reopen(ui);
+            menu_rule(ui, look);
+            pin_action(ui, s, look, thread);
+            thread_actions(ui, s, look, thread);
+            menu_rule(ui, look);
+            let path = thread.home();
+            let label = t!(
+                "New thread in {name}",
+                name = project_name(&s.settings, path)
+            );
+            thread_action(
+                ui,
+                s,
+                look,
+                ActionRow::new("square.and.pencil", &label),
+                || Msg::Timeline(TimelineMsg::Start(path.to_owned())),
+            );
+            thread_action(
+                ui,
+                s,
+                look,
+                ActionRow::new("sidebar.left", t!("Show in sidebar")),
+                || Msg::Tab(TabMsg::Show(id)),
+            );
+            menu_rule(ui, look);
+            archive_action(ui, s, look, id, thread_busy(s, id));
         });
     })
 }
@@ -183,8 +291,18 @@ fn snooze_choices(ui: &mut Ui<'_>, s: &State, look: &Look) {
     );
 }
 
-fn confirm_delete(ui: &mut Ui<'_>, s: &State, look: &Look, name: &str, busy: bool) {
-    let title = t!("Delete “{name}”?", name);
+fn confirm_delete(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    thread: &nimbeam_core::Thread,
+    busy: bool,
+) {
+    let mut title = t!("Delete “{name}”?", name = thread.title);
+    if s.has_thread_edits(thread.id) {
+        title.push(' ');
+        title.push_str(t!("An edit in the review is not saved."))
+    }
     ui.row().w_fill().p(8).children(|ui| {
         super::theme::ink(ui, look, &title, 14., Face::Semibold, INK, false)
             .w(DELETE_WIDTH - 16.)

@@ -568,8 +568,19 @@ fn computer_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     );
 }
 
+fn setting_hint(ui: &mut Ui<'_>, look: &Look, text: &str) {
+    ui.row().w_fill().px(8).py(6).children(|ui| {
+        ink(ui, look, text, 12., Face::Regular, FAINT, false).w_fill();
+    });
+}
+
 fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let a = &s.settings.appearance;
+    setting_hint(
+        ui,
+        look,
+        t!("You can also change this by asking in a thread."),
+    );
     setting_value_row(
         ui,
         s,
@@ -587,6 +598,14 @@ fn appearance_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let accent = accent_hex(s);
     setting_value_row(ui, s, look, Setting::Accent, &accent);
     background_row(ui, s, look);
+    setting_switch(
+        ui,
+        s,
+        look,
+        t!("Thread tabs"),
+        s.settings.prefs.thread_tabs,
+        || Preference::ThreadTabs,
+    );
     menu_rule(ui, look);
     font_section(
         ui,

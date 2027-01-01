@@ -636,7 +636,7 @@ pub fn git_finished(s: &mut State, reply: GitReply) {
                     s.composer.drafts.dirty = true
                 }
                 if here && !first.background {
-                    s.current = Some(id);
+                    s.select_thread(id);
                     s.setup = first.setup;
                     s.reading = Reading {
                         refresh: true,

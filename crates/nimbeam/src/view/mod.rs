@@ -31,6 +31,7 @@ pub mod settings;
 pub mod settings_sections;
 mod side;
 pub mod steps;
+mod tabs;
 pub mod terminal;
 #[cfg(test)]
 mod tests;

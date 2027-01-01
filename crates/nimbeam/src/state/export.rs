@@ -18,6 +18,7 @@ pub fn timeline_files(
         };
         let folder = s.stage.threads[i].home().to_owned();
         if s.git.thread != Some(id) && s.stage.delete(dir, id) {
+            s.tabs.forget(id);
             s.unsaved.remove(&id);
             s.history.forget(id, &folder);
             s.unread.remove(&id);

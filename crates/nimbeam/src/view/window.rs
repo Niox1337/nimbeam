@@ -334,8 +334,9 @@ fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
             }
         });
         sheet(ui, s, scene, |ui, s, scene| {
+            let tabs = super::tabs::strip(ui, s, &scene.look);
             welcome(ui, s, &scene.look);
-            dock(ui, s, scene, BAR_H + SHEET_GAP + 2. + 36.);
+            dock(ui, s, scene, BAR_H + SHEET_GAP + 2. + 36. + tabs);
         });
         return;
     };
@@ -346,6 +347,7 @@ fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
 pub(super) const ABOVE_DOCK: f32 = BAR_H + SHEET_GAP + 2. + 30.;
 
 fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
+    let above = ABOVE_DOCK + super::tabs::strip(ui, s, &scene.look);
     let changes = slide(ui, "changes", s.review.open);
     let distance = f32::from(s.review.open) - changes;
     let shift = pixel(ui, scene.look.spacing(5.) * distance);
@@ -390,7 +392,7 @@ fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         }
     });
     // The top bar, the edges of the sheet, the status line and the prompt box stay in view.
-    let fixed = ABOVE_DOCK
+    let fixed = above
         + if s.review.open {
             super::review::review_height(s)
         } else {
@@ -404,7 +406,7 @@ fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
             };
             12. + 2. * line + find
         };
-    let above = ABOVE_DOCK + dock(ui, s, scene, fixed);
+    let above = above + dock(ui, s, scene, fixed);
     shell(ui, s, i, scene, above)
 }
 
@@ -419,13 +421,23 @@ fn shell(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene, above: f32
         terminals.open(id, thread.folder.as_str().into())
     }
     terminals.take_focus |= s.focus == Some(Focus::Menu("terminal"));
-    let reserve = s.review.open.then(|| super::review::review_height(s));
-    let action = super::terminal::panel(ui, &scene.look, terminals, id, above, reserve);
-    if s.terminals.contains(&id) && !terminals.is_open(id) {
+    let reserve = if s.review.open {
+        Some(super::review::review_height(s))
+    } else if s.reading.search.open && s.tabs.visible() {
+        Some(scene.look.spacing(72.) + find_height(&scene.look))
+    } else {
+        None
+    };
+    let action = super::terminal::panel(ui, &scene.look, terminals, id.into(), above, reserve);
+    if s.terminals.contains(&id) && !terminals.is_open(id.into()) {
         s.terminals.remove(&id);
         s.focus(Focus::Composer);
         ui.request_repaint()
     }
+    terminal_links(s, action)
+}
+
+pub(super) fn terminal_links(s: &State, action: super::terminal::TerminalAction) {
     let file = action.open_file.map(|file| match file.line {
         Some(line) => format!("{}:{line}", file.path.display()),
         None => file.path.display().to_string(),
@@ -626,8 +638,10 @@ fn folder_menu(ui: &mut Ui<'_>, s: &State, look: &Look, home: &str, at: cpui::Re
             let r = ui.key(label, |ui| menu_line(ui, look, mark, tr(label), keys));
             on(s, r, || Msg::Read(msg))
         }
-        let r = menu_line(ui, look, "gearshape", t!("Project settings"), "");
-        on(s, r, || Msg::Project(ProjectMsg::Open(home.into())))
+        if !s.settings.project_hidden(home) {
+            let r = menu_line(ui, look, "gearshape", t!("Project settings"), "");
+            on(s, r, || Msg::Project(ProjectMsg::Open(home.into())))
+        }
     })
 }
 
@@ -637,6 +651,9 @@ fn notice(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let sheet = s.shown_sheet(w, h);
     let gap = look.spacing(8.);
     let mut top = BAR_H + gap;
+    if s.remote().is_none() && s.tabs.visible() {
+        top += super::tabs::height(look);
+    }
     if s.reading.search.open && !s.review.open && s.at().is_some() {
         top += 26. + 2. * MENU_PAD + gap;
     }

@@ -285,6 +285,7 @@ pub struct Timeline {
     pub editing: bool,
     pub confirm: bool,
     pub renaming: Option<u64>,
+    pub in_tab: bool,
     pub field: String,
     pub search: Search,
     pub question: Option<u64>,
@@ -325,6 +326,7 @@ impl Timeline {
         self.times = false;
         self.confirm = false;
         self.renaming = None;
+        self.in_tab = false;
         if self.search.open {
             self.search = Search::default()
         }
@@ -390,7 +392,8 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             }
         }
         TimelineMsg::Pin => {
-            let Some(id) = t.menu else { return };
+            let tab = s.tabs.menu.take().and_then(|m| m.thread);
+            let Some(id) = tab.or(t.menu) else { return };
             t.close();
             let Some(i) = s.stage.find(id) else { return };
             let item = &mut s.stage.threads[i];
@@ -407,14 +410,23 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             s.stage.saves.push(id)
         }
         TimelineMsg::Rename => {
-            let Some(id) = t.menu else { return };
+            let tab = s.tabs.menu.take().and_then(|m| m.thread);
+            let Some(id) = tab.or(t.menu) else { return };
             t.close();
             let Some(i) = s.stage.find(id) else { return };
-            t.hidden = false;
-            t.reveal = Some(id);
+            t.in_tab = tab.is_some();
+            if !t.in_tab {
+                t.hidden = false;
+                t.reveal = Some(id);
+            }
             t.renaming = Some(id);
             t.field.clone_from(&s.stage.threads[i].title);
-            s.focus(Focus::Thread(id, true))
+            let target = if t.in_tab {
+                Focus::Tab(id)
+            } else {
+                Focus::Thread(id, true)
+            };
+            s.focus(target)
         }
         TimelineMsg::Edit(change) => t.field = change,
         TimelineMsg::Save => {
@@ -426,8 +438,12 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
                 s.stage.threads[i].title = title.into();
                 s.stage.saves.push(id)
             }
-            t.reveal = Some(id);
-            s.focus(Focus::Thread(id, false))
+            if take(&mut t.in_tab) {
+                s.focus(Focus::Tab(id))
+            } else {
+                t.reveal = Some(id);
+                s.focus(Focus::Thread(id, false))
+            }
         }
         TimelineMsg::Export => {
             t.exporting = t.menu;
@@ -438,12 +454,12 @@ pub fn update_timeline(s: &mut State, action: TimelineMsg) {
             if s.stage.busy(id) {
                 return;
             }
-            if s.settings.prefs.confirm_delete {
-                t.confirm = true;
+            if s.settings.prefs.confirm_delete || s.has_thread_edits(id) {
+                s.timeline.confirm = true;
                 s.focus(Focus::Menu("cancel"))
             } else {
-                t.deleting = Some(id);
-                t.close()
+                s.timeline.deleting = Some(id);
+                s.timeline.close()
             }
         }
         TimelineMsg::Confirm => {

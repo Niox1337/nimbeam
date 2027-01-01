@@ -11,6 +11,7 @@ pub enum Msg {
     MoveFocus(Focus),
     New,
     Open(u64),
+    Tab(TabMsg),
     /// Copies a thread, up to one of its entries if there is one, and opens the copy.
     Fork(u64, Option<usize>),
     /// Copies a thread together with its folder.
@@ -171,6 +172,15 @@ impl State {
             msg,
             Preference(super::Preference::Show(_)) | Timeline(TimelineMsg::Search)
         );
+        if switching
+            || menus
+            || matches!(
+                msg,
+                Dismiss | Archive(_) | Fork(..) | Inbox(InboxMsg::Unread(_))
+            )
+        {
+            self.tabs.menu = None
+        }
         if switching || menus {
             self.pull.dismiss()
         }
@@ -184,7 +194,11 @@ impl State {
         }
         if matches!(msg, Dismiss) {
             if let Some(id) = self.timeline.renaming {
-                self.focus(Focus::Thread(id, false))
+                self.focus(if self.timeline.in_tab {
+                    Focus::Tab(id)
+                } else {
+                    Focus::Thread(id, false)
+                })
             } else if self.timeline.search.open {
                 self.focus(Focus::Composer)
             }
@@ -269,7 +283,11 @@ impl State {
             Keys(a) => update_keys(self, a),
             Meter(a) => meter_update(self, a),
             Updates(a) => update_release(self, a),
+            Tab(a) => self.update_tabs(a),
             New => {
+                if self.settings.prefs.thread_tabs {
+                    self.tabs.from = self.current;
+                }
                 if self.composer.drafts.unreadable {
                     self.notice = t!("Drafts could not be read. Changes will not be saved.").into()
                 }
@@ -288,7 +306,7 @@ impl State {
                 self.review.close();
                 self.in_settings = false;
                 self.switch_draft(Some(id));
-                self.current = Some(id);
+                self.select_thread(id);
                 self.reading.refresh = true;
                 self.open_part = None;
                 self.to_end = self.timeline.restore.is_none();
@@ -558,7 +576,11 @@ impl State {
 pub fn archive_thread(s: &mut State, id: u64) {
     if !s.stage.archive(id) {
         s.notice = t!("Wait for the agent to finish before archiving.").into()
-    } else if s.current == Some(id) {
+    } else {
+        s.tabs.forget(id);
+        if s.current != Some(id) {
+            return;
+        }
         s.defaults();
         s.project_defaults();
         default_model(s);

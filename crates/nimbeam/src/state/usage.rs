@@ -180,7 +180,7 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
                 s.stage.restore(t);
                 s.stage.saves.push(id);
                 s.switch_draft(Some(id));
-                s.current = Some(id);
+                s.select_thread(id);
                 keep_comment(s);
                 s.review.close();
                 s.open_part = None;

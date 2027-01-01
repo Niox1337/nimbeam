@@ -108,6 +108,7 @@ impl Section {
             ],
             Self::Appearance => &[
                 "Theme",
+                "Thread tabs",
                 "Light theme",
                 "Dark theme",
                 "Accent",
@@ -333,6 +334,7 @@ pub enum Preference {
     FontSize(Setting, u64),
     Filter(String),
     ConfirmDelete,
+    ThreadTabs,
     ConfirmQuit,
     Asks,
     Ends,
@@ -653,6 +655,10 @@ pub fn preference(s: &mut State, action: Preference) {
                     s.settings.appearance = Appearance::default();
                     prefs.theme = Theme::System;
                     prefs.text_size = 14;
+                    if !prefs.thread_tabs {
+                        prefs.thread_tabs = true;
+                        s.reset_tabs()
+                    }
                     let old = std::mem::take(&mut s.settings.pictures);
                     s.settings.pictures = nimbeam_core::Pictures {
                         welcome: old.welcome,

@@ -104,7 +104,7 @@ impl App for Nimbeam {
             }
         }
         if let Some(work) = &mut self.work {
-            work.tick(&mut self.s);
+            work.tick(&mut self.s, &mut self.place);
             if let Some(terminals) = &mut self.scene.terminals {
                 self.services
                     .tick(&mut self.s, terminals, &work.dir, &work.notify)
@@ -164,7 +164,7 @@ impl App for Nimbeam {
                     .unwrap_or_default(),
             );
             work.media(&mut self.scene.feed.pick.media, ui);
-            work.tick(s);
+            work.tick(s, &mut self.place);
             if let Some(terminals) = &mut self.scene.terminals {
                 self.services.tick(s, terminals, &work.dir, &work.notify)
             }
@@ -215,7 +215,7 @@ impl Drop for Nimbeam {
         self.door = None;
         if let Some(work) = &mut self.work {
             work.close(&mut self.s);
-            self.place.save();
+            self.place.save(&self.s);
             if let UpdateStep::Ready(staged) = &self.s.updates.step
                 && staged.install().is_err()
             {
@@ -424,6 +424,7 @@ pub fn launch() -> Result<(), cpui::Error> {
         return show_message(mark!("Moving conversations…"), Some(moving));
     }
     let moved = moving.join().unwrap_or_default();
+    let launch_folder = folder.is_some();
     let (s, dir, file) = start(folder, environment, moved);
     let mut app = Nimbeam::new(s, Some((dir, file)));
     app.s.own_corners = app.s.own_buttons;
@@ -431,7 +432,8 @@ pub fn launch() -> Result<(), cpui::Error> {
     {
         app.s.own_corners = !rounds_windows()
     }
-    app.place = Placing::load();
+    app.place = Placing::load(&app.s.page.data);
+    app.place.restore_tabs(&mut app.s, launch_folder);
     let size = (1080., 720.);
     #[cfg(windows)]
     let size = fitting(size);

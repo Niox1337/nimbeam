@@ -316,7 +316,7 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
         if here {
             s.setup = t.setup();
             s.page.last_folder = t.home().into();
-            s.current = Some(id);
+            s.select_thread(id);
             s.git.own = false;
             s.reading = Reading {
                 refresh: true,

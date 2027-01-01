@@ -161,6 +161,7 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
             let list = ui
                 .list(items.len())
                 .fill()
+                .w(s.sidebar_width() - 10.)
                 .row_height(row_h)
                 .row_key(|k| items[k].key)
                 .show(|ui, k| {
@@ -168,6 +169,7 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                     ui.column()
                         .w_fill()
                         .h_fill()
+                        .pr(10)
                         .pb(SIDEBAR_GAP)
                         .children(|ui| {
                             let out = match row.item {
@@ -703,7 +705,7 @@ fn thread_row(
         .pr(4)
         .gap(8)
         .children_with_response(|ui| {
-            if s.timeline.renaming == Some(id) {
+            if !s.timeline.in_tab && s.timeline.renaming == Some(id) {
                 thread_name(ui, s, look, id);
                 return;
             }

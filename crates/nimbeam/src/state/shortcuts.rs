@@ -149,7 +149,15 @@ pub fn escape_action(s: &State) -> Msg {
     }
     Msg::Halt
 }
+pub fn tab_command_disabled(s: &State, id: &str) -> bool {
+    !s.settings.prefs.thread_tabs
+        && matches!(id, "previous_tab" | "next_tab" | "close_tab" | "reopen_tab")
+}
+
 pub fn command(s: &State, id: &str) -> Option<Msg> {
+    if tab_command_disabled(s, id) {
+        return None;
+    }
     if s.file.open() {
         return Some(Msg::File(match id {
             "close_file" => FileMsg::Close,
@@ -198,6 +206,11 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         "previous_thread" | "next_thread" => Msg::Timeline(TimelineMsg::Next(id == "next_thread")),
         "undo" if s.inbox.undo.is_some() && !s.timeline.editing => Msg::Inbox(InboxMsg::Undo),
         _ if s.in_settings => return None,
+        "previous_tab" | "next_tab" if s.tabs.visible() => {
+            Msg::Open(s.tabs.neighbour(s.current, id == "next_tab")?)
+        }
+        "close_tab" => Msg::Tab(TabMsg::Close(s.current?, CloseTabs::One)),
+        "reopen_tab" if s.tabs.can_reopen() => Msg::Tab(TabMsg::Reopen),
         "toggle_terminal" => Msg::Terminal,
         "archive_thread" => Msg::Archive(s.current?),
         "attach" => Msg::Compose(Writing::Attach),
@@ -269,6 +282,7 @@ pub fn window_keys(s: &State, key: Shortcut) -> Option<Msg> {
             || s.pictures.edit.is_some()
             || s.servers.edit.is_some()
             || s.custom.edit.is_some()
+            || s.tabs.menu.is_some()
             || s.review.menu
             || s.history.menu.is_some()
             || s.history.asking
@@ -320,6 +334,9 @@ pub fn bind_commands(s: &State, key: Shortcut) -> Option<Msg> {
             row.scope,
             ShortcutScope::Prompt | ShortcutScope::Menu | ShortcutScope::Field
         ) {
+            continue;
+        }
+        if row.id == "close_tab" && !s.tabs.visible() && key == Shortcut::command('w') {
             continue;
         }
         if row.keys.iter().any(|c| matches_chord(c, key))
