@@ -94,7 +94,10 @@ pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     let mut col = ui.column().w_fill().gap(
                         if matches!(
                             section,
-                            Section::General | Section::Agents | Section::Threads
+                            Section::General
+                                | Section::Agents
+                                | Section::Threads
+                                | Section::Network
                         ) {
                             0
                         } else {
@@ -106,6 +109,7 @@ pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
                     }
                     col.children(|ui| match section {
                         Section::General => general_rows(ui, s, look),
+                        Section::Network => network_rows(ui, s, look),
                         Section::Appearance => appearance_rows(ui, s, look),
                         Section::Agents => agents::agents_rows(ui, s, look),
                         Section::Threads => {
@@ -324,34 +328,6 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         t!("Taskbar badge")
     };
     setting_switch(ui, s, look, badge, p.badge, || Preference::Badge);
-    group(ui, look, t!("Network"));
-    let proxy = match p.proxy.as_str() {
-        "" => t!("System"),
-        nimbeam_core::PROXY_OFF => t!("Off"),
-        address => address,
-    };
-    setting_value_row(ui, s, look, Setting::Proxy, proxy);
-    let mut folders = s.settings.projects.iter().map(|p| p.folder.as_str());
-    if p.end_with_connection
-        || folders.any(nimbeam_core::is_remote)
-        || s.stage
-            .threads
-            .iter()
-            .any(|t| nimbeam_core::is_remote(&t.folder))
-    {
-        let label = t!("End agents on hosts when the connection is lost");
-        let r = switch_row(ui, look, label, p.end_with_connection);
-        hint_label(
-            ui,
-            look,
-            &r,
-            t!("Counts for agents started from now on"),
-            "",
-        );
-        if r.changed() {
-            s.send(Msg::Preference(Preference::EndWithConnection))
-        }
-    }
     group(ui, look, t!("Confirm" @ "section"));
     setting_switch(ui, s, look, t!("Before deleting"), p.confirm_delete, || {
         Preference::ConfirmDelete
@@ -364,6 +340,49 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         p.confirm_quit,
         || Preference::ConfirmQuit,
     );
+}
+
+/// The proxy, and the hosts that programs run on.
+fn network_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let p = &s.settings.prefs;
+    let proxy = match p.proxy.as_str() {
+        "" => t!("System"),
+        nimbeam_core::PROXY_OFF => t!("Off"),
+        address => address,
+    };
+    setting_value_row(ui, s, look, Setting::Proxy, proxy);
+    let folders = s.settings.projects.iter().map(|p| p.folder.as_str());
+    let folders = folders.chain(s.stage.threads.iter().map(|t| t.folder.as_str()));
+    let hosts = folders.filter_map(nimbeam_core::host_of);
+    let hosts = hosts.map(|host| host.display_name().into_owned());
+    let hosts: std::collections::BTreeSet<_> = hosts.chain(p.proxy_hosts.iter().cloned()).collect();
+    group(ui, look, t!("Hosts"));
+    for host in &hosts {
+        let label = t!("Share proxy with {host}", host);
+        let r = switch_row(ui, look, &label, p.proxy_hosts.contains(host));
+        hint_label(
+            ui,
+            look,
+            &r,
+            t!("Only if the host has no proxy of its own"),
+            "",
+        );
+        if r.changed() {
+            s.send(Msg::Preference(Preference::ProxyHost(host.clone())))
+        }
+    }
+    let label = t!("End agents on hosts when the connection is lost");
+    let r = switch_row(ui, look, label, p.end_with_connection);
+    hint_label(
+        ui,
+        look,
+        &r,
+        t!("Counts for agents started from now on"),
+        "",
+    );
+    if r.changed() {
+        s.send(Msg::Preference(Preference::EndWithConnection))
+    }
 }
 
 /// How new threads start and what their agents may do.

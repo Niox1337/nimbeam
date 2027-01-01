@@ -4,10 +4,11 @@ use super::proxy::upstream;
 use crate::{percent_decode, push_base64, random_key};
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -16,7 +17,12 @@ use std::{
 const HEAD_BYTES: usize = 65536;
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 const ANSWER_LIMIT: Duration = Duration::from_secs(60);
+const LOOKUP_LIMIT: Duration = Duration::from_secs(3);
 const USER: &str = "nimbeam";
+
+pub(crate) fn bridge_address(port: u16, key: &str) -> String {
+    format!("http://{USER}:{key}@127.0.0.1:{port}")
+}
 
 /// The host and the port in an address of a bridge.
 pub(super) fn bridge_place(address: &str) -> Option<&str> {
@@ -28,12 +34,11 @@ pub(super) fn bridge_place(address: &str) -> Option<&str> {
 pub(super) fn start() -> io::Result<String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let key = random_key()?;
-    let port = listener.local_addr()?.port();
-    let address = format!("http://{USER}:{key}@127.0.0.1:{port}");
+    let address = bridge_address(listener.local_addr()?.port(), &key);
     thread::Builder::new().spawn(move || {
         each_client(&listener, |client| {
             let key = key.clone();
-            let _ = thread::Builder::new().spawn(move || bridge(client, &key));
+            let _ = thread::Builder::new().spawn(move || bridge(client, &key, false));
         })
     })?;
     Ok(address)
@@ -48,8 +53,9 @@ pub(crate) fn each_client(listener: &TcpListener, mut take: impl FnMut(TcpStream
     }
 }
 
-/// Serves one connection of a program that shows `key`.
-fn bridge(mut client: TcpStream, key: &str) {
+/// Serves one connection of a program that shows `key`. One on a host gets no further than the proxy,
+/// never to this computer or its networks, and does not learn about them.
+pub(crate) fn bridge(mut client: TcpStream, key: &str, far: bool) {
     let refuse = |client: &mut TcpStream, status: &str, text: &str| {
         let size = text.len();
         let _ = write!(
@@ -69,6 +75,9 @@ fn bridge(mut client: TcpStream, key: &str) {
             "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Nimbeam\"";
         return refuse(&mut client, status, "");
     }
+    if far && (upstream(request.tunnel).is_none() || !is_outside(request.host, request.port)) {
+        return refuse(&mut client, "403 Forbidden", "");
+    }
     match request.send() {
         Ok(server) => {
             if request.tunnel {
@@ -76,8 +85,52 @@ fn bridge(mut client: TcpStream, key: &str) {
             }
             let _ = join(client, server);
         }
+        Err(_) if far => refuse(&mut client, "502 Bad Gateway", ""),
         Err(e) => refuse(&mut client, "502 Bad Gateway", &format!("Nimbeam: {e}\n")),
     }
+}
+
+/// Whether an address is one of this computer or of a private network.
+fn is_near(ip: IpAddr) -> bool {
+    let private = match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || matches!(ip.octets(), [0, ..] | [100, 64..=127, ..])
+        }
+        IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+        }
+    };
+    // Only an address of this computer can be bound.
+    private || UdpSocket::bind((ip, 0)).is_ok()
+}
+
+/// Whether a host is neither this computer nor in its networks. The proxy looks up a name again and
+/// may find another address, so a name only counts with the ports of the web.
+fn is_outside(host: &str, port: u16) -> bool {
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    if let Ok(ip) = name.parse() {
+        return !is_near(ip);
+    }
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._".contains(&b);
+    let local = [".localhost", ".local"]
+        .iter()
+        .any(|end| name.ends_with(end));
+    if local || !name.contains('.') || !name.bytes().all(plain) || !matches!(port, 80 | 443) {
+        return false;
+    }
+    let (tx, found) = mpsc::channel();
+    let _ = thread::Builder::new().spawn(move || {
+        let found = (name, 0).to_socket_addrs();
+        let _ = tx.send(found.map_or(vec![], |all| all.map(|a| a.ip()).collect()));
+    });
+    let found: Vec<IpAddr> = found.recv_timeout(LOOKUP_LIMIT).unwrap_or_default();
+    !found.into_iter().any(is_near)
 }
 
 fn basic(credentials: &str) -> String {
@@ -134,6 +187,10 @@ struct Request<'a> {
 impl<'a> Request<'a> {
     fn read(head: &'a str) -> Option<Self> {
         let mut lines = head.trim_end().split("\r\n");
+        // Some servers take a single one for the end of a line.
+        if lines.clone().any(|line| line.contains(['\r', '\n'])) {
+            return None;
+        }
         let mut words = lines.next()?.split(' ');
         let (method, target) = (words.next()?, words.next()?);
         let tunnel = method == "CONNECT";
@@ -430,6 +487,40 @@ mod tests {
         assert_eq!(request.headers, ["Host: x"]);
         let tunnel = Request::read("CONNECT a.test:443 HTTP/1.1\r\n\r\n").unwrap();
         assert!(tunnel.tunnel && (tunnel.host, tunnel.port) == ("a.test", 443));
-        assert!(Request::read("GET / HTTP/1.1\r\n\r\n").is_none())
+        assert!(Request::read("GET / HTTP/1.1\r\n\r\n").is_none());
+        let hidden =
+            "GET http://a.test/ HTTP/1.1\r\nA: b\n\nGET http://127.0.0.1/ HTTP/1.1\r\n\r\n";
+        assert!(Request::read(hidden).is_none())
+    }
+
+    #[test]
+    fn hosts_do_not_reach_this_computer() {
+        for host in [
+            "localhost",
+            "LOCALHOST.",
+            "a.localhost",
+            "printer.local",
+            "nas",
+            "127.0.0.1",
+            "127.1",
+            "0x7f000001",
+            "0.0.0.0",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.1.1",
+            "100.100.1.1",
+            "::1",
+            "::",
+            "::ffff:127.0.0.1",
+            "fe80::1",
+            "fd00::1",
+            "127.0.0.1\0.a.test",
+        ] {
+            assert!(!is_outside(host, 443), "{host}")
+        }
+        assert!(is_outside("1.1.1.1", 8443) && is_outside("2606:4700::1111", 443));
+        // No server knows names with this end.
+        assert!(is_outside("api.invalid", 443) && !is_outside("api.invalid", 5432))
     }
 }

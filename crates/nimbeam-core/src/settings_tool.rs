@@ -248,6 +248,10 @@ fn refusal(s: &Settings, next: &Settings) -> Option<String> {
     if next.prefs.computer_browsers && !s.prefs.computer_browsers {
         return Some("only the user can turn on computer_browsers, in Settings → Threads".into());
     }
+    let shared = &s.prefs.proxy_hosts;
+    if next.prefs.proxy_hosts.iter().any(|x| !shared.contains(x)) {
+        return Some("only the user can add to proxy_hosts, in Settings → Network".into());
+    }
     if next.prefs.phones && !s.prefs.phones {
         return Some("only the user can turn on phones, in Settings → Devices".into());
     }

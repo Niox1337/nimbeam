@@ -1,12 +1,13 @@
-//! Lets agents on a host reach the tools of Nimbeam, and nothing else of this computer.
+//! Lets agents on a host reach the tools of Nimbeam, and the proxy of this computer if the user
+//! shares it with that host.
 //!
 //! Programs connect to a port of the host. For each of them the host sends a byte, and this
 //! computer answers with a connection to a second port. The two are then joined.
 
-use super::serve::standard_input;
+use super::{call::carried, known, serve::standard_input};
 use crate::{
-    random_key,
-    runtime::bridge::{each_client, join},
+    data_dir, random_key,
+    runtime::bridge::{bridge, bridge_address, each_client, join},
 };
 use std::{
     collections::HashMap,
@@ -25,6 +26,10 @@ use winc_backend::{
 };
 
 const KEY_BYTES: usize = 64;
+/// Comes before the key when a terminal on the host asks for the variables of the proxy.
+const ASK: u8 = b'?';
+/// How long a terminal waits for them.
+const ANSWER: Duration = Duration::from_secs(5);
 
 /// The key and the two ports of a gate.
 #[derive(Clone, Debug)]
@@ -38,6 +43,26 @@ impl Gate {
     pub(super) fn programs(&self) -> u16 {
         port(&self.ports)
     }
+
+    /// The address of the proxy for programs there.
+    pub(super) fn proxy(&self) -> String {
+        bridge_address(self.programs(), &self.key)
+    }
+}
+
+/// The hosts that may use the proxy of this computer, as the user reads their names.
+static SHARED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Chooses the hosts that may use the proxy of this computer.
+pub fn share_proxy(hosts: &[String]) {
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    shared.clear();
+    shared.extend_from_slice(hosts)
+}
+
+pub(super) fn shares_proxy(target: &Target) -> bool {
+    let shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    shared.iter().any(|name| *name == target.display_name())
 }
 
 /// The last gate of each host. A program that still runs there knows its address.
@@ -81,6 +106,14 @@ pub(super) fn keep_gate() -> io::Result<()> {
         out.write_all(&listener.local_addr()?.port().to_le_bytes())?
     }
     out.flush()?;
+    let data = data_dir();
+    let noted = std::fs::create_dir_all(format!("{data}/shells")).and_then(|()| {
+        let file = key_file(&data, programs.local_addr()?.port());
+        crate::write_whole(&file, &String::from_utf8_lossy(&key))
+    });
+    if let Err(e) = noted {
+        eprintln!("{e}")
+    }
     let (tx, waiting) = mpsc::channel();
     thread::Builder::new().spawn(move || {
         each_client(&programs, |program| {
@@ -91,6 +124,20 @@ pub(super) fn keep_gate() -> io::Result<()> {
     thread::Builder::new().spawn(move || join_answers(&answers, waiting, key))?;
     io::copy(&mut input, &mut io::sink())?;
     Ok(())
+}
+
+/// Where terminals of the host find the key of the gate. Only the user can read it.
+fn key_file(data: &str, port: u16) -> String {
+    format!("{data}/shells/{port}")
+}
+
+/// Asks through the gate for the variables that lead to the proxy of the user's computer.
+pub(super) fn shared_variables(data: &str, port: u16) -> io::Result<Vec<(String, String)>> {
+    let key = std::fs::read(key_file(data, port))?;
+    let mut gate = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), ANSWER)?;
+    gate.set_read_timeout(Some(ANSWER))?;
+    gate.write_all(&[&[ASK], &*key].concat())?;
+    Ok(serde_json::from_reader(gate)?)
 }
 
 /// Joins each connection that shows the key with the program that has waited longest.
@@ -120,6 +167,28 @@ fn join_answers(answers: &TcpListener, waiting: Receiver<TcpStream>, key: [u8; K
             }
         });
     })
+}
+
+/// Passes a program on the host on to what it asks for. A call of a tool is a JSON object, and what
+/// a terminal does not ask is for the proxy.
+fn serve(mut program: TcpStream, key: &str, target: &Target) -> io::Result<()> {
+    program.set_read_timeout(Some(Duration::from_secs(60)))?;
+    let mut first = [0];
+    let asks = program.peek(&mut first)? == 1 && first == [ASK];
+    if asks {
+        let mut shown = [0; KEY_BYTES + 1];
+        program.read_exact(&mut shown)?;
+        if shown[1..] == *key.as_bytes() {
+            let host = known(target).unwrap_or_default();
+            serde_json::to_writer(program, &carried(target, &host))?
+        }
+        return Ok(());
+    }
+    if shares_proxy(target) && first != *b"{" {
+        bridge(program, key, true);
+        return Ok(());
+    }
+    join(program, crate::services::open_call()?)
 }
 
 /// Starts the side of the host.
@@ -162,7 +231,7 @@ pub(super) fn open_gate(target: &Target) -> io::Result<Gate> {
                 if let Ok(mut program) = remote::open_port(&target, answers)
                     && program.write_all(key.as_bytes()).is_ok()
                 {
-                    let _ = crate::services::open_call().and_then(|calls| join(program, calls));
+                    let _ = serve(program, &key, &target);
                 }
             });
         }

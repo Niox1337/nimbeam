@@ -75,6 +75,7 @@ impl State {
         self.stage.policy = self.settings.prefs.orchestra;
         self.stage.auto_play = self.settings.prefs.orchestra_auto;
         nimbeam_core::end_with_connection(self.settings.prefs.end_with_connection);
+        nimbeam_core::share_proxy(&self.settings.prefs.proxy_hosts);
         self.brief();
         nimbeam_core::know_custom_agents(&self.settings.custom_agents);
         let before = take(&mut self.stage.available);

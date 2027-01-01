@@ -18,12 +18,13 @@ pub enum Section {
     Routines,
     Servers,
     Phones,
+    Network,
     Shortcuts,
     Storage,
     Archive,
     About,
 }
-pub const SECTIONS: [Section; 14] = [
+pub const SECTIONS: [Section; 15] = [
     Section::General,
     Section::Appearance,
     Section::Shortcuts,
@@ -35,6 +36,7 @@ pub const SECTIONS: [Section; 14] = [
     Section::Prompts,
     Section::Servers,
     Section::Phones,
+    Section::Network,
     Section::Storage,
     Section::Archive,
     Section::About,
@@ -68,6 +70,7 @@ impl Section {
             Self::Routines => mark!("Routines"),
             Self::Servers => mark!("MCP servers"),
             Self::Phones => mark!("Devices"),
+            Self::Network => mark!("Network"),
             Self::Shortcuts => mark!("Shortcuts"),
             Self::Storage => mark!("Storage"),
             Self::Archive => "Archive",
@@ -92,12 +95,14 @@ impl Section {
                 "Pull request needs attention",
                 "Dock badge",
                 "Taskbar badge",
-                "Network",
-                "Proxy",
-                "End agents on hosts when the connection is lost",
                 "Confirm @section",
                 "Before deleting",
                 "Before quitting while something runs or waits",
+            ],
+            Self::Network => &[
+                "Proxy",
+                "Hosts",
+                "End agents on hosts when the connection is lost",
             ],
             Self::Appearance => &[
                 "Theme",
@@ -328,6 +333,8 @@ pub enum Preference {
     KeepAwake,
     Updates,
     EndWithConnection,
+    /// Lets the agents on this host use the proxy, or no longer.
+    ProxyHost(String),
     Reveal,
     OpenConfig,
     RevealConfig,
@@ -538,6 +545,14 @@ pub fn preference(s: &mut State, action: Preference) {
         Preference::EndWithConnection => {
             prefs.end_with_connection = !prefs.end_with_connection;
             nimbeam_core::end_with_connection(prefs.end_with_connection)
+        }
+        Preference::ProxyHost(host) => {
+            let count = prefs.proxy_hosts.len();
+            prefs.proxy_hosts.retain(|h| *h != host);
+            if prefs.proxy_hosts.len() == count {
+                prefs.proxy_hosts.push(host)
+            }
+            nimbeam_core::share_proxy(&prefs.proxy_hosts)
         }
         Preference::OpenConfig => {
             s.page.config.open = true;

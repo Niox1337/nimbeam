@@ -22,7 +22,8 @@ send_with_cmd: Command Return sends, Return starts a new line
 suggest: the agent suggests the next prompt after a turn, Tab takes it, costs a short request
 editor: app for files and folders, empty for the system default
 language: id of a language of the interface: en, zh-Hans or one made under languages. Empty follows the system
-proxy: address for agents and Git such as socks5://127.0.0.1:7891, empty for the system, off for none, not for SSH hosts
+proxy: address for agents and Git such as socks5://127.0.0.1:7891, empty for the system, off for none
+proxy_hosts: SSH hosts without an own proxy whose agents use this one, such as me@server
 end_with_connection: agents on hosts end when the connection is lost instead of going on
 folded: collapsed folders in the Timeline
 folded_threads: ids of threads whose forks are collapsed in the Timeline

@@ -74,6 +74,7 @@ fn a_change_that_would_not_work_is_refused_with_the_reason() {
             json!({"prefs":{"computer_browsers":true}}),
             "computer_browsers",
         ),
+        (json!({"prefs":{"proxy_hosts":["a@b"]}}), "proxy_hosts"),
         (json!({"prefs":{"them":"dark"}}), "prefs.them"),
         (json!({"prefs":{"confirm_quits":false}}), "confirm_quits"),
         (json!({"prefs":{"theme":"pink"}}), "theme"),

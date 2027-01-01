@@ -16,6 +16,8 @@ pub const PROXY_OFF: &str = "off";
 
 const NAMES: [&str; 3] = ["http_proxy", "https_proxy", "all_proxy"];
 const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+/// The networks that a host reaches by itself.
+const PRIVATE: &str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 const FRESH: Duration = Duration::from_secs(10);
 #[cfg(any(target_os = "macos", windows))]
 const READ_LIMIT: Duration = Duration::from_secs(2);
@@ -373,6 +375,49 @@ pub fn use_proxy(cmd: &mut Command) {
 pub(super) fn upstream(tunnel: bool) -> Option<String> {
     let [http, https, all] = current().proxies().to;
     if tunnel { https } else { http }.or(all)
+}
+
+/// Whether a computer with these variables reaches the network through a proxy of its own.
+pub(crate) fn has_proxy(variables: &[(String, String)]) -> bool {
+    let named = |name: &str| NAMES.iter().any(|n| n.eq_ignore_ascii_case(name));
+    variables
+        .iter()
+        .any(|(name, value)| named(name) && !value.is_empty())
+        || !current().proxies().is_empty()
+}
+
+/// Whether this computer has a proxy, as far as is known without asking the system.
+pub(crate) fn knows_proxy() -> bool {
+    let now = current();
+    match &*now.setting {
+        PROXY_OFF => false,
+        "" => {
+            let system = now.system.as_ref();
+            !now.shell.is_empty() || system.is_some_and(|(_, proxies)| !proxies.is_empty())
+        }
+        _ => true,
+    }
+}
+
+/// The variables that lead programs on a host to the proxy of this computer, or none without one.
+/// `bridge` is its address there, and `direct` names what the host reaches by itself.
+pub(crate) fn carried_proxy(bridge: &str, direct: Option<&str>) -> Vec<(String, String)> {
+    let [http, https, all] = current().proxies().to;
+    let to = [http.or(all.clone()), https.or(all.clone()), all];
+    let mut out = Vec::new();
+    for (name, address) in NAMES.iter().zip(to) {
+        // A host reaches a proxy with an encrypted connection by itself.
+        let own = address.map(|a| match a.starts_with("https://") {
+            true => a,
+            false => bridge.into(),
+        });
+        out.extend(own.map(|address| ((*name).to_owned(), address)))
+    }
+    if !out.is_empty() {
+        let direct = direct.map(|hosts| format!(",{hosts}")).unwrap_or_default();
+        out.push(("no_proxy".into(), format!("{PRIVATE}{direct}")))
+    }
+    out
 }
 
 #[cfg(test)]

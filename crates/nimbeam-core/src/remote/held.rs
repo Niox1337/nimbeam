@@ -1,7 +1,7 @@
 //! The side of this computer for agents on hosts that go on without a connection.
 
 use super::{
-    call::{Run, server_program},
+    call::{Run, server_program, with_proxy},
     host_of, hosts, is_connected,
     keep::Order,
     known,
@@ -238,7 +238,7 @@ impl Output {
             exec = exec.arg(data.unwrap_or_default()).arg(&self.held.id);
             place = &root
         }
-        let running = remote::spawn(place, &exec)?;
+        let running = remote::spawn(place, &with_proxy(&self.folder, exec))?;
         let line = self.held.line.clone();
         let link = line.begin();
         let mut input = running.input();

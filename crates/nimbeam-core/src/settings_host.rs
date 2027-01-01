@@ -20,6 +20,7 @@ const OWN: [(&str, &[&str]); 3] = [
             "phones_choose",
             "pins",
             "proxy",
+            "proxy_hosts",
             "relay",
             "relay_address",
         ],

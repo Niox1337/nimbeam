@@ -1085,6 +1085,16 @@ impl<'a> Sheet<'a, '_> {
                     let r = icon_button(ui, look, "clock", t!("Continue when the limit resets"));
                     on(s, r, || Msg::Cue(CueMsg::Resume(t.id)))
                 }
+                if can_share_proxy(&t.folder, &t.entries[e].text)
+                    && let Some(host) = nimbeam_core::host_of(&t.folder)
+                {
+                    let host = host.display_name();
+                    let label = t!("Share proxy with {host}", host);
+                    let r = chip(ui, look, &label, |ui| symbol(ui, look, "server", 12., WAIT));
+                    let hint = t!("{host} has no proxy. Opens the Network settings.", host);
+                    hint_label(ui, look, &r, &hint, "");
+                    on(s, r, || Msg::Preference(Preference::Show(Section::Network)))
+                }
                 for m in g.alternatives(self.i) {
                     let label = t!("Continue with {name}", name = s.settings.label(m));
                     let r = ui.key(member_key(m), |ui| {
@@ -1097,6 +1107,29 @@ impl<'a> Sheet<'a, '_> {
                 }
             })
     }
+}
+
+/// Whether an agent on a host failed as it does without the proxy that this computer has.
+fn can_share_proxy(folder: &str, fault: &str) -> bool {
+    const SIGNS: [&str; 15] = [
+        "unable to connect",
+        "connection error",
+        "failed to connect",
+        "econn",
+        "etimedout",
+        "enotfound",
+        "eai_again",
+        "timed out",
+        "timeout",
+        "fetch failed",
+        "resolve",
+        "network",
+        "sending request",
+        "region",
+        "location",
+    ];
+    let fault = fault.to_ascii_lowercase();
+    SIGNS.iter().any(|sign| fault.contains(sign)) && nimbeam_core::could_share_proxy(folder)
 }
 
 /// What goes back to the point before a prompt. The files are only offered with a checkpoint.

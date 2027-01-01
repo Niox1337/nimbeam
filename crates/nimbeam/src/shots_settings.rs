@@ -69,6 +69,11 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
         s.settings.turn(Agent::Custom(7), true);
         s.offer()
     }
+    if section == Section::Network {
+        s.settings.prefs.proxy_hosts = ["testhost", "a-long-user-name@build-server.example.com"]
+            .map(Into::into)
+            .into()
+    }
     if section == Section::Phones {
         let phone = |key: &str, name: &str, kind: &str| PairedPhone {
             key: key.into(),
@@ -308,7 +313,7 @@ fn settings_overlays_shots() {
                 Setting::InterfaceFont,
                 "No such family",
             ),
-            ("invalid-proxy", Section::General, Setting::Proxy, "http://"),
+            ("invalid-proxy", Section::Network, Setting::Proxy, "http://"),
             (
                 "relay",
                 Section::Phones,

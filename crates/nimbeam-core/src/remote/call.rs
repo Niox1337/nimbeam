@@ -1,7 +1,14 @@
-use super::{Host, hang_up, host_of, hosts, is_remote, known, own_path, remote_folder};
+use super::{
+    Host,
+    gate::{Gate, shares_proxy},
+    hang_up, host_of, hosts, is_remote, known, own_path, remote_folder,
+};
 use crate::{
     Change, Comparison, Disk, FileJob, Folders, GitError, GitReply, GitWork, MergeResult,
-    PullBranch, PullReport, PullText, Sources, Untrusted, changes::trusted_on, checkpoint_now,
+    PullBranch, PullReport, PullText, Sources, Untrusted,
+    changes::trusted_on,
+    checkpoint_now,
+    runtime::{carried_proxy, knows_proxy},
 };
 use nimbeam_locale::t;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -105,6 +112,43 @@ pub(super) fn program(host: &Host, login: bool, mode: &str) -> Exec {
 /// The argument before the mode that adds the variables of the login shell.
 pub(super) const LOGIN: &str = "login";
 
+/// Lets a program on the host of the folder use the proxy of this computer, if the user shares it and
+/// the host has none.
+pub(crate) fn with_proxy(folder: &str, exec: Exec) -> Exec {
+    match host_of(folder).and_then(|target| Some((known(&target)?, target))) {
+        Some((host, target)) => proxied(&target, &host, exec),
+        None => exec,
+    }
+}
+
+fn proxied(target: &Target, host: &Host, exec: Exec) -> Exec {
+    let carried = carried(target, host).into_iter();
+    carried.fold(exec, |exec, (name, value)| exec.env(name, value))
+}
+
+/// The gate of a host that uses the proxy of this computer.
+pub(super) fn shared_gate<'a>(target: &Target, host: &'a Host) -> Option<&'a Gate> {
+    let gate = host.gate.as_ref()?;
+    (!host.proxy && shares_proxy(target)).then_some(gate)
+}
+
+/// The variables that lead programs on the host to the proxy of this computer.
+pub(super) fn carried(target: &Target, host: &Host) -> Vec<(String, String)> {
+    let Some(gate) = shared_gate(target, host) else {
+        return vec![];
+    };
+    let mut own = host.variables.iter();
+    let direct = own.find(|(name, _)| name.eq_ignore_ascii_case("no_proxy"));
+    carried_proxy(&gate.proxy(), direct.map(|(_, hosts)| hosts.as_str()))
+}
+
+/// Whether the host of the folder is without a proxy while this computer has one it does not share.
+pub fn could_share_proxy(folder: &str) -> bool {
+    let host = host_of(folder).and_then(|target| Some((known(&target)?, target)));
+    host.is_some_and(|(host, target)| host.ready && !host.proxy && !shares_proxy(&target))
+        && knows_proxy()
+}
+
 pub fn is_connected(target: &Target) -> bool {
     remote::is_connected(target) && known(target).is_some_and(|host| host.ready)
 }
@@ -143,7 +187,7 @@ pub(super) fn ask<R: DeserializeOwned>(
             | Call::CreatePull(..)
             | Call::ReadPull(..)
     );
-    let exec = program(host, login, "call").keep_stdin();
+    let exec = proxied(target, host, program(host, login, "call")).keep_stdin();
     let mut running = remote::spawn(&root, &exec)?;
     // Dropping the input closes it.
     running.input().write_all(request.to_string().as_bytes())?;

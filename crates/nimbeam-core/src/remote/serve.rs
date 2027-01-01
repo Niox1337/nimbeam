@@ -3,13 +3,13 @@
 use super::{
     Host,
     call::{Call, LOGIN, Prepare, Request, Run},
-    gate::keep_gate,
+    gate::{keep_gate, shared_variables},
     keep, shell,
 };
 use crate::{
     ENSEMBLE, Environment, Member, changes, configure_proxy, data_dir, files, locate,
     runtime::{
-        RunFile,
+        RunFile, has_proxy,
         locate::{home_dir, member_command},
         read_login, setup_command,
     },
@@ -75,6 +75,26 @@ fn hide_connection() {
     }
 }
 
+/// Continues as the program that the arguments name, with the variables of the proxy.
+#[cfg(unix)]
+fn go_on(mut args: impl Iterator<Item = String>) -> io::Result<i32> {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(args.next().unwrap_or_default());
+    crate::use_proxy(&mut command);
+    Err(command.args(args).exec())
+}
+
+/// Writes the variables of the proxy for the PowerShell that started this program.
+#[cfg(not(unix))]
+fn go_on(_: impl Iterator<Item = String>) -> io::Result<i32> {
+    for (name, value) in crate::proxy_variables() {
+        if let Some(value) = value {
+            println!("{name}={value}")
+        }
+    }
+    Ok(0)
+}
+
 /// Runs the part of the program that its first argument names. Returns the exit code.
 pub fn serve() -> io::Result<i32> {
     configure_proxy("", &Environment::default());
@@ -115,6 +135,16 @@ pub fn serve() -> io::Result<i32> {
         Some("shell") => {
             let mut next = || modes.next().unwrap_or_default();
             Err(shell::start(&next(), &next()))
+        }
+        Some("shared") => {
+            let data = modes.next().unwrap_or_default();
+            let port = modes.next().and_then(|port| port.parse().ok()).unwrap_or(0);
+            for (name, value) in shared_variables(&data, port).unwrap_or_default() {
+                // SAFETY: The program has a single thread here.
+                unsafe { std::env::set_var(name, value) }
+            }
+            configure_proxy("", &Environment::default());
+            go_on(modes)
         }
         Some("setup") => {
             let p: Prepare = header()?;
@@ -294,6 +324,7 @@ fn describe(names: &[String]) -> io::Result<Host> {
         home: home_dir().unwrap_or_default(),
         program: std::env::current_exe()?.to_string_lossy().into_owned(),
         data,
+        proxy: has_proxy(&variables),
         variables,
         agents,
         ready: false,

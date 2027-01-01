@@ -321,6 +321,13 @@ pub(super) fn bindings(raw: &Value, cmd: bool) -> Bindings {
     add(
         SETTINGS,
         Window,
+        "settings_network",
+        mark!("Settings / Network"),
+        "",
+    );
+    add(
+        SETTINGS,
+        Window,
         "settings_shortcuts",
         mark!("Settings / Shortcuts"),
         "",

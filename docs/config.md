@@ -159,7 +159,8 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
 | `suggest` | boolean | `true` | After a turn, let the agent of the open thread suggest the next prompt in the empty prompt box. Tab takes it. Each suggestion is a short request with the lowest effort of the model. |
 | `editor` | string | `""` | Name the app for opening files and folders. An empty string uses the system default. |
-| `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH only use a proxy that is set there. |
+| `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH only use a proxy that is set there, or this one if they are in `proxy_hosts`. |
+| `proxy_hosts` | array of strings | `[]` | Hosts over SSH whose agents, services, terminals and Git use the proxy of this computer when the host has none, such as `me@server`. They cannot reach this computer or its local network through it. Programs use it from their next start, and lose it at once when you take the host out. |
 | `end_with_connection` | boolean | `false` | End an agent over SSH when the connection to its host is lost. Otherwise it goes on there for up to a day and Nimbeam picks it up again. It applies to agents that start after the change. |
 | `folded` | string[] | `[]` | Keep these folder paths collapsed in the Timeline. |
 | `folded_threads` | integer[] | `[]` | Keep the forks of these threads collapsed in the Timeline. |
@@ -326,6 +327,7 @@ A key consists of `mod`, `cmd`, `ctrl`, `alt` or `shift` and a character or one 
 | `settings_workflows` | None | Settings / Workflows |
 | `settings_servers` | None | Settings / MCP servers |
 | `settings_phones` | None | Settings / Devices |
+| `settings_network` | None | Settings / Network |
 | `settings_shortcuts` | None | Settings / Shortcuts |
 | `settings_storage` | None | Settings / Storage |
 | `settings_archive` | None | Settings / Archive |

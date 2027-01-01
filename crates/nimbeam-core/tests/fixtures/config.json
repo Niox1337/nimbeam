@@ -71,6 +71,7 @@
     "delete_after": 90,
     "orchestra": "best",
     "orchestra_auto": true,
+    "proxy_hosts": ["me@server"],
     "end_with_connection": true
   },
   "choices": [

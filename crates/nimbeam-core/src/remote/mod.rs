@@ -14,10 +14,13 @@ mod wsl;
 
 pub use askpass::*;
 pub(crate) use call::{
-    Call, Prepare, Run as AgentRun, call, git, open, pull, server_program, there,
+    Call, Prepare, Run as AgentRun, call, git, open, pull, server_program, there, with_proxy,
 };
-pub use call::{hang_up_stalled, is_connected, list_remote_folders, near_port, upload};
+pub use call::{
+    could_share_proxy, hang_up_stalled, is_connected, list_remote_folders, near_port, upload,
+};
 pub use connect::*;
+pub use gate::share_proxy;
 pub use held::{end_with_connection, parted_hosts};
 pub use serve::serve;
 pub use shell::{shell_name, watch_shell};
@@ -50,10 +53,12 @@ pub struct Host {
     /// The variables of the login shell that Nimbeam needs itself.
     variables: Vec<(String, String)>,
     agents: Vec<String>,
+    /// Whether the host reaches the network through a proxy of its own.
+    proxy: bool,
     /// Whether this belongs to the present connection.
     #[serde(skip)]
     ready: bool,
-    /// The way back to this computer, for the tools of agents.
+    /// The way back to this computer, for the tools of agents and a shared proxy.
     #[serde(skip)]
     gate: Option<Gate>,
 }
@@ -80,6 +85,7 @@ fn forget(target: &Target) {
             home: host.home.clone(),
             data: host.data.clone(),
             agents: host.agents.clone(),
+            proxy: host.proxy,
             ..Host::default()
         })
     }
@@ -233,6 +239,10 @@ pub fn terminal_command(
     let at = winc_backend::locate(Path::new(folder))?;
     let host = known(&at.target).filter(|host| !host.program.is_empty());
     let named = name.zip(host.as_deref());
+    let gate = host.as_deref().and_then(|host| {
+        let port = call::shared_gate(&at.target, host)?.programs();
+        Some((host, port))
+    });
     let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let unix = || {
         let path = quoted(&String::from_utf8_lossy(&at.path));
@@ -249,7 +259,12 @@ pub fn terminal_command(
         } else {
             ""
         };
-        format!("cd {path} && exec {hide}{shell}")
+        let shared = gate.map(|(host, port)| {
+            let (program, data) = (quoted(&host.program), quoted(&host.data));
+            format!("{program} shared {data} {port} ")
+        });
+        let shared = shared.unwrap_or_default();
+        format!("cd {path} && exec {hide}{shared}{shell}")
     };
     if let Some(distro) = at.target.distro() {
         let args = ["~", "-d", distro, "--exec", "sh", "-c", &unix()].map(String::from);
@@ -280,7 +295,13 @@ pub fn terminal_command(
                     ("-NoExit", script)
                 }
             };
-            let script = encode_powershell(&script);
+            let shared = gate.map(|(host, port)| {
+                let (program, data) = (powershell_text(&host.program), powershell_text(&host.data));
+                format!(
+                    "& {program} shared {data} {port} | ForEach-Object {{ $n,$v=$_ -split '=',2; Set-Item \"Env:$n\" $v }}\n"
+                )
+            });
+            let script = encode_powershell(&(shared.unwrap_or_default() + &script));
             format!("powershell -NoLogo {option} -EncodedCommand {script}")
         }
         None => unix(),

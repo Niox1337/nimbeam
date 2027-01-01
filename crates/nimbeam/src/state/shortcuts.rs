@@ -183,6 +183,7 @@ pub fn command(s: &State, id: &str) -> Option<Msg> {
         "settings_servers" => show(Section::Servers),
         "settings_threads" => show(Section::Threads),
         "settings_phones" => show(Section::Phones),
+        "settings_network" => show(Section::Network),
         "settings_storage" => show(Section::Storage),
         "settings_shortcuts" => show(Section::Shortcuts),
         "settings_archive" => show(Section::Archive),
