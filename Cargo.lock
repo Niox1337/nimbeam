@@ -1806,6 +1806,7 @@ dependencies = [
  "nimbeam-style",
  "plinth-markdown",
  "qrcodegen",
+ "ring",
  "ropey",
  "serde",
  "serde_json",

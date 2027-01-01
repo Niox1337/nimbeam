@@ -7,6 +7,7 @@ Nimbeam has no telemetry and no account. Conversations are plain files on your c
 - **Usage** checks your DeepSeek balance at `api.deepseek.com` with the key saved in Settings or, if none is saved, with `DEEPSEEK_API_KEY` from your environment or login shell.
 - **Model scores** for workflows and Orchestra are public rankings from Hugging Face. They are read again when the saved ones are older than a day.
 - **Computer use** downloads its driver from GitHub when you turn it on.
+- **Updates** asks GitHub for the newest release once an hour. Turn it off in Settings → About. A new version is only downloaded when you click it.
 - **Changes** asks the GitHub CLI for the pull request of your branch if it is installed and signed in. Nimbeam never sees its token.
 
 ## Agents

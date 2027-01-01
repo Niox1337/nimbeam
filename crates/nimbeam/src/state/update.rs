@@ -71,6 +71,7 @@ pub enum Msg {
     Phones(PhonesMsg),
     Remotes(RemotesMsg),
     Custom(CustomMsg),
+    Updates(UpdateMsg),
     Review(ReviewMsg),
     Inspect(Inspect),
     OpenFile(String),
@@ -267,6 +268,7 @@ impl State {
             MoveFocus(target) => self.focus(target),
             Keys(a) => update_keys(self, a),
             Meter(a) => meter_update(self, a),
+            Updates(a) => update_release(self, a),
             New => {
                 if self.composer.drafts.unreadable {
                     self.notice = t!("Drafts could not be read. Changes will not be saved.").into()

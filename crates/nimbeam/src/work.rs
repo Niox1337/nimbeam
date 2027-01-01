@@ -122,6 +122,7 @@ pub struct Work {
     background: bool,
     awake: Awake,
     listening: bool,
+    release: ReleaseJob,
 }
 
 /// A message for the notification centre.
@@ -136,7 +137,10 @@ impl Work {
     pub fn new(dir: String, file: nimbeam_core::Config, notify: Notify) -> std::io::Result<Self> {
         watch_notices(notify.clone());
         on_saved(notify.clone());
-        let clean = || remove_unused(&nimbeam_core::store_dir(), &nimbeam_core::data_dir());
+        let clean = || {
+            let _ = remove_unused(&nimbeam_core::store_dir(), &nimbeam_core::data_dir());
+            clear_update()
+        };
         std::thread::Builder::new().spawn(clean)?;
         Ok(Self {
             wake: Wake::new(notify.clone(), 2_000_000_000),
@@ -189,6 +193,7 @@ impl Work {
             background: false,
             awake: Awake::default(),
             listening: false,
+            release: ReleaseJob::default(),
         })
     }
 
@@ -366,12 +371,14 @@ impl Work {
         keep_drafts(s, &self.dir, now, false);
         clock(s);
         let left = s.due_ms(now).map(|at| at.saturating_sub(s.now_ms));
+        let look = update_work(s, &mut self.release, &self.notify);
         let after = due.map(|at| at.saturating_sub(now).div_ceil(1_000_000));
         let retry = self.config.as_ref().and_then(|c| c.retry_in(s.now_ms));
         self.alarm.set(
             left.into_iter()
                 .chain(after)
                 .chain(retry)
+                .chain(look)
                 .min()
                 .map(|ms| Duration::from_millis(ms.max(1))),
         )
