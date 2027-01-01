@@ -29,7 +29,7 @@ A lightweight, native workspace for AI coding agents on macOS, Windows and Linux
 | **All connected** | Phone, browser, a second computer and hosts over SSH |
 | **Yours** | Themes, fonts and shortcuts. Or ask an agent to change the settings |
 
-Works with Claude Code, Codex, Antigravity, DeepSeek, Grok, OpenCode, Gemini, Copilot,<br>WorkBuddy, Kimi, Qwen, Qoder, TRAE, MiniMax, Pi and any program that speaks ACP.
+Works with Claude Code, Codex, Antigravity, DeepSeek, Grok, OpenCode, Gemini, Copilot,<br>WorkBuddy, Kimi, Qwen, Qoder, TRAE, MiniMax, Pi, Pi Rust and any program that speaks ACP.
 
 ## Start
 

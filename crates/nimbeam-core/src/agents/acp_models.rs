@@ -9,6 +9,8 @@ pub struct AcpOptions {
     pub(crate) mode: AcpSelect,
     pub(crate) model: AcpSelect,
     pub(crate) effort: AcpSelect,
+    /// What the program says about itself when a session starts, as a message of its own.
+    pub(crate) notice: String,
 }
 
 impl Default for AcpOptions {
@@ -19,6 +21,7 @@ impl Default for AcpOptions {
             mode: Default::default(),
             model: Default::default(),
             effort: Default::default(),
+            notice: Default::default(),
         }
     }
 }
@@ -39,7 +42,13 @@ pub(crate) fn acp_items(list: &Value, field: &str) -> Vec<ModelItem> {
         }
         let id = text_at(option, field);
         if !id.is_empty() {
-            items.push(named(id, text_at(option, "name")))
+            let mut item = named(id, text_at(option, "name"));
+            let meta = &option["_meta"];
+            if flag_at(meta, "supportsReasoningEffort") {
+                let levels = rows(&meta["reasoningEfforts"]).iter();
+                item.levels = levels.map(|level| text_at(level, "id").into()).collect()
+            }
+            items.push(item)
         }
     }
     items

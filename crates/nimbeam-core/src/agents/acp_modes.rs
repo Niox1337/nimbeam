@@ -26,6 +26,7 @@ pub(crate) fn acp_auto(agent: Agent) -> &'static str {
 pub(crate) fn acp_bypass(agent: Agent, select: &AcpSelect) -> &'static str {
     match agent {
         Agent::Gemini | Agent::Qwen => "yolo",
+        Agent::PiRust => "bypass",
         Agent::Copilot => "allow-all",
         Agent::WorkBuddy | Agent::MiniMax => "bypassPermissions",
         Agent::Qoder if select.current == "yolo" || offers_mode(select, "yolo") => "yolo",
@@ -241,9 +242,10 @@ pub(crate) fn acp_current(update: &Value, job: &mut Job, out: &mut Vec<Event>) {
     let agent = job.seat.agent;
     let select = &job.acp.mode;
     let profile = agent.profile();
-    let mode = if profile.read_modes.contains(&id) {
+    let edit = profile.edit_modes.contains(&id);
+    let mode = if profile.read_modes.contains(&id) && (!edit || job.mode == Mode::ReadOnly) {
         Some(Mode::ReadOnly)
-    } else if profile.edit_modes.contains(&id) {
+    } else if edit {
         Some(Mode::Ask)
     } else if id == acp_auto(agent) {
         Some(Mode::Auto)

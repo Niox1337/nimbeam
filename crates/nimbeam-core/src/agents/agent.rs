@@ -22,13 +22,14 @@ pub enum Agent {
     TRAE,
     MiniMax,
     Pi,
+    PiRust,
     /// A program the user has added, with its number.
     #[serde(untagged)]
     Custom(#[serde(with = "super::custom::custom_name")] u64),
 }
 
 /// Every known agent, in the order the interface shows them.
-pub const ENSEMBLE: [Agent; 15] = [
+pub const ENSEMBLE: [Agent; 16] = [
     Agent::Claude,
     Agent::Codex,
     Agent::Antigravity,
@@ -44,6 +45,7 @@ pub const ENSEMBLE: [Agent; 15] = [
     Agent::TRAE,
     Agent::MiniMax,
     Agent::Pi,
+    Agent::PiRust,
 ];
 
 /// What Nimbeam needs to know to run one agent. Each agent has a file that fills this in.
@@ -95,6 +97,7 @@ impl Agent {
             Self::TRAE => super::trae::trae_profile(),
             Self::MiniMax => super::minimax::minimax_profile(),
             Self::Pi => super::pi::pi_profile(),
+            Self::PiRust => super::pi_rust::pi_rust_profile(),
             Self::Custom(_) => super::custom::custom_profile(self),
         }
     }
@@ -126,6 +129,14 @@ impl Agent {
 
     pub fn program(self) -> &'static str {
         self.profile().program
+    }
+
+    /// What the user types in a terminal.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::PiRust => "pi",
+            _ => self.program(),
+        }
     }
 
     pub fn parse(name: &str) -> Option<Self> {

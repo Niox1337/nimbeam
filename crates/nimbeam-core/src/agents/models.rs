@@ -83,7 +83,7 @@ pub fn claude_models() -> Models {
 
 impl Models {
     pub fn levels(&self, model: &str) -> Vec<ModelItem> {
-        if matches!(self.agent, Agent::Codex | Agent::Pi)
+        if matches!(self.agent, Agent::Codex | Agent::Pi | Agent::PiRust)
             && let Some(item) = self.names.iter().find(|m| m.id == model)
         {
             return item.levels.iter().map(|id| named(id, "")).collect();

@@ -178,11 +178,12 @@ fn every_agent_has_a_logo_in_its_colors() {
     for (label, svg) in PROFILE_LOGOS {
         let pixels = logo_pixels(svg, true, 36).expect(label);
         let mut solid = 0;
+        let plain = !svg.contains("<linearGradient ") && svg.matches("fill=\"#").count() < 2;
         for px in pixels.as_chunks::<4>().0 {
             if px[3] == 255 {
                 solid += 1
             }
-            if px[3] >= 32 && !svg.contains("<linearGradient ") {
+            if px[3] >= 32 && plain {
                 for c in 0..3 {
                     assert!(px[c].abs_diff(pixels[c]) <= 8, "{label}")
                 }

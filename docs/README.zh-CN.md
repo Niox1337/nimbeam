@@ -29,7 +29,7 @@
 | **处处相连** | 手机、浏览器、另一台电脑和 SSH 主机 |
 | **由你定义** | 主题、字体和快捷键，也可以让智能体来改设置 |
 
-支持 Claude Code、Codex、Antigravity、DeepSeek、Grok、OpenCode、Gemini、Copilot、<br>WorkBuddy、Kimi、Qwen、Qoder、TRAE、MiniMax、Pi，以及任何支持 ACP 的程序。
+支持 Claude Code、Codex、Antigravity、DeepSeek、Grok、OpenCode、Gemini、Copilot、<br>WorkBuddy、Kimi、Qwen、Qoder、TRAE、MiniMax、Pi、Pi Rust，以及任何支持 ACP 的程序。
 
 ## 开始使用
 

@@ -160,7 +160,7 @@ impl Member {
                 format!("{name}={}", quoted(&dir))
             });
         }
-        words.push(profile.program.into());
+        words.push(self.agent.command().into());
         words.extend(profile.sign_in.iter().copied().map(String::from));
         words.join(" ")
     }

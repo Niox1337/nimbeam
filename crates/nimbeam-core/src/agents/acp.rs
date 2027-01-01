@@ -174,6 +174,9 @@ pub(super) fn decode_acp_request(
                 };
                 text = format!("\n\n{media}\n\n")
             }
+            if text == job.acp.notice {
+                return;
+            }
             if parent.is_empty() {
                 job.said.push_str(&text);
                 out.push(Event::Delta(text));
@@ -444,6 +447,7 @@ fn acp_answered(v: &Value, id: &str, job: &mut Job, out: &mut Vec<Event>) {
                 out.push(Event::Finished);
                 return;
             }
+            job.acp.notice = text_at(&result["_meta"]["piAcp"], "startupInfo").into();
             if !std::mem::take(&mut job.refused).is_empty() {
                 out.push(drop_servers(job))
             }

@@ -681,7 +681,7 @@
   "$defs": {
     "agent": {
       "type": "string",
-      "pattern": "^([cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[oO][pP][eE][nN][cC][oO][dD][eE]|[gG][eE][mM][iI][nN][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][rR][oO][kK]|[dD][eE][eE][pP][sS][eE][eE][kK]|[wW][oO][rR][kK][bB][uU][dD][dD][yY]|[kK][iI][mM][iI]|[qQ][wW][eE][nN]|[qQ][oO][dD][eE][rR]|[tT][rR][aA][eE]|[mM][iI][nN][iI][mM][aA][xX]|[pP][iI]|[cC][uU][sS][tT][oO][mM][0-9]+)$",
+      "pattern": "^([cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[oO][pP][eE][nN][cC][oO][dD][eE]|[gG][eE][mM][iI][nN][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][rR][oO][kK]|[dD][eE][eE][pP][sS][eE][eE][kK]|[wW][oO][rR][kK][bB][uU][dD][dD][yY]|[kK][iI][mM][iI]|[qQ][wW][eE][nN]|[qQ][oO][dD][eE][rR]|[tT][rR][aA][eE]|[mM][iI][nN][iI][mM][aA][xX]|[pP][iI]|[pP][iI][rR][uU][sS][tT]|[cC][uU][sS][tT][oO][mM][0-9]+)$",
       "examples": [
         "claude",
         "codex",
@@ -698,6 +698,7 @@
         "trae",
         "minimax",
         "pi",
+        "pirust",
         "custom7"
       ],
       "description": "An agent name, in any letter case. An added agent is called custom and its number."

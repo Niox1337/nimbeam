@@ -53,7 +53,7 @@ An invalid value falls back to its default. If the JSON cannot be parsed, Nimbea
 
 Point `$schema` at a local copy of [config.schema.json](config.schema.json) for editor validation. Nimbeam only writes this field if you supplied it.
 
-Agent names are `claude`, `codex`, `antigravity`, `opencode`, `gemini`, `copilot`, `grok`, `deepseek`, `workbuddy`, `kimi`, `qwen`, `qoder`, `trae`, `minimax`, `pi`. An added agent is called `custom` and its number, such as `custom7`.
+Agent names are `claude`, `codex`, `antigravity`, `opencode`, `gemini`, `copilot`, `grok`, `deepseek`, `workbuddy`, `kimi`, `qwen`, `qoder`, `trae`, `minimax`, `pi`, `pirust`. An added agent is called `custom` and its number, such as `custom7`.
 
 ## Accounts and model choices
 

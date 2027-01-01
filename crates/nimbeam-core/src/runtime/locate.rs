@@ -1,4 +1,4 @@
-use crate::{Agent, DEEPSEEK_VARIABLE, Member, data_dir};
+use crate::{Agent, DEEPSEEK_VARIABLE, Member, PI_RUST, data_dir, is_pi_rust};
 use std::{
     cell::RefCell,
     env, fs, io,
@@ -200,6 +200,17 @@ pub(crate) fn locate_in(program: &str, dirs: &[PathBuf]) -> Option<String> {
         let found = nimbeam_git::git::find_git_in_path(Some(&joined))?;
         return found.into_os_string().into_string().ok();
     }
+    // Both Pi programs are called pi.
+    match program {
+        "pi" => find(program, dirs, |path| !is_pi_rust(path)),
+        PI_RUST => find("pi", dirs, is_pi_rust),
+        _ => None,
+    }
+    .or_else(|| find(program, dirs, |_| true))
+}
+
+/// The first program of this name that fits.
+fn find(program: &str, dirs: &[PathBuf], fits: impl Fn(&Path) -> bool) -> Option<String> {
     #[cfg(windows)]
     let names = if Path::new(program).extension().is_some_and(|e| {
         ["exe", "cmd", "bat"]
@@ -216,7 +227,7 @@ pub(crate) fn locate_in(program: &str, dirs: &[PathBuf]) -> Option<String> {
     for dir in dirs.iter().filter(usable) {
         for name in &names {
             let path = dir.join(name);
-            if nimbeam_git::shell::is_executable(&path) {
+            if nimbeam_git::shell::is_executable(&path) && fits(&path) {
                 return path.into_os_string().into_string().ok();
             }
         }
