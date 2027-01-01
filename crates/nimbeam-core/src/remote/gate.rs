@@ -1,5 +1,5 @@
-//! Lets agents on a host reach the tools of Nimbeam, and the proxy of this computer if the user
-//! shares it with that host.
+//! Lets agents on a host reach the tools of Nimbeam, and the network of this computer if the user
+//! chooses it for that host.
 //!
 //! Programs connect to a port of the host. For each of them the host sends a byte, and this
 //! computer answers with a connection to a second port. The two are then joined.
@@ -50,10 +50,10 @@ impl Gate {
     }
 }
 
-/// The hosts that may use the proxy of this computer, as the user reads their names.
+/// The hosts that use the network of this computer, as the user reads their names.
 static SHARED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Chooses the hosts that may use the proxy of this computer.
+/// Chooses the hosts that use the network of this computer.
 pub fn share_proxy(hosts: &[String]) {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
     shared.clear();

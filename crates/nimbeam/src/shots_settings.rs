@@ -330,6 +330,7 @@ fn settings_overlays_shots() {
         for (name, section, menu) in [
             ("store", Section::Storage, Setting::Store),
             ("delete", Section::Archive, Setting::DeleteAfter),
+            ("host", Section::Network, Setting::Host(0)),
         ] {
             let mut s = settings_sample(section, theme);
             s.settings.prefs.archive_after = 30;

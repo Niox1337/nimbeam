@@ -195,6 +195,8 @@ pub enum Setting {
     Editor,
     Language,
     Proxy,
+    /// The network of a host, by its place among `network_hosts`.
+    Host(usize),
     Relay,
     Store,
     ArchiveAfter,
@@ -333,8 +335,8 @@ pub enum Preference {
     KeepAwake,
     Updates,
     EndWithConnection,
-    /// Lets the agents on this host use the proxy, or no longer.
-    ProxyHost(String),
+    /// Lets the programs on a host use the network of this computer, or no longer.
+    ProxyHost(String, bool),
     Reveal,
     OpenConfig,
     RevealConfig,
@@ -546,10 +548,9 @@ pub fn preference(s: &mut State, action: Preference) {
             prefs.end_with_connection = !prefs.end_with_connection;
             nimbeam_core::end_with_connection(prefs.end_with_connection)
         }
-        Preference::ProxyHost(host) => {
-            let count = prefs.proxy_hosts.len();
+        Preference::ProxyHost(host, on) => {
             prefs.proxy_hosts.retain(|h| *h != host);
-            if prefs.proxy_hosts.len() == count {
+            if on {
                 prefs.proxy_hosts.push(host)
             }
             nimbeam_core::share_proxy(&prefs.proxy_hosts)

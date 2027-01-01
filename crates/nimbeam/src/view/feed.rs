@@ -1089,8 +1089,8 @@ impl<'a> Sheet<'a, '_> {
                     && let Some(host) = nimbeam_core::host_of(&t.folder)
                 {
                     let host = host.display_name();
-                    let label = t!("Share proxy with {host}", host);
-                    let r = chip(ui, look, &label, |ui| symbol(ui, look, "server", 12., WAIT));
+                    let label = t!("Use this computer's network");
+                    let r = chip(ui, look, label, |ui| symbol(ui, look, "server", 12., WAIT));
                     let hint = t!("{host} has no proxy. Opens the Network settings.", host);
                     hint_label(ui, look, &r, &hint, "");
                     on(s, r, || Msg::Preference(Preference::Show(Section::Network)))

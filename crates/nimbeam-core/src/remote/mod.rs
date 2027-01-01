@@ -58,7 +58,7 @@ pub struct Host {
     /// Whether this belongs to the present connection.
     #[serde(skip)]
     ready: bool,
-    /// The way back to this computer, for the tools of agents and a shared proxy.
+    /// The way back to this computer, for the tools of agents and its network.
     #[serde(skip)]
     gate: Option<Gate>,
 }

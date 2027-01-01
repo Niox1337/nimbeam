@@ -28,7 +28,7 @@ They can connect only after you add one. This computer then listens on your loca
 
 Nimbeam copies a small helper program to `~/.nimbeam` on the host and uses your own `ssh` and its configuration. Files you attach are copied to the host. Passwords and passphrases go straight to `ssh` and are not stored.
 
-Agents, their services, terminals and Git run on the host. They use the network and the proxy of the host, unless you let a host without one use the proxy of this computer in Settings → Network. Its agents, services, terminals and Git then go online through your proxy, but not to this computer or your local network. Otherwise the only way back is for the tools of Nimbeam, over the SSH connection. They ask you before they change settings or act on other threads. The language is the one setting they change without asking.
+Agents, their services, terminals and Git run on the host. They use the network and the proxy of the host, unless you choose the network of this computer for a host in Settings → Network. They then go online through this computer and its proxy, but not to this computer or your local network. Otherwise the only way back is for the tools of Nimbeam, over the SSH connection. They ask you before they change settings or act on other threads. The language is the one setting they change without asking.
 
 Agents there are not told about this computer. They see the threads, projects and settings that concern their host, without paths, proxies or devices of this computer. They and their services do not get the address you connect from or your forwarded SSH keys.
 

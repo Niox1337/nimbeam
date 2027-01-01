@@ -400,24 +400,19 @@ pub(crate) fn knows_proxy() -> bool {
     }
 }
 
-/// The variables that lead programs on a host to the proxy of this computer, or none without one.
-/// `bridge` is its address there, and `direct` names what the host reaches by itself.
+/// The variables that lead programs on a host to the network of this computer. `bridge` is the
+/// address of its proxy there, and `direct` names what the host reaches by itself.
 pub(crate) fn carried_proxy(bridge: &str, direct: Option<&str>) -> Vec<(String, String)> {
     let [http, https, all] = current().proxies().to;
     let to = [http.or(all.clone()), https.or(all.clone()), all];
-    let mut out = Vec::new();
-    for (name, address) in NAMES.iter().zip(to) {
-        // A host reaches a proxy with an encrypted connection by itself.
-        let own = address.map(|a| match a.starts_with("https://") {
-            true => a,
-            false => bridge.into(),
-        });
-        out.extend(own.map(|address| ((*name).to_owned(), address)))
-    }
-    if !out.is_empty() {
-        let direct = direct.map(|hosts| format!(",{hosts}")).unwrap_or_default();
-        out.push(("no_proxy".into(), format!("{PRIVATE}{direct}")))
-    }
+    // A host reaches a proxy with an encrypted connection by itself.
+    let own = to.map(|a| a.filter(|a| a.starts_with("https://")));
+    let named = NAMES.iter().zip(own);
+    let mut out: Vec<_> = named
+        .map(|(name, address)| ((*name).to_owned(), address.unwrap_or_else(|| bridge.into())))
+        .collect();
+    let direct = direct.map(|hosts| format!(",{hosts}")).unwrap_or_default();
+    out.push(("no_proxy".into(), format!("{PRIVATE}{direct}")));
     out
 }
 

@@ -17,6 +17,7 @@ pub(super) fn setting_label(setting: Setting) -> &'static str {
         Setting::Editor => t!("Editor"),
         Setting::Language => t!("Language"),
         Setting::Proxy => t!("Proxy"),
+        Setting::Host(_) => t!("Hosts"),
         Setting::Relay => t!("Relay"),
         Setting::Store => t!("Location"),
         Setting::ArchiveAfter => t!("Archive inactive threads"),
@@ -28,6 +29,25 @@ pub(super) fn setting_label(setting: Setting) -> &'static str {
         Setting::InterfaceFont => t!("Interface font"),
         Setting::TextFont => t!("Conversation font"),
         Setting::CodeFont => t!("Code font"),
+    }
+}
+
+/// The hosts of projects and threads, and those with a choice.
+pub(super) fn network_hosts(s: &State) -> Vec<String> {
+    let folders = s.settings.projects.iter().map(|p| p.folder.as_str());
+    let folders = folders.chain(s.stage.threads.iter().map(|t| t.folder.as_str()));
+    let hosts = folders.filter_map(nimbeam_core::host_of);
+    let hosts = hosts.map(|host| host.display_name().into_owned());
+    let chosen = s.settings.prefs.proxy_hosts.iter().cloned();
+    let hosts: std::collections::BTreeSet<_> = hosts.chain(chosen).collect();
+    hosts.into_iter().collect()
+}
+
+pub(super) fn network_label(near: bool) -> &'static str {
+    if near {
+        t!("This computer")
+    } else {
+        t!("Its own network")
     }
 }
 
@@ -190,6 +210,17 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                     on(s, off, || {
                         Msg::Preference(Preference::Proxy(PROXY_OFF.into()))
                     });
+                }
+                Setting::Host(i) => {
+                    if let Some(host) = network_hosts(s).get(i) {
+                        let current = p.proxy_hosts.contains(host);
+                        for near in [false, true] {
+                            let r = option_row(ui, look, network_label(near), near == current);
+                            on(s, r, || {
+                                Msg::Preference(Preference::ProxyHost(host.clone(), near))
+                            })
+                        }
+                    }
                 }
                 Setting::Relay => {
                     let mut draft = s.design.field.clone();

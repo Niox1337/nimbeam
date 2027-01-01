@@ -94,7 +94,7 @@ pub struct Prefs {
     pub language: String,
     /// The address of a proxy, or `off`. Without one the shell and the system choose.
     pub proxy: String,
-    /// The hosts whose agents use the proxy of this computer.
+    /// The hosts whose programs use the network of this computer.
     pub proxy_hosts: Vec<String>,
     /// Whether an agent on a host ends when the connection is lost.
     pub end_with_connection: bool,

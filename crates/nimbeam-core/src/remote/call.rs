@@ -126,13 +126,13 @@ fn proxied(target: &Target, host: &Host, exec: Exec) -> Exec {
     carried.fold(exec, |exec, (name, value)| exec.env(name, value))
 }
 
-/// The gate of a host that uses the proxy of this computer.
+/// The gate of a host that uses the network of this computer.
 pub(super) fn shared_gate<'a>(target: &Target, host: &'a Host) -> Option<&'a Gate> {
     let gate = host.gate.as_ref()?;
-    (!host.proxy && shares_proxy(target)).then_some(gate)
+    shares_proxy(target).then_some(gate)
 }
 
-/// The variables that lead programs on the host to the proxy of this computer.
+/// The variables that lead programs on the host to the network of this computer.
 pub(super) fn carried(target: &Target, host: &Host) -> Vec<(String, String)> {
     let Some(gate) = shared_gate(target, host) else {
         return vec![];
@@ -142,7 +142,7 @@ pub(super) fn carried(target: &Target, host: &Host) -> Vec<(String, String)> {
     carried_proxy(&gate.proxy(), direct.map(|(_, hosts)| hosts.as_str()))
 }
 
-/// Whether the host of the folder is without a proxy while this computer has one it does not share.
+/// Whether the host of the folder is without a proxy and does not use the one of this computer.
 pub fn could_share_proxy(folder: &str) -> bool {
     let host = host_of(folder).and_then(|target| Some((known(&target)?, target)));
     host.is_some_and(|(host, target)| host.ready && !host.proxy && !shares_proxy(&target))

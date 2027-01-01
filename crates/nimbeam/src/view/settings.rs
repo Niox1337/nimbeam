@@ -22,7 +22,9 @@ use super::{
 };
 use crate::*;
 use cpui::{Sizing, Ui, accesskit::Role};
-use menu::{days_label, mode_label, setting_label, setting_menu, theme_label};
+use menu::{
+    days_label, mode_label, network_hosts, network_label, setting_label, setting_menu, theme_label,
+};
 use nimbeam_locale::{t, tr};
 
 /// Sidebar listing settings sections and a button back to the timeline.
@@ -351,24 +353,19 @@ fn network_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         address => address,
     };
     setting_value_row(ui, s, look, Setting::Proxy, proxy);
-    let folders = s.settings.projects.iter().map(|p| p.folder.as_str());
-    let folders = folders.chain(s.stage.threads.iter().map(|t| t.folder.as_str()));
-    let hosts = folders.filter_map(nimbeam_core::host_of);
-    let hosts = hosts.map(|host| host.display_name().into_owned());
-    let hosts: std::collections::BTreeSet<_> = hosts.chain(p.proxy_hosts.iter().cloned()).collect();
     group(ui, look, t!("Hosts"));
-    for host in &hosts {
-        let label = t!("Share proxy with {host}", host);
-        let r = switch_row(ui, look, &label, p.proxy_hosts.contains(host));
-        hint_label(
-            ui,
-            look,
-            &r,
-            t!("Only if the host has no proxy of its own"),
-            "",
-        );
-        if r.changed() {
-            s.send(Msg::Preference(Preference::ProxyHost(host.clone())))
+    for (i, host) in network_hosts(s).into_iter().enumerate() {
+        let setting = Setting::Host(i);
+        let open = s.page.menu == Some(setting);
+        let value = network_label(p.proxy_hosts.contains(&host));
+        let r = ui.key(i, |ui| value_row(ui, look, &host, value, open));
+        if !open {
+            let hint = t!("For agents, services, terminals and Git started from now on");
+            hint_label(ui, look, &r, hint, "");
+        }
+        on(s, r, || Msg::Preference(Preference::Menu(setting)));
+        if open {
+            setting_menu(ui, s, look, setting, r.rect())
         }
     }
     let label = t!("End agents on hosts when the connection is lost");

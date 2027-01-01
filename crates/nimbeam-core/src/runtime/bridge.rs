@@ -4,7 +4,9 @@ use super::proxy::upstream;
 use crate::{percent_decode, push_base64, random_key};
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{
+        IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
+    },
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -53,8 +55,8 @@ pub(crate) fn each_client(listener: &TcpListener, mut take: impl FnMut(TcpStream
     }
 }
 
-/// Serves one connection of a program that shows `key`. One on a host gets no further than the proxy,
-/// never to this computer or its networks, and does not learn about them.
+/// Serves one connection of a program that shows `key`. One on a host never gets to this computer or
+/// its networks, and does not learn about them.
 pub(crate) fn bridge(mut client: TcpStream, key: &str, far: bool) {
     let refuse = |client: &mut TcpStream, status: &str, text: &str| {
         let size = text.len();
@@ -75,10 +77,12 @@ pub(crate) fn bridge(mut client: TcpStream, key: &str, far: bool) {
             "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Nimbeam\"";
         return refuse(&mut client, status, "");
     }
-    if far && (upstream(request.tunnel).is_none() || !is_outside(request.host, request.port)) {
+    let proxy = upstream(request.tunnel);
+    let found = far.then(|| outside(request.host, request.port, proxy.is_none()));
+    if let Some(None) = found {
         return refuse(&mut client, "403 Forbidden", "");
     }
-    match request.send() {
+    match request.send(proxy.as_deref(), found.flatten()) {
         Ok(server) => {
             if request.tunnel {
                 let _ = client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
@@ -110,19 +114,20 @@ fn is_near(ip: IpAddr) -> bool {
     private || UdpSocket::bind((ip, 0)).is_ok()
 }
 
-/// Whether a host is neither this computer nor in its networks. The proxy looks up a name again and
-/// may find another address, so a name only counts with the ports of the web.
-fn is_outside(host: &str, port: u16) -> bool {
+/// The addresses of a host that is neither this computer nor in its networks. A proxy looks up a name
+/// again and may find another address, so there a name only counts with the ports of the web.
+fn outside(host: &str, port: u16, direct: bool) -> Option<Vec<IpAddr>> {
     let name = host.trim_end_matches('.').to_ascii_lowercase();
     if let Ok(ip) = name.parse() {
-        return !is_near(ip);
+        return (!is_near(ip)).then(|| vec![ip]);
     }
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._".contains(&b);
     let local = [".localhost", ".local"]
         .iter()
         .any(|end| name.ends_with(end));
-    if local || !name.contains('.') || !name.bytes().all(plain) || !matches!(port, 80 | 443) {
-        return false;
+    let usual = direct || matches!(port, 80 | 443);
+    if local || !name.contains('.') || !name.bytes().all(plain) || !usual {
+        return None;
     }
     let (tx, found) = mpsc::channel();
     let _ = thread::Builder::new().spawn(move || {
@@ -130,7 +135,7 @@ fn is_outside(host: &str, port: u16) -> bool {
         let _ = tx.send(found.map_or(vec![], |all| all.map(|a| a.ip()).collect()));
     });
     let found: Vec<IpAddr> = found.recv_timeout(LOOKUP_LIMIT).unwrap_or_default();
-    !found.into_iter().any(is_near)
+    (!found.iter().copied().any(is_near)).then_some(found)
 }
 
 fn basic(credentials: &str) -> String {
@@ -224,14 +229,15 @@ impl<'a> Request<'a> {
         })
     }
 
-    /// Reaches the server and passes the head of the request on.
-    fn send(&self) -> io::Result<TcpStream> {
-        let proxy = upstream(self.tunnel);
-        let proxy = proxy.as_deref().map(Proxy::read).transpose()?;
+    /// Reaches the server and passes the head of the request on. Without a proxy it only tries the
+    /// addresses that were found before, if there are any.
+    fn send(&self, proxy: Option<&str>, found: Option<Vec<IpAddr>>) -> io::Result<TcpStream> {
+        let proxy = proxy.map(Proxy::read).transpose()?;
         let (host, port) = (self.host, self.port);
-        let mut server = match &proxy {
-            Some(proxy) => proxy.connect(host, port, self.tunnel)?,
-            None => connect(host, port)?,
+        let mut server = match (&proxy, found) {
+            (Some(proxy), _) => proxy.connect(host, port, self.tunnel)?,
+            (None, Some(found)) => reach(host, found.into_iter().map(|ip| (ip, port).into()))?,
+            (None, None) => connect(host, port)?,
         };
         if !self.tunnel {
             let place = place(host, port);
@@ -252,8 +258,12 @@ impl<'a> Request<'a> {
 }
 
 fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+    reach(host, (host, port).to_socket_addrs()?)
+}
+
+fn reach(host: &str, addresses: impl Iterator<Item = SocketAddr>) -> io::Result<TcpStream> {
     let mut last = io::Error::other(format!("{host} was not found"));
-    for address in (host, port).to_socket_addrs()? {
+    for address in addresses {
         match TcpStream::connect_timeout(&address, CONNECT_LIMIT) {
             Ok(stream) => return Ok(stream),
             Err(e) => last = e,
@@ -517,10 +527,14 @@ mod tests {
             "fd00::1",
             "127.0.0.1\0.a.test",
         ] {
-            assert!(!is_outside(host, 443), "{host}")
+            for direct in [false, true] {
+                assert_eq!(outside(host, 443, direct), None, "{host}")
+            }
         }
-        assert!(is_outside("1.1.1.1", 8443) && is_outside("2606:4700::1111", 443));
+        let allowed = |host, port, direct| outside(host, port, direct).is_some();
+        assert!(allowed("1.1.1.1", 8443, false) && allowed("2606:4700::1111", 443, false));
         // No server knows names with this end.
-        assert!(is_outside("api.invalid", 443) && !is_outside("api.invalid", 5432))
+        assert!(allowed("api.invalid", 443, false) && !allowed("api.invalid", 5432, false));
+        assert!(allowed("api.invalid", 5432, true))
     }
 }
