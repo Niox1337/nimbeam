@@ -49,6 +49,7 @@ pub fn update_mode(s: &mut State, action: ModeMsg) {
     if let Some(i) = s.at() {
         let t = &mut s.stage.threads[i];
         s.stage.reported.remove(&t.id);
+        s.stage.allowed.remove(&t.id);
         t.mode = mode;
         s.stage.saves.push(t.id)
     } else if s.composer.has_prompt() {

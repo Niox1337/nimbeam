@@ -1411,6 +1411,8 @@
     "Your prompt was not sent.": "你的提示词未发送。",
     "a program installed with npm cannot work in a network folder": "使用 npm 安装的程序无法在网络文件夹中运行",
     "add": "新增",
+    "Allow in this thread": "在此对话中允许",
+    "Allow {tool} in this thread until Nimbeam quits": "在此对话中允许 {tool}，直到退出 Nimbeam",
     "another Nimbeam has it open": "另一个 Nimbeam 正在使用该文件夹",
     "browser": "浏览器",
     "commands starting with {text}": "以 {text} 开头的命令",

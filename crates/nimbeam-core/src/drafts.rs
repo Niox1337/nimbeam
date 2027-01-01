@@ -9,6 +9,9 @@ pub struct SavedPrompt {
     pub prompt: Prompt,
     pub folder: String,
     pub mode: Option<Mode>,
+    /// The user has not chosen the mode, so it follows the settings.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub usual_mode: bool,
     pub setup: Option<Setup>,
     pub own: bool,
     pub revision: Option<Revision>,

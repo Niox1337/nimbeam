@@ -145,6 +145,9 @@ fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
                     .flatten(),
                 ..Default::default()
             };
+            if kind.is_empty() {
+                allow_by_tool(&mut ask)
+            }
             out.push(match mode {
                 Mode::Bypass => Event::Send(pi_reply(ask, Answer::Allow)),
                 Mode::ReadOnly => Event::Send(pi_reply(ask, Answer::Deny)),

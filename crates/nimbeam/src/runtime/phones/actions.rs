@@ -287,6 +287,9 @@ fn choose(
     t.account = setup.account;
     t.model = setup.model;
     t.effort = setup.effort;
+    if t.mode != setup.mode {
+        s.stage.allowed.remove(&thread);
+    }
     t.mode = setup.mode;
     t.orchestra = setup.orchestra;
     s.stage.reported.remove(&thread);

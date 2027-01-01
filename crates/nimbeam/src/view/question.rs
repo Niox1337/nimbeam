@@ -234,7 +234,7 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
             }
         });
     }
-    if !q.ask.scope.is_empty() {
+    if !q.ask.scope.is_empty() && (!q.ask.by_tool || q.confirming) {
         let (scope, confirmation) = (&q.ask.scope, &q.ask.confirmation);
         let text = if q.confirming && !confirmation.is_empty() {
             confirmation.clone()
@@ -275,6 +275,11 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
         });
         return;
     }
+    let always = if q.ask.by_tool {
+        t!("Allow in this thread")
+    } else {
+        t!("Always allow")
+    };
     let confirm = |on| Msg::ConfirmAlways(q.seat, q.ask.id.clone(), on);
     foot.children(|ui| {
         if q.confirming {
@@ -284,14 +289,14 @@ fn approval(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, asked: &mut A
             }
             let r = answer_button(ui, look, "", t!("Back"), false);
             on(s, r, || confirm(false));
-            let r = answer_button(ui, look, "", t!("Always allow"), true);
+            let r = answer_button(ui, look, "", always, true);
             on(s, r, || answer(Answer::Always));
             return;
         }
         let r = answer_button(ui, look, "deny", t!("Deny"), false);
         on(s, r, || answer(Answer::Deny));
         if !q.ask.rules.is_empty() {
-            let r = answer_button(ui, look, "", t!("Always allow"), false);
+            let r = answer_button(ui, look, "", always, false);
             on(s, r, || confirm(true))
         }
         let r = answer_button(ui, look, "allow", t!("Allow"), true);

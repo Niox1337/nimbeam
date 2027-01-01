@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 /// `jobs`, `stops` and `deliveries` are taken by the engine, `saves` and `archives` by the store.
 #[derive(Default)]
 pub struct Stage {
+    /// The tools that agents may use without a question, by thread.
+    pub allowed: HashMap<u64, HashSet<(Agent, String)>>,
     pub allow_bypass: bool,
     pub reported: HashMap<u64, ReportedMode>,
     pub plans: HashMap<u64, Prompt>,
@@ -331,6 +333,13 @@ impl Stage {
                 {
                     return;
                 }
+                let allowed = self.allowed.get(&seat.thread);
+                if ask.by_tool
+                    && allowed.is_some_and(|all| all.contains(&(seat.agent, ask.tool.clone())))
+                {
+                    self.deliver(seat, ask, Answer::Allow);
+                    return;
+                }
                 self.asked += 1;
                 self.questions.push(Question {
                     seat,
@@ -517,10 +526,25 @@ impl Stage {
             self.service_answers.push((ask.id, answer));
             return;
         }
-        self.deliveries.push(Delivery {
-            seat,
-            line: (seat.agent.profile().reply)(ask, answer),
-        });
+        if ask.by_tool && answer == Answer::Always {
+            let key = (seat.agent, ask.tool.clone());
+            self.allowed.entry(seat.thread).or_default().insert(key);
+            let same = |q: &mut Question| {
+                let member = (q.seat.thread, q.seat.agent) == (seat.thread, seat.agent);
+                member && q.ask.by_tool && q.ask.tool == ask.tool
+            };
+            let waiting: Vec<_> = self.questions.extract_if(.., same).collect();
+            for q in waiting {
+                self.deliver(q.seat, q.ask, Answer::Allow)
+            }
+            return self.deliver(seat, ask, Answer::Allow);
+        }
+        self.deliver(seat, ask, answer)
+    }
+
+    fn deliver(&mut self, seat: Seat, ask: Ask, answer: Answer) {
+        let line = (seat.agent.profile().reply)(ask, answer);
+        self.deliveries.push(Delivery { seat, line })
     }
 
     pub fn ended(&mut self, seat: Seat, outcome: Outcome) {

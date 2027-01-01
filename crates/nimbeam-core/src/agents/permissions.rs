@@ -45,6 +45,15 @@ pub(crate) fn acp_always(options: &Value, ask: &mut Ask) {
     }
 }
 
+/// Lets the user allow a tool whose agent can only be told once.
+pub(crate) fn allow_by_tool(ask: &mut Ask) {
+    ask.by_tool = true;
+    ask.rules = "[]".into();
+    let tool = headline(&ask.tool, 120);
+    ask.scope = t!("Allow {tool} in this thread until Nimbeam quits", tool);
+    ask.confirmation.clone_from(&ask.scope)
+}
+
 /// The options of the agent, unless they are at most one of each plain kind and one allows once.
 fn acp_permits(options: &Value) -> Vec<Permit> {
     let mut plain = vec!["allow_once", "allow_always", "reject_once"];
@@ -169,7 +178,8 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
     if tool.is_empty() {
         tool = text_at(&call, "title")
     }
-    if tool.is_empty() {
+    let named = !tool.is_empty();
+    if !named {
         tool = if kind.is_empty() { mark!("Tool") } else { kind }
     }
     let input = params.get("options").map_or_else(|| "[]".into(), encode);
@@ -192,12 +202,20 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
         .iter()
         .filter(|o| text_at(o, "kind") == "allow_once");
     let wish = acp_wish(&call, job.seat.agent);
+    // Commands and changes of files differ from call to call.
+    let plain = named
+        && !matches!(kind, "execute" | "edit" | "delete" | "move" | "switch_mode")
+        && !matches!(wish, Some(Wish::Run(..) | Wish::Edit(_)))
+        && acp_words(&call["rawInput"]).is_empty();
     if job.acp.judged && once.count() == 1 {
         ask.wish = wish
     }
     ask.permits = acp_permits(options);
     if ask.permits.is_empty() {
-        acp_always(options, &mut ask)
+        acp_always(options, &mut ask);
+        if plain && acp_option(options, "allow_always").is_none() {
+            allow_by_tool(&mut ask)
+        }
     }
     Event::Ask(ask)
 }

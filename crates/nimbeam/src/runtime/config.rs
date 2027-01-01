@@ -122,7 +122,7 @@ pub fn adopt(s: &mut State, settings: &Settings) {
             s.choose_draft(&folder)
         }
         if mode {
-            s.setup.mode = s.settings.prefs.mode.allowed(false);
+            s.usual_mode();
             s.composer.drafts.dirty = true
         }
     }

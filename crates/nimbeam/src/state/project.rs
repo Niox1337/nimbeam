@@ -110,6 +110,13 @@ impl State {
             .is_some_and(|p| *p != self.stored_project(&p.folder))
     }
 
+    /// Gives a new thread the mode of the settings or its project.
+    pub fn usual_mode(&mut self) {
+        self.project.mode_chosen = false;
+        self.setup.mode = self.settings.prefs.mode.allowed(false);
+        self.project_defaults()
+    }
+
     /// Gives a new thread the agent and mode of its project where the user has not chosen.
     pub fn project_defaults(&mut self) {
         let Some(p) = self.settings.project(&self.setup.folder) else {
