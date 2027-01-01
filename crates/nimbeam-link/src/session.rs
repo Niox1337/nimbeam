@@ -123,6 +123,7 @@ pub enum Panel {
     Computers,
     Forget(String),
     Usage,
+    Projects,
     Search,
     Menu,
     Rename,
@@ -165,6 +166,10 @@ pub struct Session {
     pub out: Vec<Request>,
     pub offer: Offer,
     pub meters: Vec<crate::Meter>,
+    pub has_projects: bool,
+    pub projects: Option<Vec<crate::ProjectInfo>>,
+    pub expanded_projects: HashSet<String>,
+    pub project_edit: Option<Action>,
     pub project: String,
     pub new: bool,
     pub task: Task,
@@ -238,6 +243,9 @@ impl Session {
         }
         let sheet = match &self.open {
             Some(o) => o.changes.as_ref().map(|_| Sheet::Changes(o.thread)),
+            None if self.has_projects && self.panel == Some(Panel::Projects) => {
+                Some(Sheet::Projects)
+            }
             None => Some(Sheet::Usage),
         };
         self.queries.retain(|_, q| !matches!(q, Query::File { .. }));
@@ -268,6 +276,14 @@ impl Session {
         })
     }
     pub fn close(&mut self) {
+        if self.panel == Some(Panel::Projects) {
+            self.panel = None;
+            self.projects = None;
+            self.project_edit = None;
+            self.expanded_projects.clear();
+            self.wished = None;
+            self.subscribe()
+        }
         if let Some(panel) = self.panel.take()
             && matches!(
                 panel,
@@ -322,7 +338,10 @@ impl Session {
             Panel::Folders => self.query(Query::Folders(String::new())),
             _ => {}
         }
-        self.panel = Some(panel)
+        self.panel = Some(panel);
+        if self.panel == Some(Panel::Projects) {
+            self.subscribe()
+        }
     }
     pub fn query(&mut self, query: Query) {
         if !self.up() {
@@ -512,6 +531,7 @@ impl Session {
             }
             ClientEvent::Lost => {
                 self.line = Line::Down;
+                self.has_projects = false;
                 self.lost.get_or_insert(now);
                 self.listed = false;
                 self.leaving.clear();
@@ -540,7 +560,9 @@ impl Session {
                 computer,
                 addresses,
                 version,
+                projects,
             } => {
+                self.has_projects = projects;
                 self.computer = computer;
                 self.addresses = Some(addresses);
                 let mismatch = self.mismatch.is_some();
@@ -589,6 +611,11 @@ impl Session {
                 }
                 self.offer = o;
                 self.settle()
+            }
+            Update::Projects { projects } => {
+                if self.panel == Some(Panel::Projects) {
+                    self.projects = Some(projects)
+                }
             }
             Update::Usage { meters } => self.meters = meters,
             Update::Changes(changes) => {
@@ -713,7 +740,11 @@ impl Session {
             .take_if(|f| projects.iter().any(|p| p.folder == *f));
         let setup = &self.task.setup;
         if let Some(folder) = wished {
-            self.select(folder)
+            self.select(folder);
+            if self.panel == Some(Panel::Projects) {
+                self.close();
+                self.new = true
+            }
         } else if setup.folder.is_empty() && self.new {
             self.start()
         } else if !self
@@ -791,6 +822,26 @@ impl Session {
         };
         if let Some(text) = problem {
             return self.tell(text, false, now);
+        }
+        if let Action::Project { folder, change } = &sent.action {
+            if let crate::ProjectChange::Tick(row) = change
+                && let Some(p) = self
+                    .projects
+                    .iter_mut()
+                    .flatten()
+                    .find(|p| p.folder == *folder)
+                && let Some(r) = p.roadmap.iter_mut().find(|r| r.text == row.text)
+            {
+                r.done = !row.done;
+            }
+            if pending {
+                self.project_edit = None;
+                if *change == crate::ProjectChange::Select {
+                    self.wished = Some(folder.clone());
+                    self.settle()
+                }
+            }
+            return;
         }
         if pending {
             self.panel = None;

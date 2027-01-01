@@ -160,6 +160,29 @@ fn an_answer_from_a_phone_reaches_only_the_request_it_was_given_to() {
 }
 
 #[test]
+fn a_phone_sees_the_time_limit_and_only_the_output_name_and_size() {
+    let mut d = Desk::new();
+    d.s.stage.threads[0].entries[0]
+        .outputs
+        .push(nimbeam_core::Output {
+            path: "reports/budget.pdf".into(),
+            size: 4100,
+        });
+    d.s.unread.insert(7, nimbeam_core::News::Limit);
+    assert_eq!(d.work.rows(&d.s)[0].activity, "Stopped at the time limit");
+    let Some(Some(Update::Page { blocks, .. })) =
+        d.work
+            .page(&mut d.s, "", 7, 20, &mut phones::Page::default())
+    else {
+        panic!()
+    };
+    assert_eq!(
+        blocks.last(),
+        Some(&Block::line(Kind::Media, "budget.pdf · 5 KB"))
+    );
+}
+
+#[test]
 fn a_phone_cannot_enable_bypass_or_start_outside_the_offer() {
     let mut d = Desk::new();
     crate::allow_bypass(&mut d.s, true);
@@ -288,4 +311,76 @@ fn relay_page() {
     }
     let headers = "/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n";
     std::fs::write(format!("{dist}/_headers"), headers).unwrap()
+}
+
+#[test]
+fn phone_project_changes_preserve_other_edits() {
+    use ProjectChange::*;
+    let mut d = Desk::new();
+    let change = |change| Action::Project {
+        folder: "/work".into(),
+        change,
+    };
+    assert_eq!(d.act("a", change(Add("Ship".into()))), Outcome::Done);
+    let row = RoadmapItem {
+        text: "Ship".into(),
+        done: false,
+    };
+    let p = &mut d.s.settings.projects[0];
+    p.description = "Updated".into();
+    p.start.push("private".into());
+    p.icon = "/private/icon".into();
+    p.roadmap.push(nimbeam_core::RoadmapRow {
+        text: "Build".into(),
+        done: true,
+    });
+    let projects = phones::projects::list(&d.s);
+    assert_eq!(projects[0].chats[0].thread, 7);
+    assert!(
+        !serde_json::to_string(&projects)
+            .unwrap()
+            .contains("private")
+    );
+    assert_eq!(
+        d.act(
+            "b",
+            change(Description {
+                before: String::new(),
+                text: "Old".into()
+            })
+        ),
+        Outcome::Changed
+    );
+    assert_eq!(d.act("c", change(Tick(row.clone()))), Outcome::Done);
+    assert_eq!(d.act("d", change(Remove(row.clone()))), Outcome::Changed);
+    let row = RoadmapItem { done: true, ..row };
+    assert_eq!(
+        d.act(
+            "e",
+            change(Rename {
+                row: row.clone(),
+                text: "Publish".into()
+            })
+        ),
+        Outcome::Done
+    );
+    assert_eq!(d.act("f", change(Tick(row))), Outcome::Changed);
+    assert_eq!(d.act("g", change(Add(" Build ".into()))), Outcome::Changed);
+    assert_eq!(
+        d.act(
+            "h",
+            Action::Project {
+                folder: "/other".into(),
+                change: Add("Test".into())
+            }
+        ),
+        Outcome::Changed
+    );
+    let p = &d.s.settings.projects[0];
+    assert_eq!(p.description, "Updated");
+    assert_eq!(p.roadmap[0].text, "Publish");
+    assert!(p.roadmap[0].done && p.roadmap[1].done);
+    assert_eq!(p.roadmap.len(), 2);
+    assert_eq!(d.s.settings.projects.len(), 1);
+    assert!(d.s.project.page.play.is_none());
 }

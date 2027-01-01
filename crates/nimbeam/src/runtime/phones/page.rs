@@ -7,7 +7,7 @@ impl PhoneWork {
         let mut recent = 0;
         let rows = s.stage.threads.iter().filter_map(|t| {
             let status = status(s, t);
-            if status == Status::Idle && !t.pinned {
+            if status == Status::Idle && !t.pinned && !s.phones.watched.contains(&t.id) {
                 if t.inbox.place != Place::Active || recent == RECENT {
                     return None;
                 }
@@ -22,6 +22,7 @@ impl PhoneWork {
                 agent: agent.label().into(),
                 logo: logo(agent),
                 status,
+                activity: activity(s, t).into(),
                 note: match asks {
                     Some(q) if q.ask.questions.is_empty() => asked_tool(&q.ask).into(),
                     Some(q) => headline(&q.ask.questions[0].text, 120),
@@ -69,7 +70,7 @@ impl PhoneWork {
         let tool = |e| tools.and_then(|log| log.details.get(&e));
         let entry = |page: &mut Page, e: usize| -> Vec<Block> {
             let item = &t.entries[e];
-            match item.kind {
+            let mut lines = match item.kind {
                 EntryKind::Prompt => {
                     let text = prompt(&item.text);
                     let text = match item.from {
@@ -79,6 +80,9 @@ impl PhoneWork {
                     vec![Block::line(Kind::Prompt, text)]
                 }
                 EntryKind::Fault => vec![Block::line(Kind::Fault, tr(&item.text))],
+                EntryKind::Step if item.text == nimbeam_core::TIME_LIMIT => {
+                    vec![Block::line(Kind::Text, tr(nimbeam_core::TIME_LIMIT))]
+                }
                 EntryKind::Step
                     if (item.parent.is_some() || item.child)
                         && !tool(e).is_some_and(crate::view::feed::has_detail) =>
@@ -109,7 +113,16 @@ impl PhoneWork {
                     blocks(&text.text(source, 1).reply().blocks)
                 }
                 EntryKind::Score => t.score.iter().map(part).collect(),
+            };
+            for output in &item.outputs {
+                let name = crate::folder_name(&output.path);
+                let size = match output.size {
+                    0 => t!("Empty").into(),
+                    bytes => crate::view::settings_sections::size_label(bytes),
+                };
+                lines.push(Block::line(Kind::Media, format!("{name} · {size}")));
             }
+            lines
         };
         let mut blocks = Vec::new();
         let grown = page
@@ -314,13 +327,47 @@ pub(super) fn logo(agent: nimbeam_core::Agent) -> String {
 fn status(s: &State, t: &Thread) -> Status {
     if s.stage.question(t.id).is_some() {
         Status::Asks
-    } else if s.stage.busy(t.id) {
+    } else if s.stage.busy(t.id) || s.project.preparing(t.id) {
         Status::Working
+    } else if s.project.failed(t.id) {
+        Status::Failed
     } else {
         match s.unread.get(&t.id) {
             Some(News::Failed) => Status::Failed,
             Some(_) => Status::Unread,
             None => Status::Idle,
+        }
+    }
+}
+
+fn activity(s: &State, t: &Thread) -> &'static str {
+    let id = t.id;
+    if s.stage.question(id).is_some() {
+        ""
+    } else if s.project.preparing(id) {
+        t!("Setting up the copy")
+    } else if s.project.failed(id) {
+        t!("Setup did not finish")
+    } else if s.stage.parted.contains(&id) {
+        t!("Reconnecting")
+    } else if s.stage.repeats.contains_key(&id) {
+        t!("Repeats itself")
+    } else if s
+        .stage
+        .usage
+        .compacting
+        .iter()
+        .any(|seat| seat.thread == id)
+    {
+        t!("Compacting context")
+    } else if s.stage.busy(id) {
+        ""
+    } else {
+        match s.unread.get(&id) {
+            Some(News::Limit) => t!("Stopped at the time limit"),
+            Some(News::Ready) => t!("Score ready"),
+            _ if t.run.is_some() => t!("The run was interrupted"),
+            _ => "",
         }
     }
 }
@@ -375,7 +422,10 @@ fn part(p: &nimbeam_core::Part) -> Block {
         PartStatus::Playing => Status::Working,
         PartStatus::Done => Status::Unread,
         PartStatus::Failed => Status::Failed,
-        _ => Status::Idle,
+        PartStatus::Stopped => {
+            return Block::line(Kind::Text, format!("{} · {}", p.title, t!("Stopped")));
+        }
+        PartStatus::Waiting => Status::Idle,
     };
     let mut block = Block::line(Kind::Part(status), &p.title);
     block
@@ -411,10 +461,10 @@ fn blocks(from: &[markdown::Block]) -> Vec<Block> {
             markdown::Kind::Rule => Kind::Rule,
             markdown::Kind::Table { head, .. } => Kind::Table { head: *head },
             markdown::Kind::Code { first } => Kind::Code { first: *first == i },
-            markdown::Kind::Formula(_) | markdown::Kind::Diagram(_) => {
+            markdown::Kind::Formula | markdown::Kind::Diagram(_) => {
                 for body in &block.cells {
                     let mut text = body.text.as_str();
-                    if matches!(block.kind, markdown::Kind::Formula(_)) {
+                    if matches!(block.kind, markdown::Kind::Formula) {
                         text = text
                             .strip_prefix("$$\n")
                             .and_then(|s| s.strip_suffix("\n$$"))

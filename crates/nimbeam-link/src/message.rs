@@ -77,6 +77,10 @@ pub enum Action {
         /// Whether it works in a copy of the repository.
         copy: bool,
     },
+    Project {
+        folder: String,
+        change: ProjectChange,
+    },
     /// Offers a folder of the computer for new threads.
     Open {
         folder: String,
@@ -126,6 +130,46 @@ pub enum Action {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectChange {
+    Description {
+        before: String,
+        text: String,
+    },
+    Add(String),
+    Tick(RoadmapItem),
+    Rename {
+        row: RoadmapItem,
+        text: String,
+    },
+    Remove(RoadmapItem),
+    /// Offers a project outside the recent folders for a new task.
+    Select,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoadmapItem {
+    pub text: String,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub folder: String,
+    pub name: String,
+    pub remote: bool,
+    pub description: String,
+    pub roadmap: Vec<RoadmapItem>,
+    pub chats: Vec<Chat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chat {
+    pub thread: u64,
+    pub title: String,
+}
+
 /// What happens to a prompt that waits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,6 +183,7 @@ pub enum Change {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sheet {
+    Projects,
     Usage,
     /// The changed files in the folder of a thread.
     Changes(u64),
@@ -219,6 +264,8 @@ pub enum Update {
         computer: String,
         /// Every address under which the computer may be found from now on.
         addresses: Vec<String>,
+        #[serde(default)]
+        projects: bool,
     },
     Threads {
         now_ms: u64,
@@ -242,6 +289,9 @@ pub enum Update {
         /// What the user may want to say next.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         suggestion: String,
+    },
+    Projects {
+        projects: Vec<ProjectInfo>,
     },
     Usage {
         meters: Vec<Meter>,
@@ -302,6 +352,8 @@ pub struct Row {
     /// The name of the logo.
     pub logo: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub activity: String,
     /// What the agent does or asks.
     pub note: String,
     /// Names the current run, and is empty between two runs.
@@ -636,4 +688,40 @@ impl Block {
             ..Self::default()
         }
     }
+}
+
+#[test]
+fn projects_are_optional_on_version_two() {
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Old {
+        Welcome {
+            version: u32,
+            computer: String,
+            addresses: Vec<String>,
+        },
+    }
+    let old = r#"{"type":"welcome","version":2,"computer":"Desk","addresses":[]}"#;
+    let mut hello = serde_json::from_str::<Update>(old).unwrap();
+    let Update::Welcome { projects, .. } = &mut hello else {
+        panic!()
+    };
+    assert!(!*projects);
+    *projects = true;
+    let Old::Welcome {
+        version,
+        computer,
+        addresses,
+    } = serde_json::from_value(serde_json::to_value(hello).unwrap()).unwrap();
+    assert_eq!(
+        (version, computer.as_str(), addresses.len()),
+        (VERSION, "Desk", 0)
+    );
+    let show = r#"{"type":"show","sheet":"usage"}"#;
+    assert_eq!(
+        serde_json::from_str::<Request>(show).unwrap(),
+        Request::Show {
+            sheet: Some(Sheet::Usage)
+        }
+    );
 }

@@ -26,6 +26,7 @@ pub fn show(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
         Panel::Forget(_) => t!("Forget this computer?"),
         Panel::Search => t!("Search"),
         Panel::Usage => t!("Usage"),
+        Panel::Projects => t!("Projects"),
         Panel::Menu => t!("Thread"),
         Panel::Rename => t!("Rename"),
         Panel::Stop(_) => t!("Stop this run?"),
@@ -86,6 +87,7 @@ pub fn show(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
                                             ask = computers(ui, l, s, &app.kept, &panel)
                                         }
                                         Panel::Usage => usage(ui, l, s),
+                                        Panel::Projects => super::projects::show(ui, l, s),
                                         Panel::Search => search(ui, l, s, height),
                                         Panel::Project
                                         | Panel::Folders
@@ -254,7 +256,7 @@ fn usage(ui: &mut Ui<'_>, l: &Look, s: &Session) {
     }
 }
 /// Puts the caret into the field of a sheet that has just opened.
-fn begin(ui: &mut Ui<'_>, field: &Response) {
+pub(super) fn begin(ui: &mut Ui<'_>, field: &Response) {
     if ui.local_mut("begin", || true, std::mem::take) {
         ui.focus(field)
     }

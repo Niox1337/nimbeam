@@ -41,6 +41,12 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
             if search.clicked() && up {
                 s.present(Panel::Search)
             }
+            if s.has_projects
+                && icon_button(ui, l, IconName::Folder, t!("Projects"), tone).clicked()
+                && up
+            {
+                s.present(Panel::Projects)
+            }
             let used = s
                 .offer
                 .agents
@@ -241,6 +247,7 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
 
 fn thread(ui: &mut Ui<'_>, l: &Look, r: &Row, now: u64, card: bool) -> bool {
     let info = match r.status {
+        _ if !r.activity.is_empty() => r.activity.clone(),
         Status::Working if !r.note.is_empty() => r.note.clone(),
         Status::Failed => format!("{} · {}", t!("Failed"), r.project),
         _ => r.project.clone(),
@@ -297,6 +304,10 @@ fn thread(ui: &mut Ui<'_>, l: &Look, r: &Row, now: u64, card: bool) -> bool {
             Status::Unread => t!("{title}, {project} unread", title, project),
             Status::Idle => t!("{title}, {project} earlier", title, project),
         };
+        if !r.activity.is_empty() {
+            label.push_str(", ");
+            label.push_str(&r.activity)
+        }
         if !r.note.is_empty() {
             label.push_str(", ");
             label.push_str(&r.note)

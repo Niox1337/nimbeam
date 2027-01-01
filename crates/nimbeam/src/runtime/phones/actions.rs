@@ -398,10 +398,19 @@ impl PhoneWork {
             Action::Open { .. } | Action::Use { .. } if !s.settings.prefs.phones_choose => {
                 return Err(refused(OFF));
             }
-            Action::Open { folder } => {
-                if !folders::is_here(&folder) {
-                    return Err(refused(mark!("Choose a folder of the computer.")));
-                }
+            Action::Project {
+                ref folder,
+                change: nimbeam_link::ProjectChange::Select,
+            } if !projects::visible(s, folder) => return Err(Outcome::Changed),
+            Action::Open { ref folder } if !folders::is_here(folder) => {
+                return Err(refused(mark!("Choose a folder of the computer.")));
+            }
+            Action::Project {
+                folder,
+                change: nimbeam_link::ProjectChange::Select,
+            }
+            | Action::Open { folder } => {
+                s.restore_project(&folder);
                 let chosen = &mut s.phones.folders;
                 let new = (phone.into(), folder);
                 chosen.retain(|c| *c != new);
@@ -409,6 +418,7 @@ impl PhoneWork {
                 chosen.truncate(CHOSEN);
                 self.catalogue.hurry()
             }
+            Action::Project { folder, change } => projects::edit(s, &folder, change)?,
             Action::Use { agent } => {
                 let agent = offer::spare(s)
                     .find(|&a| offer::spare_id(a) == agent)

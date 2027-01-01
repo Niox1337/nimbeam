@@ -4,8 +4,9 @@ mod actions;
 mod changes;
 mod files;
 mod folders;
-mod offer;
+pub(super) mod offer;
 mod page;
+pub(super) mod projects;
 mod search;
 mod usage;
 use super::{Notify, Worker};
@@ -96,6 +97,7 @@ struct Guest {
     sheet: Option<Sheet>,
     review: Option<changes::Review>,
     meters: Option<Vec<nimbeam_link::Meter>>,
+    projects: Option<Vec<nimbeam_link::ProjectInfo>>,
     search: Option<search::Search>,
     queries: Vec<(String, Worker<Found>)>,
 }
@@ -383,6 +385,7 @@ impl PhoneWork {
                 link.send(&Update::Welcome {
                     version: VERSION,
                     computer: computer_name(),
+                    projects: true,
                     addresses: addresses(port, None, relay(&s.settings.prefs)),
                 });
                 if version != VERSION {
@@ -403,6 +406,7 @@ impl PhoneWork {
                     sheet: None,
                     review: None,
                     meters: None,
+                    projects: None,
                     search: None,
                     queries: vec![],
                 })
@@ -453,6 +457,7 @@ impl PhoneWork {
                 guest.review =
                     matches!(sheet, Some(Sheet::Changes(_))).then(changes::Review::default);
                 guest.meters = None;
+                guest.projects = None;
                 if sheet == Some(Sheet::Usage) {
                     usage::refresh(s)
                 }
@@ -523,6 +528,17 @@ impl PhoneWork {
                     _ => unreachable!(),
                 };
                 let phone = guest.key.clone();
+                if matches!(action, Some(Action::Project { .. })) {
+                    if guest.sheet != Some(Sheet::Projects) {
+                        guest.link.send(&Update::Result {
+                            id,
+                            outcome: Outcome::Changed,
+                        });
+                        return;
+                    }
+                    guest.projects = None;
+                    guest.due_ns = 0;
+                }
                 let offer = guest.offer.clone();
                 let call = Call {
                     phone: &phone,
@@ -585,6 +601,7 @@ impl PhoneWork {
                 .insert(id, at.map_or(id, |at| at.as_millis() as u64));
         }
         let mut rows = None;
+        let mut projects = None;
         let mut due = Some(self.catalogue.refresh(s, now, notify));
         let mut guests = take(&mut self.guests);
         for guest in &mut guests {
@@ -631,6 +648,15 @@ impl PhoneWork {
             {
                 guest.offer = self.catalogue.offer.clone();
                 guest.link.send(&Update::Offer((*guest.offer).clone()))
+            }
+            if guest.sheet == Some(Sheet::Projects) {
+                let projects = projects.get_or_insert_with(|| projects::list(s));
+                if guest.projects.as_ref() != Some(projects) {
+                    guest.projects = Some(projects.clone());
+                    guest.link.send(&Update::Projects {
+                        projects: projects.clone(),
+                    })
+                }
             }
             if guest.sheet == Some(Sheet::Usage) {
                 let meters = usage::meters(s);

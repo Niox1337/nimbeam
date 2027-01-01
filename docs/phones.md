@@ -13,6 +13,8 @@ A paired device takes over the interface language and the colors of the computer
 
 ## Start a task
 
+Open Projects from the thread list to edit a description or roadmap, open a chat or start a new task in that project. Project commands and settings stay on the computer.
+
 A new task uses a folder and an agent that Nimbeam knows. Turn on "Let devices choose folders and add agents" in Settings → Devices and a device can also look for any other folder on the disks of the computer and turn on an agent that is installed there. It is off by default. Install an agent and sign in to it on the computer.
 
 ## From other networks

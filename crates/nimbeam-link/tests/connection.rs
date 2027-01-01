@@ -134,6 +134,7 @@ fn a_connected_phone_learns_where_the_computer_can_be_reached_next() {
         version: VERSION,
         computer: "Mac".into(),
         addresses: address(&next),
+        projects: true,
     });
     wait(|| link.idle().then_some(()));
     drop((link, server));

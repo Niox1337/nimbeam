@@ -775,6 +775,7 @@ fn screens(h: &mut Harness<Remote>, tag: &str) {
                 version,
                 addresses: vec![],
                 computer: "Studio".into(),
+                projects: true,
             },
         );
         if version != VERSION {
@@ -1095,4 +1096,100 @@ fn the_colors_of_the_computer_are_kept_for_the_next_start() {
     let mut h = Harness::with(setup, Remote::new(folder.0.clone(), desk));
     h.advance(Duration::from_secs(1));
     assert!(h.app.look.dark && h.app.look.named("accent") == Some(shown));
+}
+
+#[test]
+fn projects_keep_the_edit_across_updates() {
+    use Role::{Button, MultilineTextInput};
+    for (tag, dark) in [("light", false), ("dark", true)] {
+        let (mut h, _dir, _) = app("projects", dark, 1.);
+        if dark {
+            h.resize(320, 780);
+        }
+        hear(&mut h, inbox());
+        assert!(h.find(Button, "Projects").is_none());
+        hear(
+            &mut h,
+            Update::Welcome {
+                version: VERSION,
+                computer: "Studio".into(),
+                addresses: vec![],
+                projects: true,
+            },
+        );
+        hear(&mut h, Update::Offer(catalogue()));
+        h.click(Button, "Projects");
+        assert!(h.app.session.out.contains(&Request::Show {
+            sheet: Some(Sheet::Projects)
+        }));
+        let mut p = ProjectInfo {
+            folder: "/nimbeam".into(),
+            name: "Nimbeam".into(),
+            description: "A desktop workspace for coding agents.".into(),
+            roadmap: ["Pair a phone", "Review changes", "Translate the interface"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| RoadmapItem {
+                    text: text.into(),
+                    done: i == 0,
+                })
+                .collect(),
+            chats: vec![Chat {
+                thread: 3,
+                title: "Review the parser".into(),
+            }],
+            ..Default::default()
+        };
+        let update = |p: &ProjectInfo| Update::Projects {
+            projects: vec![
+                p.clone(),
+                ProjectInfo {
+                    name: "Atlas".into(),
+                    folder: "/atlas".into(),
+                    remote: true,
+                    ..Default::default()
+                },
+            ],
+        };
+        hear(&mut h, update(&p));
+        h.advance(Duration::from_millis(300));
+        h.click(Button, "Expand Nimbeam");
+        h.frame();
+        h.frame();
+        h.click(Button, "Review changes");
+        h.frame();
+        h.frame();
+        h.get(Role::Label, "2/3");
+        picture(&h, &format!("projects-{tag}"));
+        h.click(Button, "Add item");
+        h.frame();
+        h.click(MultilineTextInput, "Add item");
+        h.type_text("Publish");
+        p.roadmap[1].done = true;
+        hear(&mut h, update(&p));
+        picture(&h, &format!("projects-edit-{tag}"));
+        h.click(Button, "Save");
+        let sent = h.app.session.acts.last().unwrap();
+        assert!(
+            matches!(&sent.action, Action::Project {change:ProjectChange::Add(text),..} if text=="Publish")
+        );
+        let id = sent.id.clone();
+        hear(
+            &mut h,
+            Update::Result {
+                id,
+                outcome: Outcome::Done,
+            },
+        );
+        h.frame();
+        h.click(Button, "New task");
+        assert!(h.app.session.new);
+        assert_eq!(h.app.session.task.setup.folder, "/nimbeam");
+        assert!(matches!(
+            h.app.session.out.last(),
+            Some(Request::Show {
+                sheet: Some(Sheet::Usage)
+            })
+        ));
+    }
 }

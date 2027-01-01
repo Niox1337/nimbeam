@@ -4,6 +4,7 @@ mod changes;
 mod list;
 mod pair;
 mod parts;
+mod projects;
 mod sheets;
 mod task;
 mod thread;

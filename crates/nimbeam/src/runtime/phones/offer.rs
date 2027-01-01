@@ -51,13 +51,13 @@ pub(in crate::runtime) fn folders(s: &State) -> impl Iterator<Item = &str> {
     let mut known = HashSet::new();
     let chosen = s.phones.folders.iter();
     chosen
-        .filter(|_| s.settings.prefs.phones_choose)
+        .filter(|(_, f)| s.settings.prefs.phones_choose || projects::visible(s, f))
         .map(|(_, folder)| folder)
         .chain(s.settings.projects.iter().map(|p| &p.folder))
         .map(String::as_str)
         .chain([&*s.settings.prefs.folder, &*s.page.last_folder])
         .chain(s.stage.threads.iter().map(Thread::home))
-        .filter(move |f| !f.is_empty() && known.insert(*f))
+        .filter(move |f| !f.is_empty() && known.insert(*f) && !s.settings.project_hidden(f))
         .take(RECENT)
 }
 
@@ -105,7 +105,12 @@ pub(super) fn setup(s: &State, t: &Thread) -> Setup {
     }
 }
 
-fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) -> Setup {
+pub(in crate::runtime) fn defaults(
+    s: &State,
+    folder: &str,
+    usual: Option<Member>,
+    agents: &[Agent],
+) -> Setup {
     let project = s.settings.project(folder);
     let mode = s.settings.mode_for(folder).allowed(false);
     let mut setup = Setup {
@@ -319,13 +324,10 @@ pub(super) fn validate(
         .find(|a| a.id == input.agent)
         .ok_or_else(invalid)?;
     let current = agent(s, m);
-    if ![listed, &current].iter().all(|a| {
-        supports(a, &input.model, &input.effort)
-            && (a.modes.contains(&input.mode)
-                || input.mode == Permission::Bypass
-                    && s.stage.allow_bypass
-                    && existing.is_some_and(|t| t.mode == Mode::Bypass))
-    }) {
+    if ![listed, &current]
+        .iter()
+        .all(|a| supports(a, &input.model, &input.effort) && a.modes.contains(&input.mode))
+    {
         return Err(invalid());
     }
     if !input.workflow.is_empty()
@@ -344,7 +346,7 @@ pub(super) fn validate(
             Permission::ReadOnly => Mode::ReadOnly,
             Permission::Ask => Mode::Ask,
             Permission::Auto => Mode::Auto,
-            Permission::Bypass => Mode::Bypass,
+            Permission::Bypass => return Err(invalid()),
         },
         folder: existing.map_or(&input.folder, |t| &t.folder).clone(),
         workflow: input.workflow.clone(),

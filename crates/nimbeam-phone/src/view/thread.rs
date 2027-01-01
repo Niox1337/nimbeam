@@ -19,7 +19,9 @@ pub fn page(ui: &mut Ui<'_>, app: &mut Remote) -> Option<Ask> {
     let empty = nimbeam_link::Row::default();
     let row = s.row(thread).unwrap_or(&empty);
     let run = row.run.clone();
-    let place = if s.up() {
+    let place = if s.up() && !row.activity.is_empty() {
+        &row.activity
+    } else if s.up() {
         row.project.as_str()
     } else {
         away(ui, s)
