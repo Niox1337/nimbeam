@@ -659,7 +659,12 @@ impl Session {
                     o.asked = now;
                     if !matches!((&ask,&o.ask),(Some(a),Some(b)) if a.ask==b.ask && a.form==b.form)
                     {
-                        o.form = vec![Filled::default(); ask.as_ref().map_or(0, |c| c.form.len())]
+                        let items = ask.as_ref().map_or(&[][..], |c| &c.form);
+                        let filled = |item: &crate::Item| Filled {
+                            own: item.own.clone(),
+                            ..Filled::default()
+                        };
+                        o.form = items.iter().map(filled).collect()
                     }
                 }
                 let gone = o

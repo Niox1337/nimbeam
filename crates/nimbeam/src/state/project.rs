@@ -85,6 +85,16 @@ pub fn project_name<'a>(settings: &'a Settings, path: &'a str) -> Cow<'a, str> {
     }
 }
 
+/// The thread in which Pi can be set up, with the command that does it.
+pub fn pi_config(s: &State) -> Option<(u64, ProjectCommand)> {
+    let t = &s.stage.threads[s.at()?];
+    let command = ProjectCommand {
+        command: "pi config".into(),
+        ..ProjectCommand::default()
+    };
+    (t.conductor == nimbeam_core::Agent::Pi && !t.folder.is_empty()).then_some((t.id, command))
+}
+
 pub fn command_name(c: &ProjectCommand) -> &str {
     if c.name.is_empty() {
         &c.command
@@ -290,6 +300,7 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
         ProjectMsg::Run(thread, command) => {
             if s.stage.find(thread).is_some() {
                 p.runs.push((thread, command));
+                s.choosing = false;
                 if s.terminals.insert(thread) {
                     s.focus(Focus::Menu("terminal"))
                 }

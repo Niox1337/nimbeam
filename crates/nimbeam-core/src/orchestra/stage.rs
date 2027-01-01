@@ -40,6 +40,10 @@ pub struct Stage {
     pub jobs: Vec<Job>,
     pub stops: Vec<u64>,
     pub questions: Vec<Question>,
+    /// What the extensions of the agent show in each thread, by their keys.
+    pub boards: HashMap<u64, Vec<(String, String)>>,
+    /// The prompts that extensions have written for the user.
+    pub drafts: Vec<(u64, String)>,
     pub(crate) asked: u64,
     pub(crate) now_ns: u64,
     pub tools: HashMap<u64, ToolLog>,
@@ -350,6 +354,25 @@ impl Stage {
                 self.news.push((seat.thread, News::Asks));
                 return;
             }
+            Event::Board { key, text } => {
+                if seat.part.is_none() && !compact {
+                    let board = self.boards.entry(seat.thread).or_default();
+                    let at = board.iter().position(|(own, _)| *own == key);
+                    match (at, text.filter(|text| !text.trim().is_empty())) {
+                        (Some(at), Some(text)) => board[at].1 = text,
+                        (Some(at), None) => drop(board.remove(at)),
+                        (None, Some(text)) => board.push((key, text)),
+                        (None, None) => {}
+                    }
+                }
+                return;
+            }
+            Event::Draft(text) => {
+                if seat.part.is_none() && !compact {
+                    self.drafts.push((seat.thread, text))
+                }
+                return;
+            }
             Event::Message(_)
             | Event::Step(_)
             | Event::Servers(_)
@@ -434,6 +457,8 @@ impl Stage {
             Event::PlanReady => accept_plan(self, i, seat),
             Event::Steering(action) => super::steering::steering(self, i, seat, action),
             Event::Session(id) => {
+                // The extensions of a new process show nothing yet.
+                self.boards.remove(&seat.thread);
                 t.remember(seat.agent, &id, seat.account);
                 t.fork
                     .take_if(|f| f.agent == seat.agent && f.account == seat.account);

@@ -29,6 +29,14 @@ pub struct Question {
     pub serial: u64,
 }
 
+impl Question {
+    /// Whether the user may close the question without an answer.
+    pub fn cancels(&self) -> bool {
+        let ask = &self.ask;
+        self.seat.agent == Agent::Pi && !ask.service && !ask.form && !ask.questions.is_empty()
+    }
+}
+
 /// Something a user who looks elsewhere wants to know about a thread.
 #[derive(Clone, Debug, PartialEq, Eq, Copy, Hash, serde::Serialize, serde::Deserialize)]
 pub enum News {
@@ -106,6 +114,11 @@ pub struct Job {
     pub calls: HashMap<String, serde_json::Value>,
     /// The latest Pi assistant failure, cleared by a successful retry.
     pub pi_error: String,
+    /// What Pi extensions have said before the agent began, each with its kind.
+    pub(crate) pi_notes: Vec<(String, String)>,
+    pub(crate) pi_begun: bool,
+    /// How many of them it has shown.
+    pub(crate) pi_noted: usize,
     /// Whether Pi uses a signed-in plan, whose cost is only an estimate.
     pub(crate) pi_plan: bool,
     /// Pi's estimate of the context after its latest compaction.
@@ -164,6 +177,9 @@ impl Default for Job {
             after_sign_in: Default::default(),
             calls: Default::default(),
             pi_error: Default::default(),
+            pi_notes: Default::default(),
+            pi_begun: Default::default(),
+            pi_noted: Default::default(),
             pi_plan: Default::default(),
             pi_tokens: Default::default(),
             edits_seen: Default::default(),

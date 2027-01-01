@@ -127,6 +127,14 @@ fn thread_actions(s: &State, i: usize, add: &mut impl FnMut(&str, &'static str, 
         let run = Msg::Project(ProjectMsg::Run(t.id, c.clone()));
         add(&title, "play.fill", run)
     }
+    if let Some((id, command)) = pi_config(s) {
+        let name = t!("Run {name}", name = command.command);
+        add(
+            &name,
+            "terminal",
+            Msg::Project(ProjectMsg::Run(id, command)),
+        )
+    }
     add(mark!("Changes"), "plusminus", Msg::Changes);
     add(
         mark!("Jump to prompt"),

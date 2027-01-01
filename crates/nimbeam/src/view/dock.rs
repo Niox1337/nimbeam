@@ -3,7 +3,7 @@ use super::{
     menus::{ensemble, mode_button, model_button},
     queue::{attachments, pending_prompts, revision_tools},
     review::own_copy,
-    theme::{Face, caption},
+    theme::{Face, caption, ink},
     usage::{METER_W, cue_button, meters, right_aligned},
     widgets::*,
 };
@@ -72,6 +72,7 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene, fixed: f32) -> f3
                 let field = prompt.field.map_or(0., |r| r.rect().h);
                 side = super::side::side_notes(ui, s, look, room - field);
                 super::pull::pull_news(ui, s, look);
+                board(ui, s, look);
                 pending_prompts(ui, s, look);
                 attachments(ui, s, look);
                 let room = room - side.min(super::side::SIDE_BUTTONS);
@@ -103,6 +104,24 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene, fixed: f32) -> f3
         mention_menu(ui, s, look, card.rect())
     }
     card.rect().h + pad.bottom
+}
+
+/// What the extensions of the agent show, as they wrote it.
+fn board(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    let board = s.current.and_then(|id| s.stage.boards.get(&id));
+    let Some(board) = board.filter(|board| !board.is_empty() && s.sending.revision.is_none())
+    else {
+        return;
+    };
+    let list = ui.scroll().w_fill().max_h(96).px(7).gap(2);
+    list.children(|ui| {
+        for (key, text) in board {
+            ui.key(key, |ui| {
+                let text = ink(ui, look, text, 12., Face::Mono, SOFT, false);
+                text.w_fill().selectable();
+            })
+        }
+    });
 }
 
 /// Where a new thread works, under the prompt box.

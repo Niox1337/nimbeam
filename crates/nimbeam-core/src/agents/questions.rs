@@ -1,3 +1,4 @@
+use crate::pi::pi_cancelled;
 use crate::*;
 use serde_json::Value;
 
@@ -18,8 +19,12 @@ pub struct Enquiry {
     pub text: String,
     pub multiple: bool,
     pub custom: bool,
+    /// The answer may have several lines.
+    pub lines: bool,
     pub options: Vec<OptionRow>,
     pub selected: Vec<usize>,
+    /// The text the answer begins with.
+    pub given: String,
     pub own: String,
     pub kind: String,
     pub required: bool,
@@ -35,8 +40,10 @@ impl Default for Enquiry {
             text: Default::default(),
             multiple: Default::default(),
             custom: true,
+            lines: Default::default(),
             options: Default::default(),
             selected: Default::default(),
+            given: Default::default(),
             own: Default::default(),
             kind: Default::default(),
             required: true,
@@ -101,16 +108,21 @@ pub(crate) fn pi_question(v: &Value, id: &str) -> Event {
             ..Default::default()
         })
         .collect();
+    let lines = text_at(v, "method") == "editor";
     let q = Enquiry {
         id: id.into(),
         text: text_at(v, "title").into(),
-        custom: text_at(v, "method") == "input",
+        custom: lines || text_at(v, "method") == "input",
+        lines,
+        given: text_at(v, "prefill").into(),
+        own: text_at(v, "prefill").into(),
         options,
         ..Default::default()
     };
     Event::Ask(Ask {
         id: id.into(),
         tool: "Pi".into(),
+        timeout: v["timeout"].as_u64().unwrap_or(0),
         questions: vec![q],
         ..Default::default()
     })
@@ -253,18 +265,17 @@ impl Stage {
             return true;
         }
         let line = if action != FormAction::Accept {
-            if !ask.form {
+            if question.cancels() {
+                pi_cancelled(id)
+            } else if ask.form {
+                let word = match action {
+                    FormAction::Cancel => "cancel",
+                    _ => "decline",
+                };
+                form_reply(id, word, "")
+            } else {
                 return false;
             }
-            form_reply(
-                id,
-                if action == FormAction::Cancel {
-                    "cancel"
-                } else {
-                    "decline"
-                },
-                "",
-            )
         } else if let Some(line) = question_line(seat.agent, ask) {
             line
         } else {

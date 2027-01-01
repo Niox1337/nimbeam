@@ -504,6 +504,10 @@ fn question(ui: &mut Ui<'_>, look: &Look, item: &Item, fill: &mut Filled, locked
                     &item.header
                 };
                 let field = ui.with_theme(field_theme(ui), |ui| {
+                    if item.lines {
+                        let area = ui.textarea(&mut fill.own).multiline(4).max_rows(8);
+                        return area.w_fill().aria_label(label).response();
+                    }
                     ui.text_input(&mut fill.own)
                         .placeholder(hint)
                         .w_fill()

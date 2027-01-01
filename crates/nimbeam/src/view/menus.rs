@@ -163,6 +163,10 @@ pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
                 accounts(ui, s, look, m.agent, r.rect())
             }
         }
+        if let Some((id, command)) = pi_config(s) {
+            let r = menu_line(ui, look, "terminal", &command.command, "");
+            on(s, r, || Msg::Project(ProjectMsg::Run(id, command)))
+        }
         let r = add_item(ui, look, t!("Add"));
         on(s, r, || Msg::Settings(true))
     })

@@ -533,6 +533,12 @@ pub struct Item {
     pub multiple: bool,
     /// Whether the user may write an answer of their own.
     pub custom: bool,
+    /// Whether the answer may have several lines.
+    #[serde(default)]
+    pub lines: bool,
+    /// The answer to begin with.
+    #[serde(default)]
+    pub own: String,
     /// `integer`, `number` or anything else for text.
     pub kind: String,
     #[serde(default)]

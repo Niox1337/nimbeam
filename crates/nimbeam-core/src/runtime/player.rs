@@ -24,6 +24,8 @@ pub struct Player {
     folder: String,
     /// Describes the command of a process on this computer.
     key: String,
+    /// Requests that the agent drops by itself, with a channel that closes at that time.
+    expiring: Vec<(String, Receiver<()>)>,
     _files: Vec<RunFile>,
 }
 
@@ -248,6 +250,7 @@ fn play(
         weighing: Vec::new(),
         folder,
         key,
+        expiring: Vec::new(),
         _files: files,
     })
 }
@@ -295,6 +298,13 @@ pub(super) fn listen(p: &mut Player, g: &mut Stage, now_ns: u64, wake: &Wake) ->
     }
     let mut bytes = 0;
     let mut events = Vec::new();
+    p.expiring.retain(|(id, end)| {
+        let waits = matches!(end.try_recv(), Err(TryRecvError::Empty));
+        if !waits {
+            g.hear(p.seat, Event::Withdrawn(id.clone()))
+        }
+        waits
+    });
     while let Some(msg) = p.child.receive() {
         match msg {
             Message::Out(data) => {
@@ -408,6 +418,18 @@ fn handle(p: &mut Player, g: &mut Stage, event: Event, now_ns: u64, wake: &Wake)
                 say(p, &line, g)
             }
             return;
+        }
+        Event::Ask(ref ask) if ask.timeout > 0 => {
+            let (send, end) = mpsc::channel::<()>();
+            let (wake, time) = (wake.clone(), std::time::Duration::from_millis(ask.timeout));
+            let work = move || {
+                std::thread::sleep(time);
+                drop(send);
+                wake.request()
+            };
+            if std::thread::Builder::new().spawn(work).is_ok() {
+                p.expiring.push((ask.id.clone(), end))
+            }
         }
         _ => {}
     }

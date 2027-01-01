@@ -120,6 +120,63 @@ fn pi_call(tool: &str, input: &str) -> (String, String) {
     (tool.into(), codex_raw(&v))
 }
 
+/// The text without the codes that colour it in a terminal.
+fn uncoloured(text: &str) -> String {
+    let mut out = String::new();
+    let mut parts = text.split('\x1b');
+    out.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        let end = match part.chars().next() {
+            Some('[') => part[1..]
+                .find(|c| ('@'..='~').contains(&c))
+                .map(|at| at + 2),
+            Some(']') => part.find('\x07').map(|at| at + 1),
+            first => first.map(char::len_utf8),
+        };
+        out.push_str(&part[end.unwrap_or(part.len())..])
+    }
+    out
+}
+
+/// Something an extension tells the user. It waits until the agent begins, because a command of an
+/// extension may end without the agent.
+fn pi_note(job: &mut Job, kind: &str, text: &str, out: &mut Vec<Event>) {
+    let text = uncoloured(text).trim().to_owned();
+    if text.is_empty() {
+        return;
+    }
+    job.pi_notes.push((kind.into(), text));
+    if job.pi_begun {
+        pi_noted(job, out)
+    }
+}
+
+fn pi_noted(job: &mut Job, out: &mut Vec<Event>) {
+    for (kind, text) in std::mem::take(&mut job.pi_notes) {
+        let short = headline(&text, 120);
+        let label = format!("{kind}  {short}");
+        job.pi_noted += 1;
+        out.push(if short == text {
+            Event::Step(label)
+        } else {
+            Event::Tool(Tool {
+                id: format!("note:{}", job.pi_noted),
+                label,
+                output: output_tail(&text),
+                done: true,
+                ..Default::default()
+            })
+        })
+    }
+}
+
+pub(crate) fn pi_cancelled(id: &str) -> String {
+    format!(
+        "{{\"type\":\"extension_ui_response\",\"id\":{},\"cancelled\":true}}\n",
+        encode(id)
+    )
+}
+
 fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
     let id = text_at(v, "id");
     let mode = job.mode;
@@ -162,6 +219,7 @@ fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
                 id: id.into(),
                 tool: "Pi".into(),
                 detail,
+                timeout: v["timeout"].as_u64().unwrap_or(0),
                 ..Default::default()
             };
             if mode == Mode::Bypass {
@@ -175,11 +233,28 @@ fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
                 out.push(Event::Ask(ask))
             }
         }
-        "select" | "input" => out.push(pi_question(v, id)),
-        "editor" => out.push(Event::Send(format!(
-            "{{\"type\":\"extension_ui_response\",\"id\":{},\"cancelled\":true}}\n",
-            encode(id)
-        ))),
+        "select" | "input" | "editor" => out.push(pi_question(v, id)),
+        "notify" => {
+            let kind = match text_at(v, "notifyType") {
+                "warning" => mark!("Warning"),
+                "error" => mark!("Error"),
+                _ => mark!("Notice"),
+            };
+            pi_note(job, kind, text_at(v, "message"), out)
+        }
+        "setStatus" => out.push(Event::Board {
+            key: format!("status {}", text_at(v, "statusKey")),
+            text: v["statusText"].as_str().map(uncoloured),
+        }),
+        "setWidget" => {
+            let lines = v["widgetLines"].as_array();
+            let lines = lines.map(|all| all.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+            out.push(Event::Board {
+                key: format!("widget {}", text_at(v, "widgetKey")),
+                text: lines.map(|lines| uncoloured(&lines.join("\n"))),
+            })
+        }
+        "set_editor_text" => out.push(Event::Draft(text_at(v, "text").into())),
         _ => {}
     }
 }
@@ -216,6 +291,7 @@ fn pi_response(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
     }
     if v["success"].as_bool() == Some(false) {
         settle_message(job, out);
+        pi_noted(job, out);
         out.push(Event::Fault(
             match text_at(v, "error") {
                 "" => mark!("Pi refused the request."),
@@ -248,8 +324,18 @@ fn pi_response(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
                 )
             }));
         }
-        "compact" => out.push(Event::Finished),
-        "prompt" if text_at(data, "disposition") == "handled" => out.push(Event::Finished),
+        "compact" => {
+            pi_noted(job, out);
+            out.push(Event::Finished)
+        }
+        "prompt" if text_at(data, "disposition") == "handled" => {
+            let notes = std::mem::take(&mut job.pi_notes).into_iter();
+            let notes: Vec<_> = notes.map(|(_, text)| text).collect();
+            if !notes.is_empty() {
+                out.push(Event::Message(notes.join("\n\n")))
+            }
+            out.push(Event::Finished)
+        }
         _ => {}
     }
 }
@@ -323,6 +409,13 @@ fn pi_stats(data: &Value, job: &Job) -> Reading {
 }
 
 fn pi_message(message: &mut Value, job: &mut Job, out: &mut Vec<Event>) {
+    if text_at(message, "role") == "custom" && flag_at(message, "display") {
+        let kind = match text_at(message, "customType") {
+            "" => "Pi",
+            kind => kind,
+        };
+        return pi_note(job, kind, &tool_text(&message["content"]), out);
+    }
     if text_at(message, "role") != "assistant" {
         return;
     }
@@ -337,6 +430,11 @@ fn pi_message(message: &mut Value, job: &mut Job, out: &mut Vec<Event>) {
                 }
             } else if let Some(media) = media_text(block) {
                 text.push_str(&format!("\n\n{media}\n\n"))
+            } else if !matches!(
+                text_at(block, "type"),
+                "" | "thinking" | "toolCall" | "image" | "audio" | "video"
+            ) {
+                text.push_str(&format!("\n\n```json\n{}\n```\n\n", codex_raw(block)))
             }
         }
     }
@@ -376,7 +474,11 @@ fn decode_pi(mut v: Value, job: &mut Job, out: &mut Vec<Event>) {
                 compacted: false,
             }))
         }
-        "agent_start" => out.push(Event::Steering(Steering::Ready(job.session.clone()))),
+        "agent_start" => {
+            job.pi_begun = true;
+            pi_noted(job, out);
+            out.push(Event::Steering(Steering::Ready(job.session.clone())))
+        }
         "response" => pi_response(&v, job, out),
         "extension_ui_request" => pi_dialog(&v, job, out),
         "message_update" => {

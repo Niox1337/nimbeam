@@ -308,6 +308,11 @@ impl Work {
         if !s.finding {
             s.stage.stops.clear()
         }
+        for (id, text) in take(&mut s.stage.drafts) {
+            if s.current == Some(id) && s.composer.text().is_empty() {
+                s.composer.insert(&text)
+            }
+        }
         for id in take(&mut s.stage.scored) {
             if s.current == Some(id) {
                 s.to_end = true

@@ -370,6 +370,9 @@ fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look) {
             on(s, r, || send(FormAction::Decline));
             let r = answer_button(ui, look, "", t!("Cancel"), false);
             on(s, r, || send(FormAction::Cancel))
+        } else if q.cancels() {
+            let r = answer_button(ui, look, "", t!("Cancel"), false);
+            on(s, r, || send(FormAction::Cancel))
         }
         // Without a text field, a single choice is sent as it is made.
         if !q.ask.takes_one_choice() || q.ask.questions[0].custom {
@@ -425,19 +428,22 @@ fn enquiry(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) {
         "number" => t!("Number"),
         _ => t!("Your answer"),
     };
+    let write = |text| {
+        s.send(Msg::Activity(ActivityMsg::Write(
+            q.seat,
+            q.ask.id.clone(),
+            i,
+            text,
+        )))
+    };
+    if item.lines {
+        text_box(ui, look, hint, &item.own, 4, write);
+        return;
+    }
     let line = ui.row().w_fill().h(30).px(4).items_center();
     line.rounded(look.radius(7.))
         .bg(look.color(MIST))
-        .children(|ui| {
-            field(ui, look, hint, &item.own, |text| {
-                s.send(Msg::Activity(ActivityMsg::Write(
-                    q.seat,
-                    q.ask.id.clone(),
-                    i,
-                    text,
-                )))
-            })
-        });
+        .children(|ui| field(ui, look, hint, &item.own, write));
 }
 
 /// The options of a question. Returns the one under the pointer.
