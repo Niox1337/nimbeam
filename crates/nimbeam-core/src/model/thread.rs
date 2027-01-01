@@ -43,6 +43,9 @@ pub struct Entry<T = String> {
     pub exit_code: Option<i64>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub failed: bool,
+    /// The documents of the turn this entry ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<Output>,
 }
 
 /// Where an Orchestra thread stands. A solo thread stays `Idle`.
@@ -132,6 +135,9 @@ pub struct Thread<E = Vec<Entry>> {
     /// A mark of the instructions each session has received, by session id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub told: BTreeMap<String, String>,
+    /// How the commands of the project have ended, each with its last run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<CommandResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]

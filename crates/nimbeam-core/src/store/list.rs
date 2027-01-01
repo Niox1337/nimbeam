@@ -54,6 +54,7 @@ pub(crate) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         worktree: t.worktree,
         pull: t.pull,
         told: t.told,
+        results: t.results,
     })
 }
 

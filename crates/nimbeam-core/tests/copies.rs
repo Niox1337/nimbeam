@@ -561,7 +561,9 @@ fn a_folder_of_repositories_is_restored_copied_and_merged_as_one() {
         until,
     });
     assert!(matches!(captured, GitReply::Captured { number: 1, .. }));
+    let clean = folder_state(&folder, thread, number).unwrap();
     write(&api, "a.txt", "api\n");
+    let edited = folder_state(&folder, thread, number).unwrap();
     write(&web, "new.txt", "web\n");
     ask(GitWork::End {
         thread,
@@ -570,6 +572,8 @@ fn a_folder_of_repositories_is_restored_copied_and_merged_as_one() {
     });
     let state = folder_state(&folder, thread, number).unwrap();
     assert!(state.now == state.ended && state.now.contains("libs/web"));
+    assert!(clean.known != edited.known && edited.known == state.known);
+    assert_ne!(edited.now, state.now);
 
     let GitReply::Created(copy) = ask(GitWork::Fork("try".into())) else {
         panic!("no copy")

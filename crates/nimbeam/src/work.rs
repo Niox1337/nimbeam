@@ -100,6 +100,7 @@ pub struct Work {
     pulls: Option<Worker<PullReply>>,
     watched: Option<Worker<WatchReply>>,
     cue_reads: CueReads,
+    results: ResultReads,
     keys: Option<Worker<KeyWork>>,
     settings: Option<Worker<SettingsResult>>,
     cleanup: Option<Worker<Cleaned>>,
@@ -175,6 +176,7 @@ impl Work {
             cue_reads: vec![],
             keys: None,
             settings: None,
+            results: Default::default(),
             cleanup: None,
             import: None,
             computer: Default::default(),
@@ -279,6 +281,7 @@ impl Work {
                 }),
             )
         }
+        output_work(s, &mut self.results, &self.notify);
         note_limits(s);
         let open = &mut self.links;
         let probed = with_path(path, || {
@@ -318,6 +321,7 @@ impl Work {
                 s.to_end = true
             }
         }
+        result_work(s, &mut self.results, &self.notify);
         if s.reading.refresh || !s.stage.live.is_empty() {
             index_files(s, &mut self.tasks, &self.notify)
         }

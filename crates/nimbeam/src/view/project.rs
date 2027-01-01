@@ -292,13 +292,28 @@ pub fn command_button(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize) {
         rows.any(|row| row.runs(t.id, command) && row.end.is_none())
     };
     let run = |c: &nimbeam_core::ProjectCommand| Msg::Project(ProjectMsg::Run(t.id, c.clone()));
-    let tone = if p.commands.iter().any(|c| running(&c.command)) {
-        ACCENT
-    } else {
-        SOFT
+    let told = |c: &nimbeam_core::ProjectCommand| {
+        if running(&c.command) {
+            return (t!("Running"), ACCENT);
+        }
+        match s.command_result(&t.folder, &c.command) {
+            None => ("", SOFT),
+            Some((r, true)) if r.code == 0 => (t!("Passed before the last changes"), SOFT),
+            Some((_, true)) => (t!("Failed before the last changes"), SOFT),
+            Some((r, false)) if r.code == 0 => (t!("Passed"), DONE),
+            Some(_) => (t!("Failed"), FAULT),
+        }
     };
+    let tones = [ACCENT, FAULT, DONE];
+    let has = |tone: &Tone| p.commands.iter().any(|c| told(c).1 == *tone);
+    let tone = tones.into_iter().find(has).unwrap_or(SOFT);
     if p.commands.len() == 1 {
+        let (result, _) = told(first);
         let label = t!("Run {name}", name = command_name(first));
+        let label = match result {
+            "" => label,
+            _ => format!("{label}\n{result}"),
+        };
         let r = toggle(ui, look, "play.fill", &label, false, tone);
         return on(s, r, || run(first));
     }
@@ -312,13 +327,16 @@ pub fn command_button(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize) {
         let at = cpui::Rect::new(super::window::bar_menu(s, at, MENU_W), at.y, MENU_W, at.h);
         menu_at(ui, s, look, at, MENU_W, |ui| {
             for (k, c) in p.commands.iter().enumerate() {
-                let hint = if running(&c.command) {
-                    t!("Running")
-                } else {
-                    ""
-                };
+                let (hint, tone) = told(c);
                 let r = ui.key(k, |ui| {
-                    menu_line(ui, look, "play.fill", command_name(c), hint)
+                    menu_row(ui, look, false).children(|ui| {
+                        menu_mark(ui, look, "play.fill", tone);
+                        menu_text(ui, look, command_name(c), INK, Face::Regular);
+                        if !hint.is_empty() {
+                            caption(ui, look, hint, 12., Face::Regular, FAINT);
+                        }
+                        action(ui, command_name(c), false, MENU_H)
+                    })
                 });
                 on(s, r, || run(c))
             }

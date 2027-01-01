@@ -94,7 +94,7 @@ fn a_repeated_cue_is_skipped_only_when_it_is_of_no_use() -> Result {
         if let Some((_, check)) = s.cue.checks.values_mut().next() {
             *check = CueCheck::Known(FolderState {
                 now: now.into(),
-                ended: String::new(),
+                ..Default::default()
             });
             run_cues(s, dir, 2);
         }

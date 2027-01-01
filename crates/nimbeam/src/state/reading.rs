@@ -30,6 +30,8 @@ pub enum Destination {
     Copy(usize),
     Link(String),
     DefaultApp(String),
+    /// A file in its folder.
+    Reveal(String),
 }
 pub enum Read {
     Find,

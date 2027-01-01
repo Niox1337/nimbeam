@@ -7,6 +7,7 @@ use super::{
     reply::{GROUP, piece_at, pieces, render_row},
     review::collect_comments,
     score::score_card,
+    settings_sections::size_label,
     steps::{group_row, step_row},
     theme::{Face, caption},
     usage::{plan_button, quiet_time, retry_button},
@@ -81,6 +82,8 @@ pub enum Row {
     Group(Box<[usize]>, bool),
     Step(usize, usize, bool, bool, Option<usize>),
     Score(Option<usize>),
+    /// The documents of a turn, below the entry that ends it.
+    Outputs(usize),
 }
 impl Row {
     fn entry(&self) -> Option<usize> {
@@ -475,6 +478,10 @@ impl<'a> Plan<'a> {
                     self.rows.push(Row::Score(at))
                 }
             }
+            if !item.outputs.is_empty() {
+                self.rows.push(Row::Gap(look.spacing(8.)));
+                self.rows.push(Row::Outputs(e))
+            }
         }
         let settled = !last || !self.s.stage.busy(t.id);
         self.batch(&mut batch);
@@ -772,6 +779,7 @@ fn row_key(row: &Row, texts: &[Text<'_>], k: usize) -> (u8, u64, usize, usize) {
         Row::Score(_) => (8, 0, 0, 0),
         Row::Resume => (9, 0, 0, 0),
         Row::MissingOutput(e) => (10, *e as u64, 0, 0),
+        Row::Outputs(e) => (11, *e as u64, 0, 0),
     }
 }
 /// What the rows of one pass are drawn from.
@@ -897,6 +905,7 @@ impl<'a> Sheet<'a, '_> {
             }
             Row::Fault(e) => self.fault(ui, *e),
             Row::Resume => self.resume(ui),
+            Row::Outputs(e) => self.outputs(ui, *e),
             Row::Group(batch, open) => group_row(ui, self, batch, *open),
             Row::Step(..) => step_row(ui, self, pick, row),
             Row::Score(at) => return (score_card(ui, self, pick, *at), None),
@@ -1058,6 +1067,40 @@ impl<'a> Sheet<'a, '_> {
         hint_label(ui, look, &r, t!("The run was interrupted"), "");
         on(self.s, r, || Msg::Guard(GuardMsg::Resume(self.t.id)))
     }
+    /// The documents a turn has made.
+    fn outputs(&self, ui: &mut Ui<'_>, e: usize) {
+        let (s, look) = (self.s, self.look);
+        let open = |to| Msg::Read(Read::Open(to));
+        ui.row().w_fill().gap(6).flex_wrap().children(|ui| {
+            for (k, file) in self.t.entries[e].outputs.iter().enumerate() {
+                let name = folder_name(&file.path);
+                let (size, tone) = match file.size {
+                    0 => (t!("Empty").into(), WAIT),
+                    size => (size_label(size), FAINT),
+                };
+                let card = ui.row().h(32).pl(10).pr(2).gap(6).items_center();
+                let card = card.rounded(look.radius(8.)).border(1, look.color(LINE));
+                card.children(|ui| {
+                    let r = ui.key(k, |ui| {
+                        ui.row().h_fill().gap(6).items_center().children(|ui| {
+                            symbol(ui, look, output_mark(name), 13., SOFT);
+                            let font = look.font(13., Face::Regular, false);
+                            let width = ui.font_system().measure(font, name).ceil() + 2.;
+                            caption(ui, look, name, 13., Face::Regular, INK).w(width.min(260.));
+                            caption(ui, look, &size, 12., Face::Regular, tone);
+                            action(ui, &t!("Open {name}", name), false, 30.)
+                        })
+                    });
+                    hint_label(ui, look, &r, &file.path, "");
+                    on(s, r, || open(Destination::DefaultApp(file.path.clone())));
+                    let r = ui.key((k, "show"), |ui| {
+                        text_button(ui, look, "folder", tr(crate::REVEAL))
+                    });
+                    on(s, r, || open(Destination::Reveal(file.path.clone())))
+                });
+            }
+        });
+    }
     fn fault(&self, ui: &mut Ui<'_>, e: usize) {
         let (s, look, t) = (self.s, self.look, self.t);
         let g = &s.stage;
@@ -1160,6 +1203,33 @@ fn rewind_menu(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, e: usize, at: cpui::Rect)
     })
 }
 
+fn output_mark(name: &str) -> &'static str {
+    let end = name.rsplit('.').next().unwrap_or_default();
+    match nimbeam_core::media(name) {
+        Some(nimbeam_core::Media::Picture) => "photo",
+        Some(nimbeam_core::Media::Video) => "video",
+        Some(nimbeam_core::Media::Audio) => "music",
+        None => match end.to_ascii_lowercase().as_str() {
+            "xls" | "xlsx" | "ods" | "csv" | "tsv" | "numbers" => "tablecells",
+            "zip" => "archivebox",
+            _ => "doc",
+        },
+    }
+}
+/// Tells that the agent keeps getting the same result.
+fn repeating(ui: &mut Ui<'_>, look: &Look, step: &str) {
+    let alpha = arriving(ui);
+    let r = ui.row().h(28).px(6).gap(4).items_center().opacity(alpha);
+    let r = r.children(|ui| {
+        symbol(ui, look, "arrow.clockwise", 12., WAIT);
+        caption(ui, look, t!("Repeats itself"), 12., Face::Regular, WAIT);
+        action(ui, t!("Repeats itself"), false, 26.)
+    });
+    let count = nimbeam_core::REPEATS;
+    let step = super::steps::step_words(step);
+    let hint = t!("The same result {count} times: {step}", count, step);
+    hint_label(ui, look, &r, &hint, "");
+}
 fn run_time(seconds: u64) -> String {
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
         (0, 0, s) => format!("{s}s"),

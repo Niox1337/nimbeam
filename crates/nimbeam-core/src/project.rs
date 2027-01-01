@@ -27,6 +27,16 @@ pub struct ProjectCommand {
     pub command: String,
 }
 
+/// How the last run of a command has ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CommandResult {
+    pub command: String,
+    pub code: i32,
+    pub at_ms: u64,
+    /// The state of the folder that the result holds for. It is empty when it is not known.
+    pub files: String,
+}
+
 /// A prompt the user has saved under a name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]

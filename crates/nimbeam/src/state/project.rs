@@ -271,7 +271,10 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
                 s.focus(Focus::Row("command", at))
             }
         }
-        ProjectMsg::Menu(menu) => p.menu = Some(menu),
+        ProjectMsg::Menu(menu) => {
+            p.menu = Some(menu);
+            s.results.wanted |= menu == ProjectMenu::Commands
+        }
         ProjectMsg::Save => {
             let Some(mut draft) = p.draft.take() else {
                 return;

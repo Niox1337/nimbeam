@@ -124,6 +124,9 @@ fn launch(folder: &str, editor: &str, dest: Destination) -> bool {
             text = true
         }
         Destination::Finder => return reveal(&path),
+        Destination::Reveal(link) => {
+            return local_file(&path, link).is_some_and(|path| reveal(&path));
+        }
         Destination::Terminal => return open_terminal(&path),
         Destination::Editor | Destination::Copy(_) => {}
     }
@@ -287,9 +290,10 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             };
             // Windows opens the files of its distributions itself.
             let shared = match dest {
-                Destination::Finder | Destination::Editor | Destination::DefaultApp(_) => {
-                    nimbeam_core::wsl_share(&folder)
-                }
+                Destination::Finder
+                | Destination::Editor
+                | Destination::DefaultApp(_)
+                | Destination::Reveal(_) => nimbeam_core::wsl_share(&folder),
                 _ => None,
             };
             #[cfg(windows)]

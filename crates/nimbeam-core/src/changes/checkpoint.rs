@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     path::Path,
     sync::OnceLock,
@@ -71,6 +72,9 @@ pub struct FolderState {
     pub now: String,
     /// At the end of a run.
     pub ended: String,
+    /// What has happened to the files of the last commit, without files that are new.
+    #[serde(default)]
+    pub known: String,
 }
 
 /// Reads the state of a folder, and the one at the end of the run with this checkpoint.
@@ -330,6 +334,7 @@ impl Repository {
         };
         Ok(FolderState {
             now: all(|s| &s.now),
+            known: all(|s| &s.known),
             ended: if known {
                 all(|s| &s.ended)
             } else {
@@ -352,7 +357,20 @@ impl Repository {
             let name = format!("{of}:{prefix}");
             repo.run(&["rev-parse", "-q", "--verify", &name], "")
         };
+        let known = [
+            "diff-index",
+            "--cached",
+            "--no-renames",
+            "--diff-filter=a",
+            "HEAD",
+            "--",
+            ".",
+        ];
+        let mut hash = DefaultHasher::new();
+        let changes = staged.run(&known, &temp.path).unwrap_or_default();
+        changes.hash(&mut hash);
         Ok(FolderState {
+            known: format!("{:x}", hash.finish()),
             now: tree(&staged, &snapshot.tree)?,
             ended: tree(self, &end_ref(thread, &self.space, number)).unwrap_or_default(),
         })

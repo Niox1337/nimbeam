@@ -2,7 +2,7 @@ use super::{
     Computer, Notify, app_tool, appearance::unknown_names, change_language, config::adopt,
 };
 use crate::{
-    Focus, State,
+    CommandRun, Focus, State,
     terminal::{
         Terminals,
         service::{Service, ServiceRow},
@@ -47,6 +47,7 @@ pub struct ServiceWork {
     reads: Vec<(u32, Instant, ServiceCall)>,
     /// The services in the copies of a workflow, each with its conversation.
     copied: Vec<(u32, u64)>,
+    runs: Vec<CommandRun>,
     computer: Computer,
 }
 
@@ -165,7 +166,7 @@ impl ServiceWork {
             terminals.stop_service(id)
         }
         for (thread, command) in take(&mut s.project.runs) {
-            self.run(s, terminals, thread, command)
+            self.run(s, terminals, notify, thread, command)
         }
         if let Some(id) = s.service_shown.take() {
             terminals.select_service(id)
@@ -176,6 +177,17 @@ impl ServiceWork {
         }
         s.shells = terminals.shells();
         let rows = terminals.services();
+        self.runs.retain_mut(|run| {
+            let Some(row) = rows.iter().find(|row| row.id == run.service) else {
+                return false;
+            };
+            let end = match row.end {
+                None => None,
+                Some(TabEnd::Exited(code)) => Some(code),
+                Some(_) => return false,
+            };
+            run.follow(s, notify, row.thread, &row.command, end)
+        });
         if s.services != rows {
             s.services = rows;
             notify()
@@ -335,6 +347,7 @@ impl ServiceWork {
         &mut self,
         s: &State,
         terminals: &mut Terminals,
+        notify: &Notify,
         thread: u64,
         ProjectCommand { name, command }: ProjectCommand,
     ) {
@@ -355,8 +368,9 @@ impl ServiceWork {
             }),
             command,
         };
-        let folder = s.stage.threads[at].folder.clone().into();
-        terminals.start_service(thread, folder, service)
+        let folder = s.stage.threads[at].folder.clone();
+        self.runs.push(CommandRun::new(service.id, &folder, notify));
+        terminals.start_service(thread, folder.into(), service)
     }
 
     fn launch(
