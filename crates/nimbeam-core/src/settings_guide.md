@@ -11,6 +11,8 @@ icon: path of a picture
 Elsewhere the agent is called custom and its id, such as custom7. Add it to agents to use it.
 # prefs
 theme: system, light, dark
+thread_tabs: show tabs for open threads, on by default
+modules: sidebar rows only, all on by default. Set projects, workflows, routines or usage, e.g. {"modules":{"usage":false}}
 text_size: conversation text, 12 to 18
 split_diff: changes side by side
 folder: folder of new threads, empty for the last one

@@ -386,6 +386,15 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         p.confirm_quit,
         || Preference::ConfirmQuit,
     );
+    group(ui, look, t!("Optional modules"));
+    for (section, shown) in s.optional_modules() {
+        ui.row().w_fill().pl(8).items_center().children(|ui| {
+            lead_mark(ui, |ui| symbol(ui, look, section.icon(), 14., SOFT));
+            setting_switch(ui, s, look, section.title(), shown, || {
+                Preference::Module(section)
+            });
+        });
+    }
 }
 
 /// The proxy, and the hosts that programs run on.

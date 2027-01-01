@@ -1,5 +1,6 @@
 use super::{checked_expiry, expired_ids};
 use crate::*;
+use nimbeam_core::config::Modules;
 use nimbeam_core::{
     Appearance, Mode, PROXY_OFF, Policy, Shortcuts, Sizes, Theme, Thread, archived, choose_store,
     delete_archived, measure_store, restore_archived, store_in,
@@ -48,7 +49,19 @@ pub const SECTIONS: [Section; 16] = [
 impl Section {
     /// Whether the section is a page beside the threads, opened from the top of the sidebar.
     pub fn is_page(self) -> bool {
-        matches!(self, Self::Workflows | Self::Routines | Self::Usage)
+        matches!(
+            self,
+            Self::Projects | Self::Workflows | Self::Routines | Self::Usage
+        )
+    }
+    fn module(self, modules: &mut Modules) -> Option<&mut bool> {
+        match self {
+            Self::Projects => Some(&mut modules.projects),
+            Self::Workflows => Some(&mut modules.workflows),
+            Self::Routines => Some(&mut modules.routines),
+            Self::Usage => Some(&mut modules.usage),
+            _ => None,
+        }
     }
     /// Whether a gap in the sidebar comes before the section.
     pub fn starts_group(self) -> bool {
@@ -104,6 +117,7 @@ impl Section {
                 "Confirm @section",
                 "Before deleting",
                 "Before quitting while something runs or waits",
+                "Optional modules",
             ],
             Self::Network => &[
                 "Proxy",
@@ -339,6 +353,7 @@ pub enum Preference {
     Filter(String),
     ConfirmDelete,
     ThreadTabs,
+    Module(Section),
     ConfirmQuit,
     Asks,
     Ends,
@@ -397,6 +412,13 @@ impl State {
         self.flow.dismiss();
         self.import = ImportState::default();
         self.host = HostState::default()
+    }
+    pub fn optional_modules(&self) -> impl Iterator<Item = (Section, bool)> {
+        let mut modules = self.settings.prefs.modules;
+        SECTIONS.into_iter().filter_map(move |section| {
+            let shown = *section.module(&mut modules)?;
+            Some((section, shown))
+        })
     }
     pub fn show_section(&mut self, section: Section) {
         let same = self.in_settings && self.page.section == section;
@@ -526,6 +548,15 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::Proxy(address) => prefs.proxy = address,
         Preference::Relay(address) => prefs.relay_address = address,
+        Preference::ThreadTabs => {
+            prefs.thread_tabs = !prefs.thread_tabs;
+            s.reset_tabs()
+        }
+        Preference::Module(section) => {
+            if let Some(shown) = section.module(&mut s.settings.prefs.modules) {
+                *shown = !*shown;
+            }
+        }
         Preference::Theme(theme) => prefs.theme = theme,
         Preference::Appearance(setting, value) => set_appearance(s, setting, value),
         Preference::FontSize(setting, size) => match setting {

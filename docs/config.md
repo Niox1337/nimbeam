@@ -75,13 +75,14 @@ Agent names are `claude`, `codex`, `antigravity`, `opencode`, `gemini`, `copilot
 | Name | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `projects[].folder` | string | Required | Absolute path of the folder. |
+| `projects[].hidden` | boolean | `false` | Hide until added again or a new thread starts here. |
 | `projects[].name` | string | `""` | Name in the Timeline. An empty string uses the name of the folder. |
 | `projects[].instructions` | string | `""` | What every agent is told in this folder, after the general `instructions`. |
 | `projects[].commands` | object[] | `[]` | Commands with `name` and `command` for the play button. They run in your shell. |
 | `projects[].setup` | string | `""` | Command line for new copies of the repository. It runs before the first prompt is sent. |
 | `projects[].agent` | string or null | `null` | Agent for new threads. |
 | `projects[].account` | integer or null | `null` | Account of that agent, `0` for the first one. No other account is used instead. `null` uses the usual one. |
-| `projects[].mode` | string or null | `null` | Permission mode for new threads. `readonly`, `ask`, `auto`. |
+| `projects[].mode` | string or null | `null` | Permission mode for new threads. `readonly`, `ask`, `auto`, `bypass`. |
 | `templates[].name` | string | Required | Name to type after a slash. |
 | `templates[].text` | string | Required | Text of the prompt. `{input}` marks where the caret goes. |
 | `servers[].name` | string | Required | Unique name of letters, digits, `-` and `_`. `nimbeam` is reserved. |
@@ -149,11 +150,12 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | Name in `prefs` | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `theme` | string | `"system"` | Follow the system or choose light or dark windows. `system`, `light`, `dark`. |
+| `modules` | object | `{"projects": true, "workflows": true, "routines": true, "usage": true}` | Show these sidebar rows on this computer. Hiding a row leaves the page available and routines running. |
 | `text_size` | integer | `14` | Set conversation text to 12 through 18 points. |
 | `split_diff` | boolean | `false` | Show changes side by side when the review is wide enough. |
 | `folder` | string | `""` | Choose a folder for new threads. An empty string uses the last folder. |
-| `mode` | string | `"ask"` | Choose the permission mode for new threads. Auto lets the agent judge its requests. For agents without an own Auto mode, Nimbeam allows commands that only read and edits in the project, and asks for the rest. `readonly`, `ask`, `auto`. |
-| `allow_bypass` | boolean | `false` | Offer Bypass for individual threads. It lets agents act without asking. |
+| `mode` | string | `"ask"` | Choose the permission mode for new threads. Auto lets the agent judge its requests. For agents without an own Auto mode, Nimbeam allows commands that only read and edits in the project, and asks for the rest. `readonly`, `ask`, `auto`, `bypass`. |
+| `allow_bypass` | boolean | `false` | Allow Bypass for individual threads and as a default. It lets agents act without asking. |
 | `computer` | boolean | `false` | Let agents see and operate the apps you allow in a thread. Turn it on in Settings → Threads, which also installs the driver. |
 | `computer_browsers` | boolean | `false` | Let them also click and type in browsers. They can then act as you on every site you are signed in to. Turn it on in Settings → Threads. |
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
@@ -185,6 +187,8 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `delete_after` | integer | `0` | Permanently delete threads so many days after they were compressed in the archive. It only works together with `archive_after`. `0` keeps them. |
 | `orchestra` | string | `"balanced"` | Choose the models for the parts of Orchestra by their scores. `balanced` also weighs price and age. `best`, `balanced`. |
 | `orchestra_auto` | boolean | `false` | Start a score as soon as the conductor has written it. |
+
+A project mode overrides the default. Only you can choose `bypass` on this computer. Turning off `allow_bypass` resets both global and project Bypass defaults to `ask`. If the file specifies `bypass` while the switch is off, Nimbeam uses `ask` without an error. New threads started from a phone or another computer use `ask` in place of `bypass`.
 
 Older files may use `prefs.edits` instead of `prefs.mode`. The boolean values `true` and `false` select `ask` and `readonly` respectively.
 

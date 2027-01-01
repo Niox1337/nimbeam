@@ -4,6 +4,26 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Modules {
+    pub projects: bool,
+    pub workflows: bool,
+    pub routines: bool,
+    pub usage: bool,
+}
+
+impl Default for Modules {
+    fn default() -> Self {
+        Self {
+            projects: true,
+            workflows: true,
+            routines: true,
+            usage: true,
+        }
+    }
+}
+
 pub(crate) fn document<T: Serialize>(x: &T) -> serde_json::Result<Value> {
     serde_json::to_value(x)
 }
@@ -202,9 +222,11 @@ fn overlay<T: Default + Serialize + DeserializeOwned>(
             } else {
                 continue;
             };
-            let field = if section.is_empty() && default.is_object() && raw.is_object() {
+            let nested = section.is_empty() || name == "modules";
+            let field = if nested && default.is_object() && raw.is_object() {
                 match name.as_str() {
                     "prefs" => document(&overlay::<Prefs>(raw, &name, invalid)?)?,
+                    "modules" => document(&overlay::<Modules>(raw, &name, invalid)?)?,
                     "appearance" => document(&overlay::<Appearance>(raw, &name, invalid)?)?,
                     "pictures" => document(&overlay::<Pictures>(raw, &name, invalid)?)?,
                     _ => raw.clone(),
@@ -374,7 +396,7 @@ pub(crate) fn merge_config(
             let before = &base[name];
             let remote = &disk[name];
             let previous = &raw[name];
-            if section.is_empty() && value.is_object() {
+            if value.is_object() && (section.is_empty() || name == "modules") {
                 out.insert(
                     name.clone(),
                     merge_config(before, value, remote, previous, name, notice),

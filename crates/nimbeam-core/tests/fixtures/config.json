@@ -63,6 +63,13 @@
     "time_limit": 60,
     "keep_awake": true,
     "updates": false,
+    "thread_tabs": false,
+    "modules": {
+      "projects": true,
+      "workflows": false,
+      "routines": true,
+      "usage": true
+    },
     "badge": false,
     "phones": true,
     "relay": true,

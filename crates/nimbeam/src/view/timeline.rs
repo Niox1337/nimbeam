@@ -311,7 +311,10 @@ fn sidebar_pages(ui: &mut Ui<'_>, s: &State, look: &Look) {
             s.current.is_none() && s.remote().is_none() && !s.in_settings,
         );
         on(s, r, || Msg::New);
-        for section in SECTIONS.into_iter().filter(|s| s.is_page()) {
+        for (section, shown) in s.optional_modules() {
+            if !shown {
+                continue;
+            }
             let open = s.in_settings && s.page.section == section;
             let r = page_row(ui, look, section.icon(), section.title(), "", open);
             on(s, r, || {

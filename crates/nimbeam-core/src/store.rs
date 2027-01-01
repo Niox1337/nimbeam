@@ -71,6 +71,7 @@ pub enum Theme {
 pub struct Prefs {
     pub theme: Theme,
     pub thread_tabs: bool,
+    pub modules: config::Modules,
     /// Size of the text of a conversation in points.
     pub text_size: u64,
     pub split_diff: bool,
@@ -140,6 +141,7 @@ impl Default for Prefs {
         Self {
             theme: Default::default(),
             thread_tabs: true,
+            modules: Default::default(),
             text_size: 14,
             split_diff: Default::default(),
             folder: Default::default(),

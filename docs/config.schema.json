@@ -45,6 +45,16 @@
           "default": "system",
           "description": "Follow the system or choose light or dark windows."
         },
+        "modules": {
+          "type": "object",
+          "description": "Show these sidebar rows on this computer.",
+          "properties": {
+            "projects": { "type": "boolean", "default": true },
+            "workflows": { "type": "boolean", "default": true },
+            "routines": { "type": "boolean", "default": true },
+            "usage": { "type": "boolean", "default": true }
+          }
+        },
         "text_size": {
           "type": "integer",
           "minimum": 12,
@@ -64,19 +74,20 @@
         },
         "mode": {
           "type": "string",
-          "pattern": "^([rR][eE][aA][dD][oO][nN][lL][yY]|[aA][sS][kK]|[aA][uU][tT][oO])$",
+          "pattern": "^([rR][eE][aA][dD][oO][nN][lL][yY]|[aA][sS][kK]|[aA][uU][tT][oO]|[bB][yY][pP][aA][sS][sS])$",
           "examples": [
             "readonly",
             "ask",
-            "auto"
+            "auto",
+            "bypass"
           ],
           "default": "ask",
-          "description": "Choose the permission mode for new threads. Auto lets the agent judge its requests. For agents without an own Auto mode, Nimbeam allows commands that only read and edits in the project, and asks for the rest."
+          "description": "Choose the permission mode for new threads. Bypass requires allow_bypass, otherwise Ask applies. Auto lets the agent judge its requests. For agents without an own Auto mode, Nimbeam allows commands that only read and edits in the project, and asks for the rest."
         },
         "allow_bypass": {
           "type": "boolean",
           "default": false,
-          "description": "Offer Bypass for individual threads. It lets agents act without asking."
+          "description": "Allow Bypass for individual threads and as a default. It lets agents act without asking."
         },
         "computer": {
           "type": "boolean",
@@ -798,6 +809,11 @@
           "type": "string",
           "description": "Absolute path of the folder. For a copy it is the original folder."
         },
+        "hidden": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hide until added again or a new thread starts here."
+        },
         "name": {
           "type": "string",
           "default": "",
@@ -860,14 +876,14 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^([rR][eE][aA][dD][oO][nN][lL][yY]|[aA][sS][kK]|[aA][uU][tT][oO])$"
+              "pattern": "^([rR][eE][aA][dD][oO][nN][lL][yY]|[aA][sS][kK]|[aA][uU][tT][oO]|[bB][yY][pP][aA][sS][sS])$"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Permission mode for new threads."
+          "description": "Permission mode for new threads. Bypass requires allow_bypass, otherwise Ask applies."
         }
       },
       "required": [

@@ -101,7 +101,13 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
             | Setting::LightTheme
             | Setting::DarkTheme
     );
-    let width = if wide { 248. } else { at.w.max(176.) };
+    let width = if setting == Setting::Language {
+        at.w.max(352.)
+    } else if wide {
+        248.
+    } else {
+        at.w.max(176.)
+    };
     let up = at.y > ui.window_size().1 / 2.;
     let edge = if up { at.y - 4. } else { at.y + at.h + 4. };
     let left = at.x + at.w - width;
@@ -184,6 +190,11 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                     }
                     let add = add_item(ui, look, t!("Add"));
                     on(s, add, || Msg::Preference(Preference::AddLanguage));
+                    super::setting_hint(
+                        ui,
+                        look,
+                        t!("Ask in a thread to change the language or add another."),
+                    );
                 }
                 Setting::Proxy => {
                     let mut draft = s.design.field.clone();
