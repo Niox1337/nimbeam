@@ -4,6 +4,8 @@ pub(crate) fn antigravity_profile() -> Profile {
     Profile {
         label: "Antigravity",
         program: "agy",
+        install: "https://antigravity.google/docs/cli/install",
+        apps: &["Antigravity"],
         edit_modes: &["accept-edits"],
         read_modes: &[],
         sign_in: &["login"],

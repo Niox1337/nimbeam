@@ -127,6 +127,8 @@ pub(crate) fn custom_profile(agent: Agent) -> Profile {
     Profile {
         label,
         program,
+        install: "",
+        apps: &[],
         edit_modes: &[],
         read_modes: &[],
         sign_in: &[],

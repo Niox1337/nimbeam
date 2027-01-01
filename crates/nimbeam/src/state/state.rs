@@ -224,6 +224,8 @@ pub struct State {
     pub keys: Keys,
     pub page: SettingsPage,
     pub installed: Vec<Agent>,
+    /// The agents without their program whose desktop app is here.
+    pub app_only: Vec<Agent>,
     pub find: bool,
     pub save_settings: bool,
     pub sign_in: Option<Member>,
@@ -319,6 +321,7 @@ impl Default for State {
             keys: Default::default(),
             page: Default::default(),
             installed: Default::default(),
+            app_only: Default::default(),
             find: Default::default(),
             save_settings: Default::default(),
             sign_in: Default::default(),

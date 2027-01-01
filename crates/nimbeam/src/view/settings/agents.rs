@@ -1,5 +1,5 @@
 use crate::view::{
-    theme::{Face, caption, ink},
+    theme::{Face, caption},
     widgets::*,
 };
 use crate::*;
@@ -41,33 +41,34 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             caption(ui, look, t!("Not installed"), 12., Face::Medium, FAINT)
                 .aria_role(Role::Heading);
         });
-    let mut names = Vec::new();
-    for a in missing {
-        if keyed(a).is_some() || s.settings.uses(a) || s.settings.several(a) {
-            agent_row(ui, s, look, a, false);
-        } else {
-            let (name, program) = (a.label(), a.command());
-            names.push(if name.eq_ignore_ascii_case(program) {
-                name.into()
-            } else {
-                format!("{name} ({program})")
+    let (rows, chips): (Vec<_>, Vec<_>) = missing.into_iter().partition(|&a| {
+        keyed(a).is_some() || s.settings.uses(a) || s.settings.several(a) || s.app_only.contains(&a)
+    });
+    for a in rows {
+        agent_row(ui, s, look, a, false)
+    }
+    ui.row().w_fill().pb(8).flex_wrap().children(|ui| {
+        for a in chips {
+            let r = ui.key(a.program(), |ui| {
+                chip(ui, look, a.label(), |ui| {
+                    ui.row().w(16).opacity(0.5).children(|ui| {
+                        face(ui, s, look, a, 16.);
+                    });
+                })
             });
+            hint_label(ui, look, &r, &install_hint(a), "");
+            on(s, r, || install_page(a))
         }
-    }
-    if !names.is_empty() {
-        ui.column().w_fill().px(8).pb(8).children(|ui| {
-            ink(
-                ui,
-                look,
-                &names.join(", "),
-                12.,
-                Face::Regular,
-                FAINT,
-                false,
-            )
-            .w_fill();
-        });
-    }
+    });
+}
+
+fn install_hint(a: Agent) -> String {
+    t!("How to install {program}", program = a.command())
+}
+
+fn install_page(a: Agent) -> Msg {
+    let page = a.profile().install.into();
+    Msg::Read(Read::Open(Destination::Link(page)))
 }
 
 fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
@@ -135,7 +136,15 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                 } else if here {
                     sign_state(ui, look, signed);
                 } else {
-                    caption(ui, look, a.command(), 12., Face::Regular, FAINT);
+                    if s.app_only.contains(&a) {
+                        let text = t!(
+                            "Desktop app found, {program} missing",
+                            program = a.command()
+                        );
+                        caption(ui, look, &text, 12., Face::Regular, WAIT);
+                    } else {
+                        caption(ui, look, a.command(), 12., Face::Regular, FAINT);
+                    }
                 }
                 if more {
                     symbol(ui, look, "chevron.down", 10., FAINT);
@@ -143,6 +152,10 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                     ui.row()
                         .size(symbol_box("chevron.down", 10.), 1)
                         .children(|_| {});
+                }
+                if !here {
+                    let r = icon_button(ui, look, "arrow.up.right", &install_hint(a));
+                    on(s, r, || install_page(a))
                 }
                 if here || enabled {
                     let switch = on_off(ui, look, &t!("Use {name}", name = a.label()), enabled);

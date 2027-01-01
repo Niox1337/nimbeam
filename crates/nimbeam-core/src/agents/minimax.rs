@@ -4,6 +4,8 @@ pub(crate) fn minimax_profile() -> Profile {
     Profile {
         label: "MiniMax",
         program: "mcode",
+        install: "https://agent.minimax.io/docs/cli/quick-start",
+        apps: &["MiniMax Code"],
         edit_modes: &[],
         read_modes: &[],
         sign_in: &[],

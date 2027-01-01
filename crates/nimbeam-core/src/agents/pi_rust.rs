@@ -7,6 +7,8 @@ pub(crate) fn pi_rust_profile() -> Profile {
     Profile {
         label: "Pi Rust",
         program: PI_RUST,
+        install: "https://github.com/yannelli/pi-rust",
+        apps: &[],
         edit_modes: &["auto"],
         read_modes: &["auto"],
         sign_in: &[],

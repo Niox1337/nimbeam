@@ -66,6 +66,7 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
             });
         }
         s.installed.push(Agent::Custom(7));
+        s.app_only = vec![Agent::Antigravity];
         s.settings.turn(Agent::Custom(7), true);
         s.offer()
     }

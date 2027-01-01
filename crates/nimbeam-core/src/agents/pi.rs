@@ -7,6 +7,8 @@ pub(crate) fn pi_profile() -> Profile {
     Profile {
         label: "Pi",
         program: "pi",
+        install: "https://pi.dev",
+        apps: &[],
         edit_modes: &[],
         read_modes: &[],
         sign_in: &[],

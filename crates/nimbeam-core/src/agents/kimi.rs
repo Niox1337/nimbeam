@@ -4,6 +4,8 @@ pub(crate) fn kimi_profile() -> Profile {
     Profile {
         label: "Kimi",
         program: "kimi",
+        install: "https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html",
+        apps: &["Kimi"],
         edit_modes: &[],
         read_modes: &[],
         sign_in: &["login"],

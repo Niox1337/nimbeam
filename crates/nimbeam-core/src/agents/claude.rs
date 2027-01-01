@@ -6,6 +6,8 @@ pub(crate) fn claude_profile() -> Profile {
     Profile {
         label: "Claude",
         program: "claude",
+        install: "https://code.claude.com/docs/en/setup",
+        apps: &["Claude"],
         edit_modes: &[],
         read_modes: &[],
         sign_in: &["auth", "login"],

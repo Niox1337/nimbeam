@@ -8,6 +8,8 @@ pub(crate) fn codex_profile() -> Profile {
     Profile {
         label: "Codex",
         program: "codex",
+        install: "https://developers.openai.com/codex/cli",
+        apps: &["Codex"],
         edit_modes: &[],
         read_modes: &[],
         sign_in: &["login"],

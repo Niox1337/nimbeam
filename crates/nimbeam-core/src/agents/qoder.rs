@@ -4,6 +4,8 @@ pub(crate) fn qoder_profile() -> Profile {
     Profile {
         label: "Qoder",
         program: "qodercli",
+        install: "https://docs.qoder.com/cli/quick-start",
+        apps: &["Qoder"],
         edit_modes: &["accept_edits", "acceptEdits"],
         read_modes: &["plan"],
         sign_in: &[],

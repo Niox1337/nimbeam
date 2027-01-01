@@ -1,6 +1,7 @@
 #[cfg(any(windows, target_os = "macos"))]
 mod app_dirs;
 pub(crate) mod bridge;
+mod desktop_apps;
 mod keys;
 pub mod locate;
 mod login;
@@ -14,6 +15,7 @@ mod suggest;
 mod title;
 mod translate;
 mod usage;
+pub use desktop_apps::with_desktop_app;
 pub use keys::*;
 pub use locate::*;
 pub use login::*;

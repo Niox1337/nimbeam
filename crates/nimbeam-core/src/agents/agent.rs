@@ -54,6 +54,10 @@ pub struct Profile {
     pub label: &'static str,
     /// The program to start, which is also the agent's name in a score.
     pub program: &'static str,
+    /// The page that tells how to install the program.
+    pub install: &'static str,
+    /// The names of desktop apps of the same maker, which do not replace the program.
+    pub apps: &'static [&'static str],
     /// Arguments that start one turn.
     pub arguments: fn(Job) -> Vec<String>,
     /// The session modes for a run that may edit and for one that may not, best first.

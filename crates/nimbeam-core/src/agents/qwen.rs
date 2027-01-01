@@ -4,6 +4,8 @@ pub(crate) fn qwen_profile() -> Profile {
     Profile {
         label: "Qwen",
         program: "qwen",
+        install: "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",
+        apps: &[],
         edit_modes: &["auto-edit"],
         read_modes: &[],
         sign_in: &[],

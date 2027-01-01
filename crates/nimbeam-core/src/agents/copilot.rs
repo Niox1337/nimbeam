@@ -4,6 +4,8 @@ pub(crate) fn copilot_profile() -> Profile {
     Profile {
         label: "Copilot",
         program: "copilot",
+        install: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+        apps: &[],
         edit_modes: &[],
         read_modes: &["https://agentclientprotocol.com/protocol/session-modes#plan"],
         sign_in: &["login"],

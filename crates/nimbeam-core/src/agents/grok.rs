@@ -4,6 +4,8 @@ pub(crate) fn grok_profile() -> Profile {
     Profile {
         label: "Grok",
         program: "grok",
+        install: "https://docs.x.ai/build/overview",
+        apps: &[],
         edit_modes: &[],
         read_modes: &["ask"],
         sign_in: &["login"],

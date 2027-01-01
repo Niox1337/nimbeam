@@ -4,6 +4,8 @@ pub(crate) fn trae_profile() -> Profile {
     Profile {
         label: "TRAE",
         program: "traecli",
+        install: "https://docs.trae.cn/cli_get-started-with-trae-code-cli-2",
+        apps: &["Trae", "Trae CN"],
         edit_modes: &[],
         read_modes: &["plan"],
         sign_in: &[],

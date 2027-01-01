@@ -595,6 +595,9 @@ impl Work {
             if s.find {
                 let ask = s.in_settings && s.page.section == Section::Agents && !s.finding;
                 find_agents(s);
+                if ask {
+                    find_app_only(s)
+                }
                 if s.guard.play.is_some() && !s.finding {
                     check_members(s, &mut self.errands, now, &self.wake)
                 } else if ask {
@@ -923,6 +926,18 @@ pub fn find_agents(s: &mut State) {
     }
     s.installed = found;
     s.offer()
+}
+fn find_app_only(s: &mut State) {
+    let mut missing = nimbeam_core::ENSEMBLE.to_vec();
+    missing.retain(|a| !s.installed.contains(a));
+    let found = nimbeam_core::with_desktop_app(missing);
+    if found != s.app_only {
+        for a in &found {
+            let (name, program) = (a.label(), a.program());
+            nimbeam_core::log(&format!("{name}: desktop app found, {program} is missing"))
+        }
+        s.app_only = found
+    }
 }
 fn sign_out_failed(s: &mut State, m: Member) {
     if s.stage.signed.get(&m.key()) != Some(&false) {

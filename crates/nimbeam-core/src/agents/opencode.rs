@@ -4,6 +4,8 @@ pub(crate) fn opencode_profile() -> Profile {
     Profile {
         label: "OpenCode",
         program: "opencode",
+        install: "https://opencode.ai/docs",
+        apps: &["OpenCode"],
         edit_modes: &["build"],
         read_modes: &["plan"],
         sign_in: &["auth", "login"],

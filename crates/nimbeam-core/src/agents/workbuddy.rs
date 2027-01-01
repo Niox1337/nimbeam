@@ -4,6 +4,8 @@ pub(crate) fn workbuddy_profile() -> Profile {
     Profile {
         label: "WorkBuddy",
         program: "codebuddy",
+        install: "https://www.workbuddy.ai/docs/cli/installation",
+        apps: &["WorkBuddy", "CodeBuddy"],
         edit_modes: &["acceptEdits"],
         read_modes: &[],
         sign_in: &[],
