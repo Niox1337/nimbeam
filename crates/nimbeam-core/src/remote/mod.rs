@@ -14,7 +14,7 @@ mod wsl;
 
 pub use askpass::*;
 pub(crate) use call::{
-    Call, Prepare, Run as AgentRun, call, git, open, pull, server_program, there, with_proxy,
+    Call, Prepare, Run as AgentRun, call, git, open, pull, server_program, there,
 };
 pub use call::{hang_up_stalled, is_connected, list_remote_folders, upload};
 pub use connect::*;
@@ -50,12 +50,10 @@ pub struct Host {
     /// The variables of the login shell that Nimbeam needs itself.
     variables: Vec<(String, String)>,
     agents: Vec<String>,
-    /// Whether the host reaches the network through a proxy of its own.
-    proxy: bool,
     /// Whether this belongs to the present connection.
     #[serde(skip)]
     ready: bool,
-    /// The way back to this computer, for the proxy and the tools of agents.
+    /// The way back to this computer, for the tools of agents.
     #[serde(skip)]
     gate: Option<Gate>,
 }
@@ -70,6 +68,11 @@ fn known(target: &Target) -> Option<Arc<Host>> {
     hosts().as_ref()?.get(target).cloned()
 }
 
+/// The home folder on the host that holds a folder.
+pub(crate) fn host_home(folder: &str) -> Option<String> {
+    Some(known(&host_of(folder)?)?.home.clone())
+}
+
 /// Drops the variables of a host whose connection has ended.
 fn forget(target: &Target) {
     if let Some(host) = hosts().as_mut().and_then(|all| all.get_mut(target)) {
@@ -77,7 +80,6 @@ fn forget(target: &Target) {
             home: host.home.clone(),
             data: host.data.clone(),
             agents: host.agents.clone(),
-            proxy: host.proxy,
             ..Host::default()
         })
     }
@@ -187,11 +189,16 @@ pub fn on_a_host(agent: crate::Agent) -> bool {
 
 /// A PowerShell script that runs a command line in cmd and ends with its exit code.
 /// It fails when the folder does not exist.
-fn run_on_windows(folder: &str, run: &str) -> String {
+fn run_on_windows(folder: &str, run: &str, by_agent: bool) -> String {
     let folder = powershell_text(folder);
     let line = powershell_text(&format!("/d /s /c \"{run}\""));
+    let hide = if by_agent {
+        "Remove-Item Env:SSH_*\n"
+    } else {
+        ""
+    };
     format!(
-        "$ErrorActionPreference='Stop'
+        "{hide}$ErrorActionPreference='Stop'
 $s=New-Object Diagnostics.ProcessStartInfo 'cmd.exe',{line}
 $s.UseShellExecute=$false
 $s.WorkingDirectory={folder}
@@ -215,11 +222,13 @@ fn powershell_text(text: &str) -> String {
 }
 
 /// The program for a terminal in a folder of a host, with a shell or with one command line. The
-/// host notes the process of a shell with a name.
+/// host notes the process of a shell with a name. What an agent starts does not learn from where the
+/// host is reached.
 pub fn terminal_command(
     folder: &str,
     run: Option<&str>,
     name: Option<&str>,
+    by_agent: bool,
 ) -> Option<(String, Vec<String>)> {
     let at = winc_backend::locate(Path::new(folder))?;
     let host = known(&at.target).filter(|host| !host.program.is_empty());
@@ -235,7 +244,12 @@ pub fn terminal_command(
                 format!("{program} shell {data} {name}")
             }
         };
-        format!("cd {path} && exec {shell}")
+        let hide = if by_agent {
+            "env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK "
+        } else {
+            ""
+        };
+        format!("cd {path} && exec {hide}{shell}")
     };
     if let Some(distro) = at.target.distro() {
         let args = ["~", "-d", distro, "--exec", "sh", "-c", &unix()].map(String::from);
@@ -245,13 +259,17 @@ pub fn terminal_command(
         .into_iter()
         .flatten()
         .collect();
+    if by_agent {
+        // ssh then does not write that the connection to the host is closed.
+        args.extend(["-o".into(), "LogLevel=ERROR".into()])
+    }
     if let Some(port) = at.target.port() {
         args.extend(["-p".into(), port.to_string()])
     }
     let command = match windows_path(&at) {
         Some(path) => {
             let (option, script) = match run {
-                Some(run) => ("-NoProfile", run_on_windows(&path, run)),
+                Some(run) => ("-NoProfile", run_on_windows(&path, run, by_agent)),
                 None => {
                     let mut script =
                         format!("Set-Location -LiteralPath {}", powershell_text(&path));
@@ -309,7 +327,7 @@ mod tests {
             (None, "-l"),
             (Some("echo 'a b' && ls"), r"-ilc 'echo '\''a b'\'' && ls'"),
         ] {
-            let (_, args) = terminal_command(&folder, run, None).unwrap();
+            let (_, args) = terminal_command(&folder, run, None, false).unwrap();
             let line = format!(r"cd '/it'\''s; rm' && exec $SHELL {end}");
             assert_eq!(args.last().unwrap(), &line)
         }
@@ -325,7 +343,7 @@ mod tests {
         ] {
             let folder = wsl_folder(path).unwrap();
             assert_eq!(shown_folder(&folder), "WSL: Ubuntu-24.04:/home/me/my app");
-            let (program, args) = terminal_command(&folder, None, None).unwrap();
+            let (program, args) = terminal_command(&folder, None, None, false).unwrap();
             assert_eq!((&*program, &*args[2]), ("wsl.exe", "Ubuntu-24.04"));
             assert_eq!(args[6], "cd '/home/me/my app' && exec $SHELL -l");
             let share = r"\\wsl.localhost\Ubuntu-24.04\home\me\my app";

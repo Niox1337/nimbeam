@@ -2,14 +2,14 @@
 
 use super::{
     Host,
-    call::{Call, LOGIN, PROXY_VARIABLE, Prepare, Request, Run},
+    call::{Call, LOGIN, Prepare, Request, Run},
     gate::keep_gate,
     keep, shell,
 };
 use crate::{
     ENSEMBLE, Environment, Member, changes, configure_proxy, data_dir, files, locate,
     runtime::{
-        RunFile, has_proxy,
+        RunFile,
         locate::{home_dir, member_command},
         read_login, setup_command,
     },
@@ -58,11 +58,25 @@ fn log_in() -> io::Error {
         .exec()
 }
 
+/// Agents and setup commands do not learn from where the host is reached. What the login shell sets
+/// itself comes back.
+fn hide_connection() {
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"SSH_") {
+            // SAFETY: The program has a single thread here.
+            unsafe { std::env::remove_var(name) }
+        }
+    }
+}
+
 /// Runs the part of the program that its first argument names. Returns the exit code.
 pub fn serve() -> io::Result<i32> {
-    let setting = std::env::var(PROXY_VARIABLE).unwrap_or_default();
-    configure_proxy(&setting, &Environment::default());
+    configure_proxy("", &Environment::default());
     let mut modes = std::env::args().skip(1);
+    let mut first = std::env::args().skip(1).take(2);
+    if first.any(|mode| mode == "run" || mode == "setup") {
+        hide_connection()
+    }
     #[cfg(unix)]
     let mode = modes.next();
     #[cfg(unix)]
@@ -145,7 +159,10 @@ pub(super) fn agent_command(
         args = crate::custom_arguments(run.agent)
     }
     if run.agent == crate::Agent::Pi {
-        args.extend(["--extension".into(), crate::agents::pi::pi_extension()?])
+        args.extend([
+            "--extension".into(),
+            crate::agents::pi::pi_extension(false)?,
+        ])
     }
     for (option, text) in run.files {
         let file = RunFile::new(&text)?;
@@ -262,7 +279,6 @@ fn describe(names: &[String]) -> io::Result<Host> {
         home: home_dir().unwrap_or_default(),
         program: std::env::current_exe()?.to_string_lossy().into_owned(),
         data,
-        proxy: has_proxy(&variables),
         variables,
         agents,
         ready: false,

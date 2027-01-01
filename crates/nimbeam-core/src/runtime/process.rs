@@ -278,7 +278,6 @@ impl Process {
         };
         thread::Builder::new().spawn(move || {
             let run = || -> io::Result<Option<i32>> {
-                let exec = crate::remote::with_proxy(&folder.to_string_lossy(), exec);
                 let mut running = winc_backend::remote::spawn(&folder, &exec)?;
                 {
                     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);

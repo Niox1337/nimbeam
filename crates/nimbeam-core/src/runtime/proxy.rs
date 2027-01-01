@@ -182,32 +182,20 @@ impl Proxies {
         })
     }
 
-    /// The bridge takes the place of the addresses that `replaced` names. Many programs do not read
-    /// the last address, so it also stands in for the others.
-    fn through(
-        mut self,
-        replaced: impl Fn(&String) -> bool,
-        bridge: impl FnOnce() -> Option<String>,
-    ) -> Self {
+    /// Not every program supports SOCKS, so those proxies are reached through the bridge. Many
+    /// programs do not read the last address, so it also stands in for the others.
+    fn for_programs(mut self) -> Self {
+        static BRIDGE: OnceLock<Option<String>> = OnceLock::new();
         let all = self.to[2].clone();
         for address in &mut self.to {
-            *address = address.take().or_else(|| all.clone())
-        }
-        if self.to.iter().flatten().any(&replaced)
-            && let Some(bridge) = bridge()
-        {
-            for address in self.to.iter_mut().flatten().filter(|a| replaced(a)) {
-                address.clone_from(&bridge)
+            *address = address.take().or_else(|| all.clone());
+            if let Some(address) = address.as_mut().filter(|a| a.starts_with("socks"))
+                && let Some(bridge) = BRIDGE.get_or_init(|| super::bridge::start().ok())
+            {
+                address.clone_from(bridge)
             }
         }
         self
-    }
-
-    /// Not every program supports SOCKS, so those proxies are reached through the bridge.
-    fn for_programs(self) -> Self {
-        static BRIDGE: OnceLock<Option<String>> = OnceLock::new();
-        let start = || BRIDGE.get_or_init(|| super::bridge::start().ok()).clone();
-        self.through(|a| a.starts_with("socks"), start)
     }
 
     /// The addresses of the system have no scheme. SOCKS only counts without another proxy.
@@ -312,6 +300,12 @@ impl Proxies {
             add("no_proxy", Some(bypass.join(",")));
             // Node reads the variables above only when it is told to.
             out.push(("NODE_USE_ENV_PROXY".into(), Some("1".into())));
+            // Git stores the password of a proxy that works, and the one of a bridge does not last.
+            let mut addresses = self.to.iter().flatten();
+            if let Some(place) = addresses.find_map(|a| super::bridge::bridge_place(a)) {
+                let helper = format!("'credential.http://{place}.helper='");
+                out.push(("GIT_CONFIG_PARAMETERS".into(), Some(helper)))
+            }
         }
         out
     }
@@ -381,50 +375,6 @@ pub(super) fn upstream(tunnel: bool) -> Option<String> {
     if tunnel { https } else { http }.or(all)
 }
 
-/// Whether a computer with these variables reaches the network through a proxy of its own.
-pub(crate) fn has_proxy(variables: &[(String, String)]) -> bool {
-    variables
-        .iter()
-        .any(|(name, value)| is_proxy(name) && !value.is_empty())
-        || !current().proxies().is_empty()
-}
-
-fn is_proxy(name: &str) -> bool {
-    NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
-}
-
-/// What programs on a host are told about the proxy.
-pub(crate) enum HostProxy {
-    /// The host uses its own, if it has one.
-    Own,
-    Off,
-    /// The one of this computer, by the variables that name it. `bridge` gives the address under
-    /// which the host reaches this computer.
-    Carried(Vec<(String, String)>),
-}
-
-pub(crate) fn host_proxy(own: bool, bridge: impl FnOnce() -> Option<String>) -> HostProxy {
-    let mut now = current();
-    if now.setting == PROXY_OFF {
-        return HostProxy::Off;
-    }
-    let proxies = now.proxies();
-    if proxies.is_empty() || (own && now.setting.is_empty()) {
-        return HostProxy::Own;
-    }
-    drop(now);
-    // A host reaches a proxy with an encrypted connection by itself.
-    let direct = |a: &String| a.starts_with("https://");
-    let proxies = proxies.through(|a| !direct(a), bridge);
-    if proxies.to.iter().flatten().any(|a| a.starts_with("socks")) {
-        return HostProxy::Own;
-    }
-    let to = NAMES.iter().zip(proxies.to);
-    let mut out: Vec<_> = to.filter_map(|(n, a)| Some(((*n).into(), a?))).collect();
-    out.push(("no_proxy".into(), proxies.bypass.join(",")));
-    HostProxy::Carried(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,6 +442,15 @@ mod tests {
         assert_eq!(find("own:2", "https_proxy"), own);
         assert_eq!(find(PROXY_OFF, "https_proxy"), Some(None));
         assert_eq!(find(PROXY_OFF, "no_proxy"), None);
+        let git = "GIT_CONFIG_PARAMETERS";
+        assert_eq!(find("own:2", git), None);
+        let helper = Some(Some("'credential.http://127.0.0.1:3.helper='".into()));
+        let bridge = Proxies {
+            to: [Some("http://nimbeam:key@127.0.0.1:3".into()), None, None],
+            bypass: vec![],
+        };
+        let mut vars = bridge.variables().into_iter();
+        assert_eq!(vars.find(|(k, _)| k == git).map(|(_, v)| v), helper);
         let spared = Proxies {
             bypass: [".corp", "10.0.0.0/8"].map(Into::into).into(),
             ..Proxies::default()

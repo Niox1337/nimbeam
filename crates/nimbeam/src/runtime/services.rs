@@ -11,8 +11,8 @@ use crate::{
 };
 use nimbeam_core::{
     Ask, Event, LANGUAGES, Mode, ProjectCommand, Seat, ServiceAction, ServiceCall, Settings,
-    explain_settings, is_remote, known_id, propose_settings, read_language, shown_folder,
-    still_fits,
+    change_from, explain_settings, is_remote, known_id, propose_settings, read_language,
+    shown_folder, still_fits,
 };
 use nimbeam_locale::{mark, t};
 use std::{
@@ -191,6 +191,13 @@ impl ServiceWork {
         action: ServiceAction,
         call: ServiceCall,
     ) {
+        let action = match action {
+            ServiceAction::ChangeSettings(change) => match change_from(&call.folder, change) {
+                Ok(change) => ServiceAction::ChangeSettings(change),
+                Err(why) => return call.reply(&why, true),
+            },
+            action => action,
+        };
         let rows = agent_services(terminals.services(), seat.thread);
         let known = |id| rows.iter().any(|row| row.id == id);
         match action {
@@ -222,8 +229,7 @@ impl ServiceWork {
                 self.ask(s, (seat, mode), ask, ServiceAction::Ask(question), call)
             }
             ServiceAction::ReadSettings(topic) => {
-                let at = s.stage.find(seat.thread);
-                let folder = at.map_or("", |at| &s.stage.threads[at].folder);
+                let folder = &call.folder;
                 let data = &s.page.data;
                 let text = explain_settings(&topic, &s.settings, &s.stage.offers, folder, data);
                 call.reply(&text, false)

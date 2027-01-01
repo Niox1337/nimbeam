@@ -145,13 +145,16 @@ fn tool(name: &str, schema: &str) -> Value {
 }
 
 /// The tools as a Pi extension registers them.
-pub(crate) fn pi_tools() -> Value {
-    json!([
+pub(crate) fn pi_tools(here: bool) -> Value {
+    let mut tools = vec![
         tool("nimbeam_service", "parameters"),
         settings_tool("nimbeam_settings", "parameters"),
         app_tool("nimbeam_app", "parameters"),
-        computer_tool("nimbeam_computer", "parameters")
-    ])
+    ];
+    if here {
+        tools.push(computer_tool("nimbeam_computer", "parameters"))
+    }
+    tools.into()
 }
 
 fn parse_ask(arguments: &Value) -> Result<ServiceAction, String> {
@@ -421,6 +424,10 @@ impl ServiceCall {
     }
 
     pub fn reply(self, text: &str, error: bool) {
+        let text = match host_of(&self.folder) {
+            Some(host) => text.replace(&remote_folder(&host, "/"), "/"),
+            None => text.into(),
+        };
         self.send(&json!({"text":text,"error":error}))
     }
 

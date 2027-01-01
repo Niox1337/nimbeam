@@ -180,7 +180,13 @@ impl Stage {
             return;
         }
         let remote = crate::remote::is_remote(&t.folder);
-        for server in self.servers.iter().filter(|s| !s.off && s.usable()) {
+        let home = crate::runtime::locate::home_dir().filter(|home| {
+            remote && home.len() > 1 && crate::remote::host_home(&t.folder).as_ref() != Some(home)
+        });
+        // A program in the home folder of this computer does not exist on a host.
+        let near = |s: &Server| home.as_ref().is_some_and(|home| s.command.contains(home));
+        let all = self.servers.iter();
+        for server in all.filter(|s| !s.off && s.usable() && !near(s)) {
             let same = |other: &Server| other.name.eq_ignore_ascii_case(&server.name);
             if job.servers.iter().any(same) {
                 continue;

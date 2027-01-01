@@ -1,6 +1,7 @@
 //! What agents learn about the settings, and the changes they propose.
 
 use crate::config::{document, read_config, row_id};
+use crate::settings_host::{guide_on_host, settings_on_host};
 use crate::*;
 use nimbeam_locale::t;
 use serde_json::{Value, json};
@@ -87,17 +88,19 @@ pub fn explain_settings(
 ) -> String {
     let mut parts = GUIDE.split("# ");
     let section = parts.find_map(|part| part.strip_prefix(topic)?.strip_prefix('\n'));
+    let mut guide = section.unwrap_or_default().to_owned();
+    let mut now = document(s).unwrap_or_default()[topic].take();
+    let host = host_of(folder);
+    if let Some(host) = &host {
+        guide = guide_on_host(topic, &guide);
+        now = settings_on_host(host, topic, now)
+    }
     let now = match topic {
         LANGUAGES => language_list(data),
-        _ => document(s).unwrap_or_default()[topic].to_string(),
+        _ => now.to_string(),
     };
     let rules = if topic == LANGUAGES { "" } else { RULES };
-    let mut out = format!("{rules}\n\n{}\nNow: {now}", section.unwrap_or_default());
-    if is_remote(folder) {
-        out.push_str(&format!(
-            "\nYou work on a host. Paths here are of the user's computer, which names your folder {folder}."
-        ))
-    }
+    let mut out = format!("{rules}\n\n{guide}\nNow: {now}");
     if topic == "agents" {
         out.push_str(&format!("\nKnown: {}", ENSEMBLE.map(agent_name).join(", ")));
         for added in &s.custom_agents {
@@ -110,7 +113,7 @@ pub fn explain_settings(
             out.push_str(&format!("\n{}: {} {keys}", row.id, row.label))
         }
     }
-    if topic == "workflows" {
+    if topic == "workflows" && host.is_none() {
         let skills = skill_names(folder).join(", ");
         out.push_str(&format!("\nSkills: {skills}"))
     }

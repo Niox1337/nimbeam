@@ -18,15 +18,18 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 const ANSWER_LIMIT: Duration = Duration::from_secs(60);
 const USER: &str = "nimbeam";
 
-pub(crate) fn bridge_address(port: u16, key: &str) -> String {
-    format!("http://{USER}:{key}@127.0.0.1:{port}")
+/// The host and the port in an address of a bridge.
+pub(super) fn bridge_place(address: &str) -> Option<&str> {
+    let login = address.strip_prefix("http://")?.strip_prefix(USER)?;
+    login.strip_prefix(':')?.split_once('@').map(|(_, at)| at)
 }
 
 /// Listens on this computer until the program ends. Returns the address for other programs.
 pub(super) fn start() -> io::Result<String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let key = random_key()?;
-    let address = bridge_address(listener.local_addr()?.port(), &key);
+    let port = listener.local_addr()?.port();
+    let address = format!("http://{USER}:{key}@127.0.0.1:{port}");
     thread::Builder::new().spawn(move || {
         each_client(&listener, |client| {
             let key = key.clone();
@@ -46,7 +49,7 @@ pub(crate) fn each_client(listener: &TcpListener, mut take: impl FnMut(TcpStream
 }
 
 /// Serves one connection of a program that shows `key`.
-pub(crate) fn bridge(mut client: TcpStream, key: &str) {
+fn bridge(mut client: TcpStream, key: &str) {
     let refuse = |client: &mut TcpStream, status: &str, text: &str| {
         let size = text.len();
         let _ = write!(

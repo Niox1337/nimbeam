@@ -179,7 +179,7 @@ pub(super) fn start(
         return play(job, folder, child, Vec::new(), String::new(), None);
     }
     if seat.agent == Agent::Pi {
-        args.extend(["--extension".into(), crate::agents::pi::pi_extension()?])
+        args.extend(["--extension".into(), crate::agents::pi::pi_extension(true)?])
     }
     let mut files = Vec::new();
     for (option, text) in run_files(&job) {

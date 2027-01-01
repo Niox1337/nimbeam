@@ -159,7 +159,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
 | `suggest` | boolean | `true` | After a turn, let the agent of the open thread suggest the next prompt in the empty prompt box. Tab takes it. Each suggestion is a short request with the lowest effort of the model. |
 | `editor` | string | `""` | Name the app for opening files and folders. An empty string uses the system default. |
-| `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH use the same proxy. With an empty string, a proxy that the host has set itself comes first. |
+| `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH only use a proxy that is set there. |
 | `end_with_connection` | boolean | `false` | End an agent over SSH when the connection to its host is lost. Otherwise it goes on there for up to a day and Nimbeam picks it up again. It applies to agents that start after the change. |
 | `folded` | string[] | `[]` | Keep these folder paths collapsed in the Timeline. |
 | `folded_threads` | integer[] | `[]` | Keep the forks of these threads collapsed in the Timeline. |

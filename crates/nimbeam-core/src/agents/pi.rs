@@ -55,8 +55,9 @@ fn pi_arguments(job: Job) -> Vec<String> {
 }
 
 /// Writes the extension that asks Nimbeam before Pi runs a tool, and returns its path.
-pub(crate) fn pi_extension() -> io::Result<String> {
-    let text = include_str!("pi_extension.js").replace("\"TOOLS\"", &pi_tools().to_string());
+/// Only this computer has the tool for its applications.
+pub(crate) fn pi_extension(here: bool) -> io::Result<String> {
+    let text = include_str!("pi_extension.js").replace("\"TOOLS\"", &pi_tools(here).to_string());
     let dir = std::path::absolute(data_dir())?;
     let path = dir.join("pi_extension.js").to_string_lossy().into_owned();
     if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {

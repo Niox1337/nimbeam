@@ -1,10 +1,7 @@
 use super::{Host, hang_up, host_of, hosts, is_remote, known, own_path, remote_folder};
 use crate::{
     Change, Comparison, Disk, FileJob, Folders, GitError, GitReply, GitWork, MergeResult,
-    PullBranch, PullReport, PullText, Sources, Untrusted,
-    changes::trusted_on,
-    checkpoint_now,
-    runtime::{HostProxy, PROXY_OFF, host_proxy},
+    PullBranch, PullReport, PullText, Sources, Untrusted, changes::trusted_on, checkpoint_now,
 };
 use nimbeam_locale::t;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -108,37 +105,6 @@ pub(super) fn program(host: &Host, login: bool, mode: &str) -> Exec {
 /// The argument before the mode that adds the variables of the login shell.
 pub(super) const LOGIN: &str = "login";
 
-/// The variable with the proxy setting for the program on a host.
-pub(super) const PROXY_VARIABLE: &str = "NIMBEAM_PROXY";
-
-/// Lets a program on the host of the folder reach the network through the chosen proxy.
-pub(crate) fn with_proxy(folder: &str, exec: Exec) -> Exec {
-    match host_of(folder).and_then(|target| known(&target)) {
-        Some(host) => proxied(&host, exec),
-        None => exec,
-    }
-}
-
-fn proxied(host: &Host, mut exec: Exec) -> Exec {
-    match host_proxy(host.proxy, || Some(host.gate.as_ref()?.proxy())) {
-        HostProxy::Own => exec,
-        HostProxy::Off => exec.env(PROXY_VARIABLE, PROXY_OFF),
-        HostProxy::Carried(variables) => {
-            let mut own = host.variables.iter();
-            let direct = own.find(|(name, _)| name.eq_ignore_ascii_case("no_proxy"));
-            for (name, mut value) in variables {
-                if name == "no_proxy"
-                    && let Some((_, direct)) = direct
-                {
-                    value = format!("{value},{direct}")
-                }
-                exec = exec.env(name, value)
-            }
-            exec
-        }
-    }
-}
-
 pub fn is_connected(target: &Target) -> bool {
     remote::is_connected(target) && known(target).is_some_and(|host| host.ready)
 }
@@ -177,10 +143,7 @@ pub(super) fn ask<R: DeserializeOwned>(
             | Call::CreatePull(..)
             | Call::ReadPull(..)
     );
-    let mut exec = program(host, login, "call").keep_stdin();
-    if login || matches!(call, Call::Git(_)) {
-        exec = proxied(host, exec)
-    }
+    let exec = program(host, login, "call").keep_stdin();
     let mut running = remote::spawn(&root, &exec)?;
     // Dropping the input closes it.
     running.input().write_all(request.to_string().as_bytes())?;

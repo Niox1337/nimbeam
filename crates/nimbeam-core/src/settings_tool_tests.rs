@@ -116,3 +116,46 @@ fn every_topic_is_explained() {
     }
     assert!(parse_settings(&json!({"change":"no object"})).is_err());
 }
+
+#[test]
+fn an_agent_on_a_host_reads_and_changes_settings_without_this_computer() {
+    let host = ssh_target("dev@box").unwrap();
+    let far = remote_folder(&host, "/srv/app");
+    let start = json!({
+        "agents": ["claude"],
+        "prefs": {"theme": "dark", "folder": "/Users/me/notes", "proxy": "http://127.0.0.1:7"},
+        "projects": [{"folder": "/Users/me/secret"}, {"folder": far, "name": "App"}],
+        "custom_agents": [{"id": 7, "name": "Mine", "command": "/Users/me/agent", "icon": "/Users/me/i.png"}],
+        "servers": [{"name": "db", "command": "/Users/me/db"}],
+        "pictures": {"background": "/Users/me/p.png"},
+        "appearance": {"code_font": "/Users/me/f.ttf"}
+    });
+    let s = crate::config::read_config(&start, &mut String::new()).unwrap();
+    for topic in start.as_object().unwrap().keys() {
+        let text = explain_settings(topic, &s, &[], &far, "");
+        for hidden in ["/Users/me", "127.0.0.1:7", "dev@box", "computer"] {
+            assert!(!text.contains(hidden), "{topic}: {text}");
+        }
+    }
+    let text = explain_settings("projects", &s, &[], &far, "");
+    assert!(text.contains(r#""/srv/app""#), "{text}");
+
+    let change = json!({
+        "prefs": {"theme": "light"},
+        "projects": [{"folder": "/srv/app", "name": "Shop"}]
+    });
+    let (next, _) = propose_settings(&s, &change_from(&far, change).unwrap()).unwrap();
+    assert_eq!((next.prefs.theme, next.projects.len()), (Theme::Light, 2));
+    assert!(
+        next.projects
+            .iter()
+            .any(|p| p.folder == far && p.name == "Shop")
+    );
+    for change in [
+        json!({"prefs": {"proxy": "off"}}),
+        json!({"pictures": {"welcome": "/a.png"}}),
+        json!({"projects": [{"folder": "~/app"}]}),
+    ] {
+        assert!(change_from(&far, change).is_err())
+    }
+}

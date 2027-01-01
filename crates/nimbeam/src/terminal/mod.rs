@@ -498,7 +498,8 @@ impl Terminals {
                 None => nimbeam_core::shell_name(&folder),
                 Some(_) => None,
             };
-            let far = nimbeam_core::terminal_command(&folder, run, name.as_deref());
+            let by_agent = pending.service.as_ref().is_some_and(|s| s.title.is_none());
+            let far = nimbeam_core::terminal_command(&folder, run, name.as_deref(), by_agent);
             let place = if far.is_some() {
                 std::env::home_dir().unwrap_or_default()
             } else {
@@ -538,7 +539,6 @@ impl Terminals {
             }
             let mut tab = TermTab::new(id, size);
             tab.cwd = cwd;
-            let quiet = pending.service.as_ref().is_some_and(|s| s.title.is_none());
             tab.service = pending.service;
             tab.shell = name;
             let group =
@@ -556,7 +556,7 @@ impl Terminals {
                 self.end_tab(&old);
             } else {
                 group.tabs.push(tab);
-                if quiet {
+                if by_agent {
                     continue;
                 }
                 group.active = group.tabs.len() - 1;

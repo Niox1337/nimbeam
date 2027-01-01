@@ -6,11 +6,11 @@ use super::{
 };
 use crate::{
     Destination, Msg, State, add_cue, ensure_entries, folded_text, match_at, project_name,
-    scan_entries, view::menus::mode_label, viewable,
+    scan_entries, view::menus::mode_label, viewable, web,
 };
 use nimbeam_core::{
     AppAction, Ask, Cue, Member, Mode, NewThread, News, Prompt, Seat, ServiceCall, Setup, Thread,
-    Trigger, bundle, is_remote, local_file, media, shown_folder,
+    Trigger, bundle, host_of, is_remote, local_file, media, remote_folder, shown_folder,
 };
 use nimbeam_link::Outcome;
 use nimbeam_locale::t;
@@ -20,10 +20,21 @@ use std::sync::Arc;
 const SHOWN: usize = 40;
 const READ: usize = 24 << 10;
 
-fn place(s: &State, id: u64) -> Result<usize, String> {
+/// The thread an agent of the thread `own` means.
+fn place(s: &State, own: u64, id: u64) -> Result<usize, String> {
     s.stage
         .find(id)
+        .filter(|&i| reaches(s, own, &s.stage.threads[i]))
         .ok_or_else(|| format!("There is no thread {id}."))
+}
+
+/// Whether agents of the thread `own` know of another one. Those on a host only know its threads.
+fn reaches(s: &State, own: u64, t: &Thread) -> bool {
+    let Some(own) = s.stage.find(own) else {
+        return false;
+    };
+    let host = host_of(s.stage.threads[own].home());
+    host.is_none() || host == host_of(t.home())
 }
 
 /// What the user has to allow before an action, if anything.
@@ -33,7 +44,7 @@ pub(super) fn approval(
     mode: Mode,
     action: &AppAction,
 ) -> Result<Option<Ask>, String> {
-    let own = &s.stage.threads[place(s, seat.thread)?];
+    let own = &s.stage.threads[place(s, seat.thread, seat.thread)?];
     let ask = |tool: &str, detail: String, mode: Mode| Ask {
         tool: tool.into(),
         detail,
@@ -49,7 +60,7 @@ pub(super) fn approval(
             Some(ask(t!("List all threads"), detail, Mode::Ask))
         }
         AppAction::Read(id) => {
-            let t = &s.stage.threads[place(s, *id)?];
+            let t = &s.stage.threads[place(s, seat.thread, *id)?];
             let detail = format!("{}\n{}", t.title, shown_folder(t.home()));
             (t.home() != own.home()).then(|| ask(t!("Read thread"), detail, Mode::Ask))
         }
@@ -67,7 +78,7 @@ pub(super) fn approval(
             return Err("This is your own thread.".into());
         }
         AppAction::Send(id, prompt) => {
-            let i = place(s, *id)?;
+            let i = place(s, seat.thread, *id)?;
             let setup = s.phone_setup(i);
             let title = &s.stage.threads[i].title;
             let detail = format!(
@@ -109,10 +120,14 @@ fn plan(s: &State, own: &Thread, mode: Mode, new: &NewThread) -> Result<Setup, S
         ..own.setup()
     };
     if !new.folder.is_empty() {
-        if !folders(s).any(|f| f == new.folder) {
+        let folder = match host_of(own.home()) {
+            Some(host) => remote_folder(&host, &new.folder),
+            None => new.folder.clone(),
+        };
+        if !folders(s).any(|f| f == folder) {
             return Err(format!("{} is not a project of the user.", new.folder));
         }
-        setup.folder.clone_from(&new.folder)
+        setup.folder = folder
     }
     let pin = s.stage.pins.get(&setup.folder);
     if let Some(agent) = new.agent.filter(|&a| a != setup.conductor) {
@@ -195,7 +210,7 @@ fn act(
     match action {
         AppAction::List { .. } => unreachable!(),
         AppAction::Read(id) => {
-            let i = place(s, id)?;
+            let i = place(s, seat.thread, id)?;
             if !ensure_entries(s, dir, i) {
                 return Err(unread());
             }
@@ -203,7 +218,7 @@ fn act(
             Ok(format!("{}\n\n{}", row(s, t, true), t.excerpt(READ)))
         }
         AppAction::New(new) => {
-            let own = &s.stage.threads[place(s, seat.thread)?];
+            let own = &s.stage.threads[place(s, seat.thread, seat.thread)?];
             let setup = plan(s, own, mode, &new)?;
             let report = new.report;
             let id = submit(s, dir, seat.thread, None, setup, new.prompt)?.unwrap_or_default();
@@ -220,7 +235,7 @@ fn act(
             Ok(format!("Thread {id} has started.{told}"))
         }
         AppAction::Send(id, prompt) => {
-            let i = place(s, id)?;
+            let i = place(s, seat.thread, id)?;
             let busy = s.stage.busy(id);
             let setup = s.phone_setup(i);
             submit(s, dir, seat.thread, Some(id), setup, prompt)?;
@@ -244,7 +259,7 @@ fn act(
 fn show(s: &mut State, dir: &str, own: u64, action: AppAction) -> Result<String, String> {
     match action {
         AppAction::Open(id) => {
-            let i = place(s, id)?;
+            let i = place(s, own, id)?;
             if ensure_entries(s, dir, i) {
                 s.update(Msg::Open(id))
             }
@@ -255,7 +270,7 @@ fn show(s: &mut State, dir: &str, own: u64, action: AppAction) -> Result<String,
         }
         AppAction::Fork(id) => {
             let id = id.unwrap_or(own);
-            let i = place(s, id)?;
+            let i = place(s, own, id)?;
             if ensure_entries(s, dir, i) {
                 s.update(Msg::Fork(id, None))
             }
@@ -265,10 +280,10 @@ fn show(s: &mut State, dir: &str, own: u64, action: AppAction) -> Result<String,
             }
         }
         AppAction::File(path) => {
-            let folder = &s.stage.threads[place(s, own)?].folder;
+            let folder = &s.stage.threads[place(s, own, own)?].folder;
             // A folder on a host is only read when the file opens.
             let file = if is_remote(folder) {
-                Some(path.clone())
+                Some(path.clone()).filter(|path| !web(path))
             } else {
                 local_file(folder, &path)
             };
@@ -369,7 +384,9 @@ fn list(s: &State, dir: &str, seat: Seat, query: String, everywhere: bool, call:
     let home = s.stage.find(seat.thread);
     let home = home.map_or("", |i| s.stage.threads[i].home());
     let threads = s.stage.threads.iter();
-    let threads = threads.filter(|t| t.id != seat.thread && (everywhere || t.home() == home));
+    let threads = threads.filter(|t| {
+        t.id != seat.thread && (everywhere && reaches(s, seat.thread, t) || t.home() == home)
+    });
     let answer = |rows: Vec<String>, call: ServiceCall| {
         let text = match rows.len() {
             0 => "No threads.".into(),
@@ -469,6 +486,28 @@ mod tests {
         assert!(send.lasting && send.detail.contains("Other"));
         let own = AppAction::Send(7, "Go on".into());
         assert!(approval(&s, seat(7), Mode::Bypass, &own).is_err());
+    }
+
+    #[test]
+    fn an_agent_on_a_host_only_knows_the_threads_there() {
+        let mut s = with_other();
+        let far = |host, path| remote_folder(&nimbeam_core::ssh_target(host).unwrap(), path);
+        let mut near = Thread::new(9, "Near", s.setup.clone());
+        near.folder = far("me@far", "/srv/other");
+        s.stage.restore(near);
+        let own = s.stage.find(7).unwrap();
+        s.stage.threads[own].folder = far("me@far", "/srv/app");
+        s.settings.projects.push(nimbeam_core::Project {
+            folder: "/elsewhere".into(),
+            ..Default::default()
+        });
+        let ask = |action| approval(&s, seat(7), Mode::Ask, &action);
+        assert!(ask(AppAction::Read(8)).is_err() && ask(AppAction::Read(9)).is_ok());
+        assert!(ask(AppAction::Send(8, "Go".into())).is_err());
+        assert!(ask(new("/elsewhere")).is_err() && ask(new("/srv/other")).is_ok());
+        assert!(act(&mut s, "", (seat(7), Mode::Ask), AppAction::Open(8)).is_err());
+        let known = |id| reaches(&s, 7, &s.stage.threads[s.stage.find(id).unwrap()]);
+        assert!(!known(8) && known(9));
     }
 
     #[test]

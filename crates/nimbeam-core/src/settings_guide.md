@@ -3,7 +3,12 @@ Agents in use.
 # accounts
 Extra accounts: id (any unused number), agent, name. The user signs in under Settings → Agents.
 # custom_agents
-Any program that speaks the Agent Client Protocol: id (any unused number), name, command (its start command line), icon (path of a picture). Elsewhere the agent is called custom and its id, such as custom7. Add it to agents to use it.
+Any program that speaks the Agent Client Protocol.
+id: any unused number
+name
+command: its start command line
+icon: path of a picture
+Elsewhere the agent is called custom and its id, such as custom7. Add it to agents to use it.
 # prefs
 theme: system, light, dark
 text_size: conversation text, 12 to 18
@@ -17,10 +22,10 @@ send_with_cmd: Command Return sends, Return starts a new line
 suggest: the agent suggests the next prompt after a turn, Tab takes it, costs a short request
 editor: app for files and folders, empty for the system default
 language: id of a language of the interface: en, zh-Hans or one made under languages. Empty follows the system
-proxy: address for agents and Git such as socks5://127.0.0.1:7891, empty for the system, off for none
+proxy: address for agents and Git such as socks5://127.0.0.1:7891, empty for the system, off for none, not for SSH hosts
 end_with_connection: agents on hosts end when the connection is lost instead of going on
 folded: collapsed folders in the Timeline
-folded_threads lists the IDs of threads whose forks are collapsed in the Timeline.
+folded_threads: ids of threads whose forks are collapsed in the Timeline
 pins: order of pinned threads by id
 confirm_delete, confirm_quit: ask first
 notify_asks, notify_ends: notify when an agent asks or ends
@@ -28,7 +33,7 @@ notify_pulls: watch the pull requests of threads for failed checks and new comme
 resume_after_limit: go on once by itself when the limit that stopped a turn resets
 keep_awake: no sleep while agents work and the computer is plugged in
 updates: look for a new version of Nimbeam every hour
-badge: unread count on the Dock icon
+badge: unread count on the app icon
 phones: paired phones and computers may connect, only the user can turn it on
 relay: they may also connect from other networks, encrypted, only the user can turn it on
 relay_address: https address of an own relay, empty for the one of Nimbeam, only the user can change it

@@ -1,4 +1,4 @@
-//! Lets programs on a host reach the proxy of this computer and the tools of Nimbeam.
+//! Lets agents on a host reach the tools of Nimbeam, and nothing else of this computer.
 //!
 //! Programs connect to a port of the host. For each of them the host sends a byte, and this
 //! computer answers with a connection to a second port. The two are then joined.
@@ -6,7 +6,7 @@
 use super::serve::standard_input;
 use crate::{
     random_key,
-    runtime::bridge::{bridge, bridge_address, each_client, join},
+    runtime::bridge::{each_client, join},
 };
 use std::{
     collections::HashMap,
@@ -37,11 +37,6 @@ impl Gate {
     /// The port on the host for the programs there.
     pub(super) fn programs(&self) -> u16 {
         port(&self.ports)
-    }
-
-    /// The address of the proxy for programs there.
-    pub(super) fn proxy(&self) -> String {
-        bridge_address(self.programs(), &self.key)
     }
 }
 
@@ -127,20 +122,6 @@ fn join_answers(answers: &TcpListener, waiting: Receiver<TcpStream>, key: [u8; K
     })
 }
 
-/// Passes a program on the host on to what it asks for. A call of a tool is a JSON object and shows
-/// the token of its run, everything else is for the proxy.
-fn serve(program: TcpStream, key: &str) {
-    let _ = program.set_read_timeout(Some(Duration::from_secs(60)));
-    let mut first = [0];
-    if matches!(program.peek(&mut first), Ok(1)) && first == *b"{" {
-        if let Ok(calls) = crate::services::open_call() {
-            let _ = join(program, calls);
-        }
-    } else {
-        bridge(program, key)
-    }
-}
-
 /// Starts the side of the host.
 pub(super) fn open_gate(target: &Target) -> io::Result<Gate> {
     let gates = || GATES.lock().unwrap_or_else(PoisonError::into_inner);
@@ -181,7 +162,7 @@ pub(super) fn open_gate(target: &Target) -> io::Result<Gate> {
                 if let Ok(mut program) = remote::open_port(&target, answers)
                     && program.write_all(key.as_bytes()).is_ok()
                 {
-                    serve(program, &key)
+                    let _ = crate::services::open_call().and_then(|calls| join(program, calls));
                 }
             });
         }
