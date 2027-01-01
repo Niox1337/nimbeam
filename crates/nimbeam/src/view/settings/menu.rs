@@ -36,7 +36,7 @@ pub(super) fn setting_label(setting: Setting) -> &'static str {
 
 /// The hosts of projects and threads, and those with a choice.
 pub(super) fn network_hosts(s: &State) -> Vec<String> {
-    let folders = s.settings.projects.iter().map(|p| p.folder.as_str());
+    let folders = s.settings.visible_projects().map(|p| p.folder.as_str());
     let folders = folders.chain(s.stage.threads.iter().map(|t| t.folder.as_str()));
     let hosts = folders.filter_map(nimbeam_core::host_of);
     let hosts = hosts.map(|host| host.display_name().into_owned());

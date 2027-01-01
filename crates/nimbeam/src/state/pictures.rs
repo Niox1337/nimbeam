@@ -26,8 +26,18 @@ pub enum PictureUse {
     Background(bool),
     Welcome,
     Agent(Agent),
+    Project(u64),
+    ProjectDraft,
     /// The icon of the added agent in the popup.
     Icon,
+}
+impl PictureUse {
+    pub fn project(folder: &str) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        folder.hash(&mut hash);
+        Self::Project(hash.finish())
+    }
 }
 pub struct LoadedPicture {
     pub spec: PictureSpec,

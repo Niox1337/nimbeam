@@ -517,12 +517,11 @@ impl Work {
         due = earlier(due, self.awake.keep(awake, now));
         s.guard.expiry_ns = menu_expiry(s, now);
         import_work(s, &self.dir, &mut self.import, &self.notify);
-        if let Some(msg) = host_work(s, &mut self.host, &self.notify, now)
-            && prepare_message(s, &self.dir, &msg)
-        {
-            s.update(msg)
+        if let Some(msg) = host_work(s, &mut self.host, &self.notify, now) {
+            s.send(msg)
         }
         keep_instructions(s, now, false);
+        keep_project_edit(s, now, false);
         if let Some(config) = &mut self.config {
             poll_config(s, config, false)
         }
@@ -572,9 +571,13 @@ impl Work {
                     if let Some(path) = paths.first().and_then(|p| p.to_str()) {
                         let distro = nimbeam_core::wsl_folder(path);
                         let folder = distro.unwrap_or_else(|| path.into());
-                        s.choose_draft(&folder);
-                        s.page.last_folder = folder;
-                        reach_host(s)
+                        if s.projects_open() {
+                            s.add_project(folder)
+                        } else {
+                            s.choose_draft(&folder);
+                            s.page.last_folder = folder;
+                            reach_host(s)
+                        }
                     }
                 }
                 FileDialogOutcome::Unavailable => {
@@ -1011,6 +1014,7 @@ impl Work {
         self.messages(s);
         self.opening.restore_prompts(s);
         keep_instructions(s, 0, true);
+        keep_project_edit(s, 0, true);
         if let Some(config) = &mut self.config {
             poll_config(s, config, true)
         }

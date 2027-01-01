@@ -30,24 +30,25 @@ const TOPICS: [&str; 15] = [
     "shortcuts",
 ];
 
-/// Lists whose rows have a name, folder, id or agent of their own.
-const LISTS: [&str; 8] = [
+/// Lists whose rows have a name, folder, text, id or agent of their own.
+const LISTS: [&str; 9] = [
     "accounts",
     "custom_agents",
     "choices",
     "favourites",
     "projects",
+    "roadmap",
     "templates",
     "servers",
     "workflows",
 ];
 
-const RULES: &str = r#"Change only what should differ: {"change": {"prefs": {"theme": "dark"}}}. The user approves it in Nimbeam, so do not ask first. null restores a default. Rows are matched by id, folder, name or agent: given fields change, new rows are added, "remove": true removes one. Other lists are replaced as a whole."#;
+const RULES: &str = r#"Change only what should differ: {"change": {"prefs": {"theme": "dark"}}}. Nimbeam asks the user when needed, so do not ask first. null restores a default. Rows are matched by id, folder, text, name or agent: given fields change, new rows are added, "remove": true removes one. Other lists are replaced as a whole."#;
 
 pub(crate) fn settings_tool(name: &str, schema: &str) -> Value {
     json!({
         "name": name,
-        "description": "Read or change the settings of Nimbeam, the app the user talks to you in, or build a workflow of several agents there. Only when the user asks for it. Read a topic before you change it.",
+        "description": "Read or change the settings of Nimbeam, including project descriptions and roadmaps, or build a workflow of several agents there. Only when the user asks for it. Read a topic before you change it.",
         "_meta": {"anthropic/alwaysLoad": false},
         schema: {
             "type": "object",
@@ -89,7 +90,7 @@ pub fn explain_settings(
     let mut parts = GUIDE.split("# ");
     let section = parts.find_map(|part| part.strip_prefix(topic)?.strip_prefix('\n'));
     let mut guide = section.unwrap_or_default().to_owned();
-    let mut now = document(s).unwrap_or_default()[topic].take();
+    let mut now = visible_document(s).unwrap_or_default()[topic].take();
     let host = host_of(folder);
     if let Some(host) = &host {
         guide = guide_on_host(topic, &guide);
@@ -142,14 +143,22 @@ fn agent_name(agent: Agent) -> String {
     name.as_str().unwrap_or_default().to_ascii_lowercase()
 }
 
+fn visible_document(s: &Settings) -> serde_json::Result<Value> {
+    let mut doc = document(s)?;
+    if let Some(rows) = doc["projects"].as_array_mut() {
+        rows.retain(|p| p["hidden"] != true);
+    }
+    Ok(doc)
+}
+
 /// The settings after a change, with a text that shows the user what is different.
 /// The text is empty when nothing is.
 pub fn propose_settings(s: &Settings, change: &Value) -> Result<(Settings, String), String> {
-    let before = document(s).map_err(|e| e.to_string())?;
+    let before = visible_document(s).map_err(|e| e.to_string())?;
     let mut raw = before.clone();
     patch("", &mut raw, change);
     let mut notice = String::new();
-    let next = read_config(&raw, &mut notice).map_err(|e| e.to_string())?;
+    let mut next = read_config(&raw, &mut notice).map_err(|e| e.to_string())?;
     if !notice.is_empty() {
         let notice = notice.trim_start_matches("config.json: ");
         return Err(format!("Nothing was changed: {notice}."));
@@ -165,6 +174,14 @@ pub fn propose_settings(s: &Settings, change: &Value) -> Result<(Settings, Strin
     }
     let mut text = String::new();
     describe("", "", &before, &after, &mut text);
+    for (i, p) in s.projects.iter().enumerate() {
+        if p.hidden || next.project(&p.folder).is_none() {
+            let mut kept = p.clone();
+            kept.hidden = true;
+            next.projects.insert(i.min(next.projects.len()), kept);
+        }
+    }
+    next.restrict_modes();
     Ok((next, text.trim_end().into()))
 }
 
@@ -200,6 +217,11 @@ fn patch(name: &str, now: &mut Value, change: &Value) {
                     }
                     (Some(at), false) => patch("", &mut now[at], row),
                     (None, true) => {}
+                    (None, false) if name == "projects" && row.get("roadmap").is_some() => {
+                        let mut project = json!({"roadmap":[]});
+                        patch("", &mut project, row);
+                        now.push(project)
+                    }
                     (None, false) => now.push(row.clone()),
                 }
             }

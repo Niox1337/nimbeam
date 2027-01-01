@@ -6,6 +6,9 @@ use cpui::{Align, Color, Container, Edges, Key, Place, Rect, Response, Side, Siz
 use nimbeam_locale::t;
 use std::time::Duration;
 
+pub(super) const SQUARE_W: f32 = 28.;
+pub(super) const SQUARE_H: f32 = 26.;
+pub(super) const BUTTON_ICON: f32 = 15.;
 pub const MENU_H: f32 = 30.;
 pub const MENU_TOP: f32 = if cfg!(target_os = "macos") { 44. } else { 56. };
 pub const MENU_PAD: f32 = 4.;
@@ -263,14 +266,26 @@ pub fn square(
     on: bool,
     face: impl FnOnce(&mut Ui<'_>),
 ) -> Response {
+    square_hint(ui, look, label, on, label, "", face)
+}
+
+pub fn square_hint(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    label: &str,
+    on: bool,
+    hint: &str,
+    keys: &str,
+    face: impl FnOnce(&mut Ui<'_>),
+) -> Response {
     let r = menu_item(ui, look, on, 0.)
-        .size(28, 26)
+        .size(SQUARE_W, SQUARE_H)
         .justify_center()
         .children(|ui| {
             face(ui);
-            action(ui, label, on, 26.)
+            action(ui, label, on, SQUARE_H)
         });
-    hint_label(ui, look, &r, label, "");
+    hint_label(ui, look, &r, hint, keys);
     r
 }
 pub fn toggle(
@@ -281,7 +296,9 @@ pub fn toggle(
     on: bool,
     tone: Tone,
 ) -> Response {
-    square(ui, look, label, on, |ui| symbol(ui, look, name, 15., tone))
+    square(ui, look, label, on, |ui| {
+        symbol(ui, look, name, BUTTON_ICON, tone)
+    })
 }
 pub fn icon_button(ui: &mut Ui<'_>, look: &Look, name: &str, label: &str) -> Response {
     toggle(ui, look, name, label, false, SOFT)
@@ -392,7 +409,7 @@ pub fn check_box(ui: &mut Ui<'_>, look: &Look, label: &str, mut on: bool) -> Res
         ..ui.theme()
     };
     let r = menu_item(ui, look, false, 0.)
-        .size(28, 26)
+        .size(SQUARE_W, SQUARE_H)
         .center()
         .focus_within(|s| s.ring(1, look.color(ACCENT)))
         .children(|ui| {

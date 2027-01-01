@@ -57,7 +57,7 @@ pub fn actions(s: &State) -> Vec<Action> {
         let folder = s
             .at()
             .map_or(s.setup.folder.as_str(), |i| s.stage.threads[i].home());
-        if !folder.is_empty() {
+        if !folder.is_empty() && !s.settings.project_hidden(folder) {
             add(
                 mark!("Project settings"),
                 "gearshape",

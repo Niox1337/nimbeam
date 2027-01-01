@@ -140,6 +140,8 @@ mod keys;
 pub use keys::*;
 mod pictures;
 pub use pictures::*;
+mod projects;
+pub use projects::*;
 mod project;
 pub use project::*;
 mod pull;

@@ -6,14 +6,35 @@ use super::{
 };
 use crate::*;
 use cpui::{Key, Response, Sizing, Ui, accesskit::Role};
-use nimbeam_core::{Agent, Mode, Project};
+use nimbeam_core::{Agent, Project};
 use nimbeam_locale::t;
 
 /// What the user can set for one folder. It edits a draft until it is saved.
 pub fn project_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
+    const DIALOG: &str = "project_settings";
     let Some(draft) = &s.project.draft else {
+        if ui.is_dialog_open(DIALOG) {
+            ui.close_dialog(DIALOG)
+        }
         return;
     };
+    if !ui.is_dialog_open(DIALOG) {
+        ui.open_dialog(DIALOG)
+    }
+    let theme = ui.theme();
+    let bare = cpui::Theme {
+        scrim: theme.scrim.alpha(0.),
+        motion: 0.,
+        ..theme
+    };
+    ui.with_theme(bare, |ui| {
+        ui.dialog(DIALOG)
+            .panel(|_| cpui::Style::default())
+            .children(|ui| ui.with_theme(theme, |ui| dialog(ui, s, look, draft)));
+    });
+}
+
+fn dialog(ui: &mut Ui<'_>, s: &State, look: &Look, draft: &Project) {
     let scrim = veil(ui, look, t!("Close project settings"));
     let escape = s.project.menu.is_none() && ui.take_key(Key::Escape);
     if escape || scrim.clicked() && !s.project_changed() {
@@ -21,12 +42,12 @@ pub fn project_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
     let (w, h) = ui.window_size();
     let width = 520f32.min(w - 24.);
-    let top = ((h - 520.) / 2.).round().max(MENU_TOP);
+    let top = ((h - 680.) / 2.).round().max(MENU_TOP);
     let mut p = draft.clone();
     popup(ui, look, (w - width) / 2., top, width, false, |ui| {
         ui.row()
             .w_fill()
-            .h(40)
+            .h(44)
             .px(12)
             .gap(8)
             .items_center()
@@ -34,18 +55,18 @@ pub fn project_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 caption(ui, look, t!("Project settings"), 14., Face::Semibold, INK)
                     .aria_role(Role::Heading);
                 let folder = nimbeam_core::shown_folder(&p.folder);
-                caption(ui, look, &folder, 12., Face::Regular, FAINT).w_fill();
+                caption(ui, look, &folder, 12., Face::Regular, SOFT).w_fill();
             });
         ui.scroll()
             .w_fill()
             .h(Sizing::Fit)
-            .max_h((h - top - 128.).max(60.))
+            .max_h((h - top - 132.).max(60.))
             .children(|ui| {
                 ui.column()
                     .w_fill()
                     .px(12)
                     .pb(8)
-                    .gap(look.spacing(14.))
+                    .gap(look.spacing(12.))
                     .children(|ui| fields(ui, s, look, &mut p))
             });
         menu_rule(ui, look);
@@ -63,13 +84,13 @@ pub fn project_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
             })
     });
     if p != *draft {
-        s.send(Msg::Project(ProjectMsg::Edit(p)))
+        s.send(Msg::Project(ProjectMsg::Edit(Box::new(p))))
     }
 }
 
 fn section(ui: &mut Ui<'_>, look: &Look, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
-    ui.column().w_fill().gap(5).children(|ui| {
-        caption(ui, look, title, 12., Face::Medium, SOFT);
+    ui.column().w_fill().gap(6).children(|ui| {
+        caption(ui, look, title, 12., Face::Medium, INK);
         body(ui)
     })
 }
@@ -88,13 +109,68 @@ fn entry(
 
 fn fields(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
     section(ui, look, t!("Name"), |ui| {
-        let hint = folder_name(&p.folder);
-        let r = entry(ui, look, t!("Name"), hint, &mut p.name, 1);
-        claim(ui, s, &r, Focus::Menu("project"))
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            let choose = square(ui, look, t!("Choose icon"), false, |ui| {
+                super::projects::project_icon(ui, s, look, &p.folder, false, true);
+            });
+            on(s, choose, || Msg::Picture(PictureAction::Choose));
+            ui.row().w_fill().children(|ui| {
+                let hint = folder_name(&p.folder);
+                let r = entry(ui, look, t!("Name"), hint, &mut p.name, 1);
+                claim(ui, s, &r, Focus::Menu("project"))
+            });
+            if !p.icon.is_empty() && icon_button(ui, look, "xmark", t!("Remove icon")).clicked() {
+                p.icon.clear()
+            }
+        })
+    });
+    section(ui, look, t!("Description"), |ui| {
+        entry(
+            ui,
+            look,
+            t!("Description"),
+            t!("Add a description"),
+            &mut p.description,
+            2,
+        );
+    });
+    section(ui, look, t!("Start commands"), |ui| {
+        ink(
+            ui,
+            look,
+            t!("Each command starts when the previous one succeeds."),
+            12.,
+            Face::Regular,
+            SOFT,
+            false,
+        )
+        .w_fill();
+        let mut removed = None;
+        for (i, line) in p.start.iter_mut().enumerate() {
+            ui.key(("start", i), |ui| {
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    let n = i + 1;
+                    ui.row().w_fill().children(|ui| {
+                        let label = t!("Start command {n}", n);
+                        let r = entry(ui, look, &label, t!("Command"), line, 1);
+                        claim(ui, s, &r, Focus::Row("start", i))
+                    });
+                    if icon_button(ui, look, "xmark", &t!("Remove start command {n}", n)).clicked()
+                    {
+                        removed = Some(i)
+                    }
+                })
+            })
+        }
+        if let Some(i) = removed {
+            p.start.remove(i);
+        }
+        let add = add_item(ui, look, t!("Add start command"));
+        on(s, add, || Msg::Project(ProjectMsg::AddStart))
     });
     section(ui, look, t!("Instructions"), |ui| {
         let hint = t!("What every agent should know in this project");
-        entry(ui, look, t!("Instructions"), hint, &mut p.instructions, 3);
+        entry(ui, look, t!("Instructions"), hint, &mut p.instructions, 2);
     });
     section(ui, look, t!("Commands"), |ui| commands(ui, s, look, p));
     section(ui, look, t!("Setup command for new copies"), |ui| {
@@ -139,9 +215,7 @@ fn commands(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
     if let Some(i) = removed {
         p.commands.remove(i);
     }
-    let add = chip(ui, look, t!("Add command"), |ui| {
-        symbol(ui, look, "plus", 11., SOFT)
-    });
+    let add = add_item(ui, look, t!("Add command"));
     on(s, add, || Msg::Project(ProjectMsg::Add))
 }
 
@@ -169,18 +243,40 @@ fn choice(
     r
 }
 
+pub(super) fn menu_arrows(ui: &mut Ui<'_>, s: &State, items: &[Response]) {
+    if items.is_empty() {
+        return;
+    }
+    let at = items.iter().position(Response::focused);
+    let target = if pressed(ui, s, "menu_down") {
+        at.map_or(0, |i| (i + 1) % items.len())
+    } else if pressed(ui, s, "menu_up") {
+        (at.unwrap_or(0) + items.len() - 1) % items.len()
+    } else {
+        return;
+    };
+    ui.focus(&items[target]);
+}
+
 fn choice_menu(
     ui: &mut Ui<'_>,
     s: &State,
     look: &Look,
     r: Response,
     menu: ProjectMenu,
-    body: impl FnOnce(&mut Ui<'_>),
+    body: impl FnOnce(&mut Ui<'_>, &mut Vec<Response>),
 ) {
     on(s, r, || Msg::Project(ProjectMsg::Menu(menu)));
     if s.project.menu == Some(menu) {
         let at = super::usage::right_aligned(r.rect(), MENU_W);
-        menu_at(ui, s, look, at, MENU_W, body)
+        menu_at(ui, s, look, at, MENU_W, |ui| {
+            let mut items = Vec::new();
+            body(ui, &mut items);
+            if let Some(first) = items.first() {
+                claim(ui, s, first, Focus::Menu("project_choice"))
+            }
+            menu_arrows(ui, s, &items)
+        })
     }
 }
 
@@ -192,8 +288,10 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
             face(ui, s, look, agent, 16.);
         }
     });
-    choice_menu(ui, s, look, r, ProjectMenu::Agent, |ui| {
-        if option(ui, look, t!("Usual"), p.agent.is_none(), |_| {}).clicked() {
+    choice_menu(ui, s, look, r, ProjectMenu::Agent, |ui, items| {
+        let usual = option(ui, look, t!("Usual"), p.agent.is_none(), |_| {});
+        items.push(usual);
+        if usual.clicked() {
             (p.agent, p.account) = (None, None);
             s.send(Msg::Dismiss)
         }
@@ -205,6 +303,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
                     face(ui, s, look, m.agent, 18.);
                 })
             });
+            items.push(r);
             if r.clicked() {
                 if !chosen {
                     (p.agent, p.account) = (Some(m.agent), None)
@@ -235,13 +334,14 @@ fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, p: &mut Project) {
     };
     let open = s.project.menu == Some(ProjectMenu::Account);
     let r = choice(ui, look, t!("Account"), value, open, |_| {});
-    choice_menu(ui, s, look, r, ProjectMenu::Account, |ui| {
+    choice_menu(ui, s, look, r, ProjectMenu::Account, |ui, items| {
         for m in [None].into_iter().chain(members.into_iter().map(Some)) {
             let label = m.map_or(t!("Usual"), |m| s.settings.label(m));
             let account = m.map(|m| m.account);
             let r = ui.key(account.map_or(0, |id| id + 1), |ui| {
                 option(ui, look, label, own == m, |_| {})
             });
+            items.push(r);
             if r.clicked() {
                 p.account = account;
                 s.send(Msg::Dismiss)

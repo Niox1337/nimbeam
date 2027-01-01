@@ -73,11 +73,11 @@ impl State {
     /// Hands the instructions and MCP servers to the next runs.
     pub fn brief(&mut self) {
         let settings = &self.settings;
-        let folders = settings.projects.iter().map(|p| p.folder.as_str());
+        let folders = settings.visible_projects().map(|p| p.folder.as_str());
         let told = folders.chain([""]);
         let told = told.map(|folder| (folder.to_owned(), settings.instructions_for(folder)));
         self.stage.instructions = told.collect();
-        let pins = settings.projects.iter();
+        let pins = settings.visible_projects();
         let pins = pins.filter_map(|p| Some((p.folder.clone(), p.member()?)));
         self.stage.pins = pins.collect();
         self.stage.servers.clone_from(&settings.servers);
@@ -201,8 +201,8 @@ pub struct State {
     /// Threads whose terminal is shown.
     pub terminals: HashSet<u64>,
     pub services: Vec<crate::terminal::service::ServiceRow>,
-    /// The thread of each open shell, and whether a program runs in it.
-    pub shells: Vec<(u64, bool)>,
+    /// The conversation of each open shell and whether a program runs in it.
+    pub shells: Vec<(crate::terminal::Conversation, bool)>,
     pub service_stops: Vec<u32>,
     /// Languages in translation, each with the call that waits for it.
     pub translations: Vec<(

@@ -332,6 +332,20 @@ pub fn named_box(
 ) -> Response {
     framed_box(ui, look, (label, hint), text, rows, None, change)
 }
+pub(super) const BOX_PAD: f32 = 8.;
+/// The side padding a multi-line field needs for its scrollbar.
+const FIELD_PAD: f32 = 13.75;
+
+pub(super) fn multiline_theme(ui: &Ui<'_>, font_size: f32) -> cpui::Theme {
+    cpui::Theme {
+        font_size,
+        // The scrollbar sits inside the field's own padding.
+        spacing: FIELD_PAD / 1.25,
+        ring: ui.theme().ring.alpha(0.),
+        ..ui.theme()
+    }
+}
+
 pub fn framed_box(
     ui: &mut Ui<'_>,
     look: &Look,
@@ -341,31 +355,47 @@ pub fn framed_box(
     max: Option<usize>,
     change: impl FnOnce(String),
 ) -> Response {
-    let frame = ui
-        .row()
+    if rows >= 2 {
+        return multiline_box(ui, look, (label, hint), text, rows, change);
+    }
+    ui.row()
         .w_fill()
-        .px(8)
+        .px(BOX_PAD)
         .items_center()
-        .py(if rows < 2 { 0 } else { 7 })
         .min_h(30)
         .rounded(look.radius(7.))
         .border(1, look.color(LINE))
+        .focus_within(|s| s.ring(1, look.color(ACCENT)))
+        .children(|ui| named_field(ui, look, label, hint, text, max, change))
+}
+
+pub(super) fn multiline_box(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    (label, hint): (&str, &str),
+    text: &str,
+    rows: u32,
+    change: impl FnOnce(String),
+) -> Response {
+    let frame = ui
+        .row()
+        .w_fill()
+        .rounded(look.radius(7.))
+        .border(1, look.color(LINE))
         .focus_within(|s| s.ring(1, look.color(ACCENT)));
-    frame.children(|ui| {
-        if rows < 2 {
-            return named_field(ui, look, label, hint, text, max, change);
-        }
+    let inner = |ui: &mut Ui<'_>| {
         let mut own = text.to_owned();
         let f = look.font(13., Face::Regular, false);
+        let clear = look.color(LINE).alpha(0.);
         let theme = cpui::Theme {
-            font_size: f.size,
-            ..ui.theme()
+            border: clear,
+            surface: clear,
+            ..multiline_theme(ui, f.size)
         };
         let r = ui.with_theme(theme, |ui| {
             ui.textarea(&mut own)
                 .multiline(rows)
                 .max_rows(rows.max(8))
-                .unframed()
                 .placeholder(hint)
                 .aria_label(label)
                 .w_fill()
@@ -376,7 +406,8 @@ pub fn framed_box(
             change(own)
         }
         r
-    })
+    };
+    frame.children(|ui| ui.row().w_fill().ml(BOX_PAD - FIELD_PAD).children(inner))
 }
 /// Right-aligned tabular caption for numbers and times.
 pub fn digits<'u, 'a>(

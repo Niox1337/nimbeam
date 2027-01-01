@@ -136,7 +136,8 @@ impl App for Nimbeam {
         if tag == view::file::FILE_TAG {
             paint_file(&self.s, frame, rect)
         } else if tag == view::terminal::GRID_TAG
-            && let (Some(id), Some(terminals)) = (self.s.current, &mut self.scene.terminals)
+            && let Some(terminals) = &mut self.scene.terminals
+            && let Some(id) = terminals.visible()
         {
             view::terminal::paint(terminals, &self.scene.look, id, frame, rect)
         }

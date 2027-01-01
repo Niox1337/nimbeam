@@ -95,6 +95,17 @@
     {
       "folder": "/work",
       "name": "Work",
+      "description": "Our shop",
+      "roadmap": [
+        {
+          "text": "Ship it",
+          "done": true
+        }
+      ],
+      "start": [
+        "npm run dev"
+      ],
+      "icon": "pictures/work.png",
       "instructions": "Use tabs.",
       "commands": [
         {

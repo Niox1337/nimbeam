@@ -63,14 +63,18 @@ impl State {
         let copies = self.project.copies.iter().map(|c| c.thread);
         services
             .map(|row| row.thread)
-            .chain(copies.filter(|&id| self.project.preparing(id)))
+            .chain(
+                copies
+                    .filter(|&id| self.project.preparing(id))
+                    .map(u128::from),
+            )
             .chain(
                 self.shells
                     .iter()
                     .filter(|shell| shell.1)
                     .map(|shell| shell.0),
             )
-            .filter(|&id| thread.is_none_or(|wanted| id == wanted))
+            .filter(|&id| thread.is_none_or(|wanted| id == u128::from(wanted)))
             .count()
     }
     /// Whether a prompt is planned that only runs while Nimbeam is open.
@@ -145,7 +149,7 @@ pub fn meter_update(s: &mut State, msg: MeterMsg) {
             s.service_stops.push(id);
             if s.services
                 .iter()
-                .any(|row| Some(row.thread) == s.current && row.id != id)
+                .any(|row| Some(row.thread) == s.current.map(u128::from) && row.id != id)
             {
                 return;
             }

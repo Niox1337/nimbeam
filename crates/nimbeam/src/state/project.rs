@@ -4,8 +4,10 @@ use std::borrow::Cow;
 
 pub enum ProjectMsg {
     Open(String),
-    Edit(Project),
+    Edit(Box<Project>),
     Add,
+    AddStart,
+    Page(String, ProjectsMsg),
     Menu(ProjectMenu),
     Save,
     Cancel,
@@ -27,6 +29,8 @@ pub enum ProjectMenu {
 #[derive(Default)]
 pub struct ProjectState {
     pub draft: Option<Project>,
+    original: Option<Project>,
+    pub page: Projects,
     pub menu: Option<ProjectMenu>,
     /// Commands to run in the terminal of a thread.
     pub runs: Vec<(u64, ProjectCommand)>,
@@ -104,44 +108,82 @@ pub fn command_name(c: &ProjectCommand) -> &str {
 }
 
 impl State {
-    /// The project of a folder as it is stored, or an empty one.
+    /// The checklist stays live while the dialog edits the other fields.
     fn stored_project(&self, folder: &str) -> Project {
-        self.settings.project(folder).cloned().unwrap_or(Project {
+        let mut draft = self.settings.project(folder).cloned().unwrap_or(Project {
             folder: folder.into(),
             ..Project::default()
-        })
+        });
+        draft.roadmap.clear();
+        draft
     }
 
     /// Whether the open project dialog holds something that is not saved.
     pub fn project_changed(&self) -> bool {
-        self.project
-            .draft
-            .as_ref()
-            .is_some_and(|p| *p != self.stored_project(&p.folder))
+        self.project.draft != self.project.original
+    }
+
+    pub fn refresh_project_draft(&mut self) {
+        let (Some(draft), Some(original)) =
+            (self.project.draft.take(), self.project.original.take())
+        else {
+            return;
+        };
+        let mut next = self.stored_project(&draft.folder);
+        self.project.original = Some(next.clone());
+        apply_edits(&mut next, original, draft);
+        self.project.draft = Some(next);
+    }
+
+    pub fn project_edit_conflicts(&self, next: &Settings) -> bool {
+        let empty = Project::default();
+        if let Some(edit) = &self.project.page.edit {
+            let old = self.settings.project(&edit.folder).unwrap_or(&empty);
+            let new = next.project(&edit.folder).unwrap_or(&empty);
+            match &edit.row {
+                None if old.description != new.description => return true,
+                Some(text)
+                    if old.roadmap.iter().any(|r| r.text == *text)
+                        && !new.roadmap.iter().any(|r| r.text == *text) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let (Some(draft), Some(original)) = (&self.project.draft, &self.project.original) else {
+            return false;
+        };
+        let old = self.settings.project(&draft.folder).unwrap_or(&empty);
+        let new = next.project(&draft.folder).unwrap_or(&empty);
+        (old.description != new.description && draft.description != original.description)
+            || (old.name != new.name && draft.name != original.name)
+            || (old.instructions != new.instructions && draft.instructions != original.instructions)
+            || (old.commands != new.commands && draft.commands != original.commands)
+            || (old.start != new.start && draft.start != original.start)
+            || (old.setup != new.setup && draft.setup != original.setup)
     }
 
     /// Gives a new thread the mode of the settings or its project.
     pub fn usual_mode(&mut self) {
         self.project.mode_chosen = false;
-        self.setup.mode = self.settings.prefs.mode.allowed(false);
         self.project_defaults()
     }
 
     /// Gives a new thread the agent and mode of its project where the user has not chosen.
     pub fn project_defaults(&mut self) {
+        if !self.project.mode_chosen {
+            self.setup.mode = self.settings.mode_for(&self.setup.folder)
+        }
         let Some(p) = self.settings.project(&self.setup.folder) else {
             return;
         };
-        let (agent, own, mode) = (p.agent, p.account, p.mode);
-        if let Some(mode) = mode
-            && !self.project.mode_chosen
-        {
-            self.setup.mode = mode.allowed(false)
-        }
-        if let Some(agent) = agent
+        if let Some(agent) = p.agent
             && !self.project.chosen
             && self.stage.reaches(agent, &self.setup.folder)
-            && let Some(account) = own.or_else(|| self.stage.account_of(agent, self.setup.account))
+            && let Some(account) = p
+                .account
+                .or_else(|| self.stage.account_of(agent, self.setup.account))
         {
             self.setup.choose(Member { agent, account });
             default_model(self)
@@ -153,13 +195,8 @@ impl State {
         if self.current.is_some() {
             return;
         }
-        if before.is_some_and(|p| p.agent.is_some() || p.mode.is_some()) {
-            if !self.project.mode_chosen {
-                self.setup.mode = self.settings.prefs.mode.allowed(false)
-            }
-            if !self.project.chosen {
-                self.lead_with_most_used()
-            }
+        if before.is_some_and(|p| p.agent.is_some() || p.mode.is_some()) && !self.project.chosen {
+            self.lead_with_most_used()
         }
         // An agent the user has chosen may be missing on the computer of this project.
         let lead = self.setup.conductor;
@@ -185,7 +222,9 @@ impl State {
         let before = self.settings.project(&self.setup.folder).cloned();
         self.setup.folder = folder.into();
         let own = self.settings.project(folder).and_then(|p| p.mode);
-        if own.is_some_and(|mode| (mode.allowed(false) as u8) < self.setup.mode as u8) {
+        if own.is_some_and(|mode| {
+            (mode.allowed(self.stage.allow_bypass) as u8) < self.setup.mode as u8
+        }) {
             self.project.mode_chosen = false
         }
         self.switch_defaults(before)
@@ -246,22 +285,55 @@ impl State {
     }
 }
 
+fn apply_edits(project: &mut Project, old: Project, draft: Project) {
+    fn apply<T: PartialEq>(field: &mut T, old: T, new: T) {
+        if old != new {
+            *field = new
+        }
+    }
+    apply(&mut project.name, old.name, draft.name);
+    apply(&mut project.icon, old.icon, draft.icon);
+    apply(&mut project.description, old.description, draft.description);
+    apply(
+        &mut project.instructions,
+        old.instructions,
+        draft.instructions,
+    );
+    apply(&mut project.commands, old.commands, draft.commands);
+    apply(&mut project.start, old.start, draft.start);
+    apply(&mut project.setup, old.setup, draft.setup);
+    apply(&mut project.mode, old.mode, draft.mode);
+    if (old.agent, old.account) != (draft.agent, draft.account) {
+        (project.agent, project.account) = (draft.agent, draft.account)
+    }
+}
+
 pub fn update_project(s: &mut State, msg: ProjectMsg) {
     let p = &mut s.project;
     if !matches!(msg, ProjectMsg::Menu(_)) {
         p.menu = None
     }
     match msg {
+        ProjectMsg::Page(folder, msg) => update_projects(s, folder, msg),
+        ProjectMsg::AddStart => {
+            if let Some(draft) = &mut p.draft {
+                draft.start.push(String::new());
+                let at = draft.start.len() - 1;
+                s.focus(Focus::Row("start", at))
+            }
+        }
         ProjectMsg::Open(folder) => {
+            keep_project_edit(s, 0, true);
             s.reading.menu = false;
             if !folder.is_empty() {
                 s.project.draft = Some(s.stored_project(&folder));
+                s.project.original.clone_from(&s.project.draft);
                 s.focus(Focus::Menu("project"))
             }
         }
         ProjectMsg::Edit(changed) => {
             if p.draft.is_some() {
-                p.draft = Some(changed)
+                p.draft = Some(*changed)
             }
         }
         ProjectMsg::Add => {
@@ -280,7 +352,7 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
             }
         }
         ProjectMsg::Save => {
-            let Some(mut draft) = p.draft.take() else {
+            let (Some(mut draft), Some(old)) = (p.draft.take(), p.original.take()) else {
                 return;
             };
             for text in [&mut draft.name, &mut draft.instructions, &mut draft.setup] {
@@ -293,7 +365,13 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
             draft.commands.retain(|c| !c.command.is_empty());
             let before = s.settings.project(&draft.folder).cloned();
             let here = s.setup.folder == draft.folder;
-            s.settings.set_project(draft);
+            draft.start.retain_mut(|line| {
+                *line = line.trim().into();
+                !line.is_empty()
+            });
+            let project = project_mut(&mut s.settings, &draft.folder);
+            draft.mode = draft.mode.map(|mode| mode.allowed(s.stage.allow_bypass));
+            apply_edits(project, old, draft);
             s.save_settings = true;
             if here {
                 s.switch_defaults(before)
@@ -302,6 +380,7 @@ pub fn update_project(s: &mut State, msg: ProjectMsg) {
         }
         ProjectMsg::Cancel => {
             p.draft = None;
+            p.original = None;
             s.focus(Focus::Composer)
         }
         ProjectMsg::Run(thread, command) => {

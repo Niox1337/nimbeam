@@ -371,6 +371,9 @@ pub fn update_host(s: &mut State, msg: HostMsg) {
                     };
                     let folder = remote_folder(&target, &here);
                     s.host = HostState::default();
+                    if s.projects_open() {
+                        return s.add_project(folder);
+                    }
                     s.page.last_folder.clone_from(&folder);
                     s.choose_draft(&folder);
                     s.offer();

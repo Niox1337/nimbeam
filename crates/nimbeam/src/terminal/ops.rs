@@ -1,5 +1,6 @@
 //! Interactive terminal operations: input, paste, copy, search, resizing, and links.
 
+use crate::terminal::Conversation;
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,19 +16,19 @@ use super::{
 };
 
 impl Terminals {
-    pub(crate) fn group(&self, conversation: u64) -> Option<&ConversationGroup> {
+    pub(crate) fn group(&self, conversation: Conversation) -> Option<&ConversationGroup> {
         self.groups.get(&conversation)
     }
 
-    pub(crate) fn active_tab(&self, conversation: u64) -> Option<&TermTab> {
+    pub(crate) fn active_tab(&self, conversation: Conversation) -> Option<&TermTab> {
         self.groups.get(&conversation)?.active_tab()
     }
 
-    pub(crate) fn active_tab_mut(&mut self, conversation: u64) -> Option<&mut TermTab> {
+    pub(crate) fn active_tab_mut(&mut self, conversation: Conversation) -> Option<&mut TermTab> {
         self.groups.get_mut(&conversation)?.active_tab_mut()
     }
 
-    pub(crate) fn select_tab(&mut self, conversation: u64, index: usize) {
+    pub(crate) fn select_tab(&mut self, conversation: Conversation, index: usize) {
         self.send_blur_visible();
         let Some(group) = self.groups.get_mut(&conversation) else {
             return;
@@ -50,7 +51,7 @@ impl Terminals {
     }
 
     /// Moves a tab before the one at `before`, or to the end.
-    pub(crate) fn move_tab(&mut self, conversation: u64, id: u16, before: usize) {
+    pub(crate) fn move_tab(&mut self, conversation: Conversation, id: u16, before: usize) {
         let Some(group) = self.groups.get_mut(&conversation) else {
             return;
         };
@@ -66,7 +67,13 @@ impl Terminals {
         self.bump();
     }
 
-    pub(crate) fn sync_size(&mut self, conversation: u64, size: Size, slack: f32, dragging: bool) {
+    pub(crate) fn sync_size(
+        &mut self,
+        conversation: Conversation,
+        size: Size,
+        slack: f32,
+        dragging: bool,
+    ) {
         if size.cols == 0 || size.rows == 0 {
             return;
         }
@@ -87,7 +94,7 @@ impl Terminals {
 
     pub(super) fn apply_resize_step(
         &mut self,
-        conversation: u64,
+        conversation: Conversation,
         size: Size,
         dragging: bool,
         now: Instant,
@@ -137,7 +144,7 @@ impl Terminals {
         self.resize_due = due;
     }
 
-    pub(crate) fn write_input(&mut self, conversation: u64, bytes: &[u8]) -> bool {
+    pub(crate) fn write_input(&mut self, conversation: Conversation, bytes: &[u8]) -> bool {
         if bytes.is_empty() {
             return false;
         }
@@ -181,7 +188,7 @@ impl Terminals {
     }
 
     // Pastes text immediately or opens confirmation when pasting multiple lines without bracketed paste.
-    pub(crate) fn paste_text(&mut self, conversation: u64, text: String) -> bool {
+    pub(crate) fn paste_text(&mut self, conversation: Conversation, text: String) -> bool {
         let Some(tab) = self.active_tab(conversation) else {
             return false;
         };
@@ -224,7 +231,7 @@ impl Terminals {
     }
 
     // Returns selected text immediately if cached, otherwise requests missing scrollback lines.
-    pub(crate) fn request_copy(&mut self, conversation: u64) -> Option<String> {
+    pub(crate) fn request_copy(&mut self, conversation: Conversation) -> Option<String> {
         let tab = self.active_tab(conversation)?;
         match tab.selected_text() {
             Ok(text) => text,
@@ -242,7 +249,7 @@ impl Terminals {
         self.copied_text.take()
     }
 
-    pub(crate) fn clear_active(&mut self, conversation: u64) {
+    pub(crate) fn clear_active(&mut self, conversation: Conversation) {
         let Some(id) = self.active_tab(conversation).map(|t| t.id) else {
             return;
         };
@@ -252,7 +259,7 @@ impl Terminals {
         self.bump();
     }
 
-    pub(crate) fn restart_active(&mut self, conversation: u64) {
+    pub(crate) fn restart_active(&mut self, conversation: Conversation) {
         let Some(group) = self.groups.get(&conversation) else {
             return;
         };
@@ -261,11 +268,14 @@ impl Terminals {
         };
         let replaces = Some(tab.id);
         if self.want.iter().all(|w| w.replaces != replaces) {
-            let folder = if tab.cwd.is_empty() {
-                group.folder.clone()
-            } else {
-                super::bytes_path(&tab.cwd)
-            };
+            let own = tab.service.iter().filter(|s| s.title.is_some());
+            self.restarted.extend(own.map(|s| s.id));
+            let folder =
+                if tab.cwd.is_empty() || conversation > u64::MAX.into() && tab.service.is_some() {
+                    group.folder.clone()
+                } else {
+                    super::bytes_path(&tab.cwd)
+                };
             self.want.push(PendingSpawn {
                 conversation,
                 folder,
@@ -283,7 +293,7 @@ impl Terminals {
         tab.service.is_none() || !self.crashed && tab.ended != Some(TabEnd::Disconnected)
     }
 
-    pub(crate) fn set_focus(&mut self, conversation: u64, focused: bool) {
+    pub(crate) fn set_focus(&mut self, conversation: Conversation, focused: bool) {
         self.grid_focused = focused;
         if self.focus_sent == focused {
             return;
@@ -311,7 +321,7 @@ impl Terminals {
         }
     }
 
-    pub(crate) fn fetch_history(&mut self, conversation: u64) {
+    pub(crate) fn fetch_history(&mut self, conversation: Conversation) {
         let Some(tab) = self.active_tab_mut(conversation) else {
             return;
         };
@@ -398,7 +408,7 @@ impl Terminals {
         }
     }
 
-    pub(crate) fn open_find(&mut self, conversation: u64) {
+    pub(crate) fn open_find(&mut self, conversation: Conversation) {
         let Some(tab) = self.active_tab(conversation) else {
             return;
         };
@@ -437,7 +447,7 @@ impl Terminals {
         }
     }
 
-    pub(crate) fn find_changed(&mut self, conversation: u64) {
+    pub(crate) fn find_changed(&mut self, conversation: Conversation) {
         let Some(id) = self.active_tab(conversation).map(|t| t.id) else {
             return;
         };
@@ -445,7 +455,7 @@ impl Terminals {
         self.bump();
     }
 
-    pub(crate) fn find_step(&mut self, conversation: u64, older: bool) {
+    pub(crate) fn find_step(&mut self, conversation: Conversation, older: bool) {
         let Some(id) = self.active_tab(conversation).map(|t| t.id) else {
             return;
         };
@@ -541,7 +551,12 @@ impl Terminals {
         }
     }
 
-    pub(crate) fn update_link(&mut self, conversation: u64, point: Option<Point>, held: bool) {
+    pub(crate) fn update_link(
+        &mut self,
+        conversation: Conversation,
+        point: Option<Point>,
+        held: bool,
+    ) {
         let pointed = point.and_then(|point| {
             let group = self.groups.get(&conversation)?;
             let tab = group.active_tab()?;

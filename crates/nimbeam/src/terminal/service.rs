@@ -1,5 +1,6 @@
 //! Tabs that run one command line, started by an agent or the user. They stay after the program has ended.
 
+use crate::terminal::Conversation;
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
@@ -25,7 +26,7 @@ pub struct Service {
 /// A service as the rest of the window sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceRow {
-    pub thread: u64,
+    pub thread: Conversation,
     pub id: u32,
     pub command: String,
     pub title: Option<String>,
@@ -35,7 +36,7 @@ pub struct ServiceRow {
 impl ServiceRow {
     /// Whether this is a run of a command the user started in a conversation.
     pub fn runs(&self, thread: u64, command: &str) -> bool {
-        self.thread == thread && self.title.is_some() && self.command == command
+        self.thread == u128::from(thread) && self.title.is_some() && self.command == command
     }
 }
 
@@ -60,16 +61,57 @@ pub(super) fn service_shell(command: &str) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
 }
 
 impl Terminals {
+    pub fn start_project(&mut self, conversation: Conversation, folder: PathBuf, service: Service) {
+        let tab = self.groups.get(&conversation).and_then(|g| {
+            g.tabs
+                .iter()
+                .enumerate()
+                .find(|(_, tab)| tab.service.is_some())
+        });
+        let replaces = match tab {
+            Some((i, tab)) if tab.ended.is_none() => {
+                self.select_tab(conversation, i);
+                self.open(conversation, folder);
+                self.take_focus = true;
+                return;
+            }
+            Some((_, tab)) => Some(tab.id),
+            None => None,
+        };
+        if !self
+            .want
+            .iter()
+            .any(|w| w.conversation == conversation && w.service.is_some())
+        {
+            self.ensure_helper();
+            if self.client.is_none() {
+                self.send_blur_visible();
+                self.visible = Some(conversation);
+                self.bump();
+                return;
+            }
+            self.want.push(PendingSpawn {
+                conversation,
+                folder: folder.clone(),
+                replaces,
+                service: Some(service),
+            });
+            self.flush_spawns();
+        }
+        self.open(conversation, folder);
+        self.take_focus = true;
+    }
+
     /// Runs a command in a new tab, in place of an ended run of the same command.
     pub fn start_service(&mut self, conversation: u64, folder: PathBuf, service: Service) {
         let ended = self.services().into_iter().find(|s| {
-            s.thread == conversation
+            s.thread == u128::from(conversation)
                 && s.end.is_some()
                 && s.command == service.command
                 && s.title.is_some() == service.title.is_some()
         });
         self.want.push(PendingSpawn {
-            conversation,
+            conversation: conversation.into(),
             folder,
             replaces: None,
             service: Some(service),
@@ -119,9 +161,8 @@ impl Terminals {
         }
     }
 
-    /// The thread of each open shell of the user, and whether a program runs in it. A used shell on
-    /// a host that cannot tell counts as running.
-    pub fn shells(&mut self) -> Vec<(u64, bool)> {
+    /// A used shell on a host that cannot tell whether it is busy counts as running.
+    pub fn shells(&mut self) -> Vec<(Conversation, bool)> {
         self.watch_shells();
         let tabs = (self.groups.iter()).flat_map(|(&id, g)| g.tabs.iter().map(move |t| (id, g, t)));
         tabs.filter(|(_, _, tab)| tab.service.is_none() && tab.ended.is_none())
@@ -133,7 +174,7 @@ impl Terminals {
     }
 
     pub fn services(&self) -> Vec<ServiceRow> {
-        let row = |thread: u64, service: &Service, end| ServiceRow {
+        let row = |thread: Conversation, service: &Service, end| ServiceRow {
             thread,
             id: service.id,
             command: service.command.clone(),
@@ -155,7 +196,7 @@ impl Terminals {
         rows
     }
 
-    fn service_tab(&self, id: u32) -> Option<(u64, usize)> {
+    fn service_tab(&self, id: u32) -> Option<(Conversation, usize)> {
         self.groups.iter().find_map(|(&thread, group)| {
             let is = |tab: &super::TermTab| tab.service.as_ref().is_some_and(|s| s.id == id);
             Some((thread, group.tabs.iter().position(is)?))

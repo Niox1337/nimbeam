@@ -6,8 +6,14 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Project {
     pub folder: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// An empty name shows the name of the folder.
     pub name: String,
+    pub description: String,
+    pub roadmap: Vec<RoadmapRow>,
+    pub start: Vec<String>,
+    pub icon: String,
     pub instructions: String,
     pub commands: Vec<ProjectCommand>,
     /// Runs in a new copy of the repository before the first prompt is sent.
@@ -17,6 +23,13 @@ pub struct Project {
     /// The only account of that agent for this folder. Nothing leaves the usual choice.
     pub account: Option<u64>,
     pub mode: Option<Mode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RoadmapRow {
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
 }
 
 /// A command line the user runs from the window.
@@ -77,8 +90,23 @@ impl Project {
 }
 
 impl Settings {
+    pub fn visible_projects(&self) -> impl Iterator<Item = &Project> {
+        self.projects.iter().filter(|p| !p.hidden)
+    }
+
+    pub fn project_hidden(&self, folder: &str) -> bool {
+        self.projects.iter().any(|p| p.folder == folder && p.hidden)
+    }
+
     pub fn project(&self, folder: &str) -> Option<&Project> {
-        self.projects.iter().find(|p| p.folder == folder)
+        self.visible_projects().find(|p| p.folder == folder)
+    }
+
+    pub fn mode_for(&self, folder: &str) -> Mode {
+        self.project(folder)
+            .and_then(|p| p.mode)
+            .unwrap_or(self.prefs.mode)
+            .allowed(self.prefs.allow_bypass)
     }
 
     /// Whether the folder has only this account for its agent.

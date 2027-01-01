@@ -17,6 +17,7 @@ pub mod mentions;
 pub mod menus;
 pub mod pictures;
 pub mod project;
+mod projects;
 pub mod pull;
 pub mod question;
 pub mod queue;

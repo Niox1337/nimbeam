@@ -68,8 +68,14 @@ pub fn settings_head(ui: &mut Ui<'_>, s: &State, look: &Look) {
 }
 
 /// Active settings section page with its own scroll position.
-pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
+pub fn settings(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
+    let look = &scene.look;
     let section = s.page.section;
+    if section == Section::Projects {
+        list_page(ui, s, look, |ui| super::projects::rows(ui, s, look));
+        super::projects::console(ui, s, scene);
+        return;
+    }
     if section == Section::Archive {
         list_page(ui, s, look, |ui| archive_page(ui, s, look));
         return;
@@ -125,7 +131,10 @@ pub fn settings(ui: &mut Ui<'_>, s: &State, look: &Look) {
                         Section::Servers => servers::server_rows(ui, s, look),
                         Section::Phones => phones::phone_rows(ui, s, look),
                         Section::Shortcuts => shortcuts::shortcut_rows(ui, s, look),
-                        Section::Archive | Section::Storage | Section::Workflows => {}
+                        Section::Archive
+                        | Section::Storage
+                        | Section::Workflows
+                        | Section::Projects => {}
                         Section::About => about_rows(ui, s, look),
                     });
                 });
@@ -146,15 +155,24 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let Some(what) = s.page.confirm else {
         return;
     };
-    let programs = |n: usize| match n {
-        0 => String::new(),
-        1 => t!("1 program is still running and will be stopped.").into(),
-        n => t!("{n} programs are still running and will be stopped.", n),
+    let programs = |thread| {
+        let mut text = match s.running_programs(thread) {
+            0 => String::new(),
+            1 => t!("1 program is still running and will be stopped.").into(),
+            n => t!("{n} programs are still running and will be stopped.", n),
+        };
+        if thread.map_or_else(|| s.has_edits(), |id| s.has_thread_edits(id)) {
+            if !text.is_empty() {
+                text.push(' ')
+            }
+            text.push_str(t!("An edit in the review is not saved."))
+        }
+        text
     };
     let running = match what {
-        Confirmation::Update => programs(s.running_programs(None)),
+        Confirmation::Update => programs(None),
         Confirmation::Quit => {
-            let mut text = programs(s.running_programs(None));
+            let mut text = programs(None);
             if s.cue_waits() {
                 text.push(' ');
                 text.push_str(t!("Cues only run while Nimbeam is open."))
@@ -165,7 +183,7 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
             1 => t!("1 conversation could not be saved.").into(),
             n => t!("{n} conversations could not be saved.", n),
         },
-        Confirmation::Archive(id) => programs(s.running_programs(Some(id))),
+        Confirmation::Archive(id) => programs(Some(id)),
         Confirmation::Delete(id) => s
             .page
             .archive

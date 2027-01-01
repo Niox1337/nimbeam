@@ -168,11 +168,13 @@ impl State {
         {
             self.setup.folder.clone_from(&d.folder)
         }
+        self.restore_project(&self.setup.folder.clone());
         self.lead_with_most_used();
         self.project_defaults();
         self.recall(None)
     }
     pub fn choose_draft(&mut self, folder: &str) {
+        self.restore_project(folder);
         if self.setup.folder == folder {
             return;
         }

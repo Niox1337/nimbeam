@@ -337,9 +337,14 @@ fn store_cue(s: &mut State, dir: &str, mut c: Cue, copy: Option<Worktree>) {
 }
 fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
     let id = s.stage.threads[i].id;
-    if action == CueAction::Send && (s.git.thread == s.current || s.project.preparing(id)) {
-        s.notice = t!("Wait for the folder to be ready.").into();
-        return;
+    if action == CueAction::Send {
+        if s.git.thread == s.current || s.project.preparing(id) {
+            s.notice = t!("Wait for the folder to be ready.").into();
+            return;
+        }
+        if !ensure_entries(s, dir, i) {
+            return;
+        }
     }
     let mut c = s.stage.threads[i].cues[k].clone();
     if action != CueAction::Take && c.fault.is_some() {

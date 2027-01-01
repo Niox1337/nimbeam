@@ -65,7 +65,7 @@ fn alive(pid: i32) -> bool {
 struct TermApp {
     look: Look,
     terminals: Terminals,
-    conv: u64,
+    conv: nimbeam::terminal::Conversation,
     action: TerminalAction,
 }
 

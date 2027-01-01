@@ -63,11 +63,109 @@ fn a_saved_project_replaces_only_its_own_folder() {
     let mut draft = s.project.draft.clone().expect("draft");
     draft.name = " Work ".into();
     draft.commands = vec![Default::default()];
-    s.update(Msg::Project(ProjectMsg::Edit(draft)));
+    s.update(Msg::Project(ProjectMsg::Edit(Box::new(draft))));
+    let notes = serde_json::json!({"projects":[{"folder":"/work", "description":"Guide", "roadmap":[{"text":"Login"}]}]});
+    s.settings = propose_settings(&s.settings, &notes).unwrap().0;
     s.update(Msg::Project(ProjectMsg::Save));
     let mut saved = project("/work", "npm ci");
+    saved.description = "Guide".into();
+    saved.roadmap.push(RoadmapRow {
+        text: "Login".into(),
+        done: false,
+    });
     saved.name = "Work".into();
     assert_eq!(s.settings.projects, [other, saved]);
+    s.front = true;
+    s.show_section(Section::Projects);
+    s.save_settings = false;
+    update_projects(
+        &mut s,
+        "/work".into(),
+        ProjectsMsg::Type(Some("Login".into()), "Sign in".into()),
+    );
+    keep_project_edit(&mut s, 1, false);
+    assert!(!s.save_settings);
+    let add = serde_json::json!({"projects":[{"folder":"/work","roadmap":[{"text":"Search","done":true}]}]});
+    s.settings = propose_settings(&s.settings, &add).unwrap().0;
+    let due = s.project.page.due_ns;
+    keep_project_edit(&mut s, due, false);
+    let rows = &s.settings.projects[1].roadmap;
+    assert_eq!(rows[0].text, "Sign in");
+    assert_eq!(rows[1].text, "Search");
+    assert!(rows[1].done && s.save_settings);
+    let edit = |s: &mut State, row: &str, text: &str| {
+        update_projects(
+            s,
+            "/work".into(),
+            ProjectsMsg::Type(Some(row.into()), text.into()),
+        );
+        keep_project_edit(s, 0, true);
+    };
+    edit(&mut s, "Sign in", "Search");
+    let page = &s.project.page;
+    assert!(page.duplicate("/work", "Sign in"));
+    assert_eq!(
+        page.editing("/work", Some("Sign in")).unwrap().text,
+        "Search"
+    );
+    update_projects(
+        &mut s,
+        "/work".into(),
+        ProjectsMsg::Type(None, "Local".into()),
+    );
+    s.settings.projects[1].description = "External".into();
+    s.settings.projects[1].instructions = "Keep".into();
+    keep_project_edit(&mut s, 1, false);
+    let due = s.project.page.due_ns;
+    keep_project_edit(&mut s, due, false);
+    assert!(s.project.page.edit.is_none());
+    assert_eq!(s.settings.projects[1].description, "Local");
+    assert_eq!(s.settings.projects[1].instructions, "Keep");
+    edit(&mut s, "Sign in", "Search accounts");
+    assert!(!s.project.page.duplicate("/work", "Sign in"));
+    assert_eq!(s.settings.projects[1].roadmap[0].text, "Search accounts");
+    assert!(s.settings.projects[1].roadmap[1].done);
+}
+
+#[test]
+fn starting_a_project_reuses_the_console_until_failure() {
+    use crate::terminal::{service::ServiceRow, tab::TabEnd};
+    let mut s = sample();
+    let mut p = project(".", "");
+    p.start = vec!["false".into(), "echo unexpected".into()];
+    s.settings.set_project(p.clone());
+    let start = |s: &mut State| update_projects(s, ".".into(), ProjectsMsg::Start);
+    for _ in 0..3 {
+        start(&mut s);
+    }
+    let id = s.project.page.console.unwrap();
+    assert_eq!(s.project.page.consoles, ["."]);
+    assert_eq!(s.project.page.play.take().as_deref(), Some("."));
+    s.services.push(ServiceRow {
+        id: 1,
+        thread: id,
+        title: Some("Test".into()),
+        command: p.start.join("\n"),
+        end: None,
+    });
+    s.project.page.console = None;
+    start(&mut s);
+    assert_eq!(s.project.page.console, Some(id));
+    assert!(s.project.page.play.is_none());
+    update_projects(&mut s, ".".into(), ProjectsMsg::Forget);
+    assert!(s.settings.project(".").is_some());
+    s.services[0].end = Some(TabEnd::Exited(1));
+    start(&mut s);
+    assert_eq!(s.project.page.play.take().as_deref(), Some("."));
+    assert_eq!(s.project.page.console, Some(id));
+    update_projects(&mut s, ".".into(), ProjectsMsg::Forget);
+    assert!(s.settings.project(".").is_none());
+    s.project.page.console = None;
+    p.folder = "./missing-project-folder".into();
+    s.settings.set_project(p.clone());
+    update_projects(&mut s, p.folder, ProjectsMsg::Start);
+    assert!(s.project.page.play.is_none() && s.project.page.console.is_none());
+    assert!(s.notice.contains("missing-project-folder"));
 }
 
 #[test]

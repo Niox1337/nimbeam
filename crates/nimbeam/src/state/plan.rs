@@ -59,6 +59,7 @@ impl State {
             self.cue.due_ns,
             self.composer.drafts.due_ns,
             self.library.due_ns,
+            self.project.page.due_ns,
             self.guard.expiry_ns,
             self.redialing.due_ns,
             self.sending.drag.as_ref().map_or(0, |d| d.scroll_ns),

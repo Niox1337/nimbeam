@@ -628,6 +628,7 @@ fn terminal_panel_shots() {
         s.settings.prefs.theme = theme;
         let id = s.current.unwrap();
         s.terminals.insert(id);
+        let id = u128::from(id);
         let mut h = window_of(s, w, height);
         let mut terminals = Terminals::new(std::sync::Arc::new(|| ()));
         let size = Size {

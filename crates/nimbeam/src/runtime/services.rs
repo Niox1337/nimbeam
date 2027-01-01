@@ -58,7 +58,7 @@ impl ServiceWork {
         terminals.poll();
         // The panel closes with its last tab.
         if terminals.visible().is_none()
-            && let Some(id) = shown
+            && let Some(id) = shown.and_then(|id| u64::try_from(id).ok())
             && s.terminals.remove(&id)
         {
             s.focus(Focus::Composer)
@@ -117,8 +117,7 @@ impl ServiceWork {
                     Ok((settings, _))
                         if same && still_fits(&shown, &s.settings, &change) =>
                     {
-                        adopt(s, &settings);
-                        s.save_settings = true;
+                        apply_settings(s, &settings);
                         call.reply("The settings were changed.", false)
                     }
                     Ok(_) => call.reply(
@@ -168,6 +167,18 @@ impl ServiceWork {
         for (thread, command) in take(&mut s.project.runs) {
             self.run(s, terminals, notify, thread, command)
         }
+        if let Some(folder) = s.project.page.play.take()
+            && let Some(id) = s.project.page.console_id(&folder)
+            && let Some(project) = s.settings.project(&folder)
+        {
+            self.started += 1;
+            let service = Service {
+                id: self.started,
+                title: Some(crate::project_name(&s.settings, &folder).into_owned()),
+                command: project.start.join("\n"),
+            };
+            terminals.start_project(id, folder.into(), service)
+        }
         if let Some(id) = s.service_shown.take() {
             terminals.select_service(id)
         }
@@ -177,6 +188,14 @@ impl ServiceWork {
         }
         s.shells = terminals.shells();
         let rows = terminals.services();
+        for id in take(&mut terminals.restarted) {
+            self.runs.retain(|run| run.service != id);
+            let row = rows.iter().find(|row| row.id == id);
+            if let Some(at) = row.and_then(|row| s.stage.find(row.thread.try_into().ok()?)) {
+                let folder = &s.stage.threads[at].folder;
+                self.runs.push(CommandRun::new(id, folder, notify))
+            }
+        }
         self.runs.retain_mut(|run| {
             let Some(row) = rows.iter().find(|row| row.id == run.service) else {
                 return false;
@@ -186,7 +205,10 @@ impl ServiceWork {
                 Some(TabEnd::Exited(code)) => Some(code),
                 Some(_) => return false,
             };
-            run.follow(s, notify, row.thread, &row.command, end)
+            let Ok(thread) = row.thread.try_into() else {
+                return false;
+            };
+            run.follow(s, notify, thread, &row.command, end)
         });
         if s.services != rows {
             s.services = rows;
@@ -253,9 +275,10 @@ impl ServiceWork {
                 Ok((_, text)) if text.is_empty() => {
                     call.reply("These settings already have these values.", false)
                 }
-                Ok((settings, _)) if only_language(&change) => {
-                    adopt(s, &settings);
-                    s.save_settings = true;
+                Ok((settings, _))
+                    if only_language(&change) || own_project(s, seat, &call.folder, &change) =>
+                {
+                    apply_settings(s, &settings);
                     call.reply("The settings were changed.", false)
                 }
                 Ok((_, detail)) => {
@@ -458,6 +481,43 @@ fn only_language(change: &serde_json::Value) -> bool {
     fields(change) == 1 && fields(prefs) == 1 && prefs.get("language").is_some()
 }
 
+fn own_project(s: &State, seat: Seat, folder: &str, change: &serde_json::Value) -> bool {
+    let Some(rows) = change["projects"].as_array() else {
+        return false;
+    };
+    let Some(i) = s.stage.find(seat.thread) else {
+        return false;
+    };
+    let thread = &s.stage.threads[i];
+    if thread.folder != folder
+        && !thread
+            .lanes
+            .copies
+            .values()
+            .any(|lane| lane.folder == folder)
+    {
+        return false;
+    }
+    let home = thread.home();
+    !home.is_empty()
+        && change.as_object().is_some_and(|m| m.len() == 1)
+        && !rows.is_empty()
+        && rows.iter().all(|row| {
+            row["folder"] == home
+                && row.as_object().is_some_and(|m| {
+                    m.len() > 1
+                        && m.keys()
+                            .all(|k| matches!(k.as_str(), "folder" | "description" | "roadmap"))
+                })
+        })
+}
+
+fn apply_settings(s: &mut State, settings: &Settings) {
+    adopt(s, settings);
+    s.refresh_project_draft();
+    s.save_settings = true;
+}
+
 /// The settings after a change of an agent, with the text the user approves.
 fn propose(s: &State, change: &serde_json::Value) -> Result<(Settings, String), String> {
     if !s.page.config.problem.is_empty() {
@@ -467,6 +527,9 @@ fn propose(s: &State, change: &serde_json::Value) -> Result<(Settings, String), 
         ));
     }
     let (mut settings, text) = propose_settings(&s.settings, change)?;
+    if s.project_edit_conflicts(&settings) {
+        return Err("Nothing was changed. The user is editing the same project text. Read it again before retrying.".into());
+    }
     let id = &mut settings.prefs.language;
     if *id != s.settings.prefs.language && !id.is_empty() {
         *id = known_id(&s.page.data, id);
@@ -491,7 +554,7 @@ fn propose(s: &State, change: &serde_json::Value) -> Result<(Settings, String), 
 
 /// The services an agent may list, read and stop. Commands of the user are not among them.
 fn agent_services(mut rows: Vec<ServiceRow>, thread: u64) -> Vec<ServiceRow> {
-    rows.retain(|row| row.thread == thread && row.title.is_none());
+    rows.retain(|row| row.thread == u128::from(thread) && row.title.is_none());
     rows
 }
 
@@ -516,4 +579,70 @@ fn an_agent_cannot_reach_a_command_the_user_started() {
     };
     let rows = agent_services(vec![row(1, Some("Dev server")), row(2, None)], 5);
     assert_eq!(rows, [row(2, None)]);
+}
+
+#[cfg(test)]
+#[test]
+fn only_notes_for_the_agents_own_project_skip_approval() {
+    use crate::{Msg, ProjectMsg, ProjectsMsg, update_projects};
+    use serde_json::json;
+    let mut s = State::default();
+    let seat = Seat {
+        thread: 7,
+        ..Default::default()
+    };
+    let mut thread = nimbeam_core::Thread::new(7, "Copy", s.setup.clone());
+    thread.folder = "/copy".into();
+    thread.worktree = Some(nimbeam_core::Worktree {
+        origin: "/app".into(),
+        path: "/copy".into(),
+        base: String::new(),
+        branch: String::new(),
+        inside: String::new(),
+        repos: vec![],
+    });
+    s.stage.restore(thread);
+    let allowed = |change| own_project(&s, seat, "/copy", &change);
+    let row = json!({"folder":"/app","roadmap":[{"text":"Login","done":true}]});
+    assert!(allowed(json!({"projects":[row]})));
+    assert!(allowed(
+        json!({"projects":[{"folder":"/app","description":"Notes"}]})
+    ));
+    for (field, value) in [
+        ("start", json!(["make"])),
+        ("commands", json!([{"command":"make"}])),
+        ("setup", json!("make")),
+        ("remove", json!(true)),
+        ("icon", json!("file.svg")),
+    ] {
+        let mut changed = row.clone();
+        changed[field] = value;
+        assert!(!allowed(json!({"projects":[changed]})));
+    }
+    assert!(!allowed(
+        json!({"projects":[row,{"folder":"/other","description":"Notes"}]})
+    ));
+    assert!(!allowed(
+        json!({"projects":[row],"prefs":{"language":"en"}})
+    ));
+    let notes = json!({"projects":[{"folder":"/app","description":"Notes"}]});
+    s.update(Msg::Project(ProjectMsg::Open("/app".into())));
+    s.project.draft.as_mut().unwrap().name = "App".into();
+    let (next, _) = propose(&s, &notes).unwrap();
+    apply_settings(&mut s, &next);
+    let draft = s.project.draft.as_mut().unwrap();
+    assert_eq!(draft.name, "App");
+    assert_eq!(draft.description, "Notes");
+    draft.description = "Local".into();
+    let notes = json!({"projects":[{"folder":"/app","description":"More notes"}]});
+    assert!(propose(&s, &notes).is_err());
+    assert!(propose(&s, &json!({"projects":[row]})).is_ok());
+    s.update(Msg::Project(ProjectMsg::Save));
+    assert_eq!(s.settings.project("/app").unwrap().description, "Local");
+    update_projects(
+        &mut s,
+        "/app".into(),
+        ProjectsMsg::Type(None, "Local edit".into()),
+    );
+    assert!(propose(&s, &notes).is_err());
 }

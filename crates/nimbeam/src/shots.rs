@@ -1233,7 +1233,7 @@ fn motion_window(s: State, w: f32, h: f32) -> Harness<Nimbeam> {
     tab.cursor.row = 4;
     tab.cursor.col = 2;
     terminals.groups.insert(
-        s.current.unwrap(),
+        s.current.unwrap().into(),
         ConversationGroup {
             folder: s.setup.folder.clone().into(),
             tabs: vec![tab],

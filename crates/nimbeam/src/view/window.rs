@@ -27,17 +27,17 @@ pub fn window(s: &mut State, ui: &mut Ui<'_>, scene: &mut Scene) {
         for id in terminals
             .groups
             .keys()
-            .copied()
+            .filter_map(|&id| u64::try_from(id).ok())
             .filter(gone)
             .collect::<Vec<_>>()
         {
-            terminals.close_conversation(id);
+            terminals.close_conversation(id.into());
             s.terminals.remove(&id);
         }
         if let Some(id) = terminals.visible()
-            && (s.in_settings || Some(id) != s.current || !s.terminals.contains(&id))
+            && Some(id) != s.visible_console()
         {
-            if !s.in_settings && Some(id) == s.current && s.focus.is_none() {
+            if !s.in_settings && Some(id) == s.current.map(u128::from) && s.focus.is_none() {
                 s.focus(Focus::Composer)
             }
             terminals.hide();
@@ -316,7 +316,7 @@ fn window_button(ui: &mut Ui<'_>, look: &Look, icon: &str, label: &str, tone: To
 fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
     if s.in_settings {
         settings_head(ui, s, &scene.look);
-        sheet(ui, s, scene, |ui, s, scene| settings(ui, s, &scene.look));
+        sheet(ui, s, scene, settings);
         return;
     }
     if let Some(i) = s.remote() {
@@ -417,8 +417,8 @@ fn shell(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene, above: f32
     };
     let thread = &s.stage.threads[i];
     let id = thread.id;
-    if s.terminals.contains(&id) && !terminals.is_open(id) {
-        terminals.open(id, thread.folder.as_str().into())
+    if s.terminals.contains(&id) && !terminals.is_open(id.into()) {
+        terminals.open(id.into(), thread.folder.as_str().into())
     }
     terminals.take_focus |= s.focus == Some(Focus::Menu("terminal"));
     let reserve = if s.review.open {

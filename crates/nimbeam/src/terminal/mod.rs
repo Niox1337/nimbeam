@@ -59,6 +59,9 @@ enum Request {
     Service,
 }
 
+/// Thread ids occupy the low 64 bits and project consoles start above them.
+pub type Conversation = u128;
+
 pub(crate) struct ConversationGroup {
     pub folder: PathBuf,
     pub tabs: Vec<TermTab>,
@@ -76,7 +79,7 @@ impl ConversationGroup {
 }
 
 struct PendingSpawn {
-    conversation: u64,
+    conversation: Conversation,
     folder: PathBuf,
     /// The ended tab whose place the new one takes.
     replaces: Option<u16>,
@@ -84,7 +87,7 @@ struct PendingSpawn {
 }
 
 pub(crate) struct PendingPaste {
-    pub conversation: u64,
+    pub conversation: Conversation,
     pub tab_id: u16,
     pub text: String,
     pub lines: usize,
@@ -92,14 +95,16 @@ pub(crate) struct PendingPaste {
 
 // Holds open terminals indexed by conversation id with lazy helper startup.
 pub struct Terminals {
-    pub(crate) groups: BTreeMap<u64, ConversationGroup>,
-    visible: Option<u64>,
+    pub(crate) groups: BTreeMap<Conversation, ConversationGroup>,
+    visible: Option<Conversation>,
     client: Option<Client>,
     ready: bool,
     height: f32,
     pub(crate) error: Option<String>,
     /// Why a terminal could not start.
     pub(crate) failure: Option<String>,
+    /// The commands of the user that were started again in their tabs.
+    pub(crate) restarted: Vec<u32>,
     pub(crate) crashed: bool,
     theme: Option<Theme>,
     next_id: u16,
@@ -138,6 +143,7 @@ impl Terminals {
             height: DEFAULT_HEIGHT,
             error: None,
             failure: None,
+            restarted: Vec::new(),
             crashed: false,
             theme: None,
             next_id: 0,
@@ -202,16 +208,16 @@ impl Terminals {
         self.client.as_ref().map(Client::pid)
     }
 
-    pub fn visible(&self) -> Option<u64> {
+    pub fn visible(&self) -> Option<Conversation> {
         self.visible
     }
 
-    pub fn is_open(&self, conversation: u64) -> bool {
+    pub fn is_open(&self, conversation: Conversation) -> bool {
         self.visible == Some(conversation)
     }
 
     // Opens or shows the terminal panel for a conversation in the given folder.
-    pub fn open(&mut self, conversation: u64, folder: PathBuf) {
+    pub fn open(&mut self, conversation: Conversation, folder: PathBuf) {
         let prev = self.visible;
         if prev != Some(conversation) {
             self.send_blur_visible();
@@ -241,7 +247,7 @@ impl Terminals {
     }
 
     // Opens a new shell tab in the conversation's terminal panel.
-    pub fn new_tab(&mut self, conversation: u64, folder: PathBuf) {
+    pub fn new_tab(&mut self, conversation: Conversation, folder: PathBuf) {
         self.send_blur_visible();
         self.visible = Some(conversation);
         self.take_focus = true;
@@ -276,7 +282,7 @@ impl Terminals {
     }
 
     // Closes one tab of a conversation and stops the helper when no terminals remain.
-    pub fn close_tab(&mut self, conversation: u64, index: usize) {
+    pub fn close_tab(&mut self, conversation: Conversation, index: usize) {
         let (tab, empty) = {
             let Some(group) = self.groups.get_mut(&conversation) else {
                 return;
@@ -307,7 +313,7 @@ impl Terminals {
     }
 
     // Closes all tabs owned by a conversation and stops the helper if idle.
-    pub fn close_conversation(&mut self, conversation: u64) {
+    pub fn close_conversation(&mut self, conversation: Conversation) {
         self.want.retain(|w| w.conversation != conversation);
         if let Some(group) = self.groups.remove(&conversation) {
             for tab in group.tabs {
@@ -413,7 +419,7 @@ impl Terminals {
     }
 
     // Grants one frame credit after the visible tab is painted so output draws at most once per frame.
-    pub fn grant_credit(&mut self, conversation: u64) {
+    pub fn grant_credit(&mut self, conversation: Conversation) {
         let Some(client) = &self.client else { return };
         let Some(tab) = self
             .groups
@@ -499,7 +505,11 @@ impl Terminals {
                 Some(_) => None,
             };
             let by_agent = pending.service.as_ref().is_some_and(|s| s.title.is_none());
-            let far = nimbeam_core::terminal_command(&folder, run, name.as_deref(), by_agent);
+            let project = run.filter(|_| pending.conversation > u64::MAX.into());
+            let far = match project {
+                Some(lines) => nimbeam_core::project_terminal(&folder, lines),
+                None => nimbeam_core::terminal_command(&folder, run, name.as_deref(), by_agent),
+            };
             let place = if far.is_some() {
                 std::env::home_dir().unwrap_or_default()
             } else {
@@ -517,6 +527,11 @@ impl Terminals {
                 (None, Some(_)) if nimbeam_core::network_folder(&pending.folder) => {
                     service_shell("echo Commands cannot run in a network folder.& exit 1")
                 }
+                (None, Some(lines)) if project.is_some() => service_shell(&if cfg!(windows) {
+                    nimbeam_core::project_cmd(lines)
+                } else {
+                    nimbeam_core::project_script(lines)
+                }),
                 (None, Some(run)) => service_shell(run),
                 _ => Default::default(),
             };

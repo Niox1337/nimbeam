@@ -265,6 +265,7 @@ pub(crate) fn row_id(name: &str, row: &Value) -> String {
     }
     match name {
         "projects" => return text_at(row, "folder").into(),
+        "roadmap" => return text_at(row, "text").into(),
         "templates" | "servers" | "workflows" => return text_at(row, "name").into(),
         _ => {}
     }
@@ -290,12 +291,72 @@ fn keep_row_fields(name: &str, rows: &mut [Value], raw: &Value) {
         };
         if let (Some(fields), Some(before)) = (row.as_object_mut(), prior.as_object()) {
             for (k, v) in before {
-                if !fields.contains_key(k) {
+                if !(fields.contains_key(k) || name == "projects" && k == "hidden") {
                     fields.insert(k.clone(), v.clone());
                 }
             }
         }
     }
+}
+
+fn merge_project_rows(name: &str, base: &Value, local: &Value, disk: &Value) -> Value {
+    let (Some(base), Some(local), Some(disk)) =
+        (base.as_array(), local.as_array(), disk.as_array())
+    else {
+        return local.clone();
+    };
+    let id = |row: &Value| row_id(name, row);
+    let same_order = base.iter().map(id).eq(local.iter().map(id));
+    let before: HashMap<_, _> = base.iter().map(|r| (id(r), r)).collect();
+    let mut remote: HashMap<_, _> = disk
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (id(r), (i, r)))
+        .collect();
+    let mut out = Vec::new();
+    let empty = if name == "projects" {
+        json!(Project::default())
+    } else {
+        json!(RoadmapRow::default())
+    };
+    for mut row in local.iter().cloned() {
+        let key = id(&row);
+        let previous = before.get(&key).copied();
+        let Some((i, current)) = remote.remove(&key) else {
+            if previous != Some(&row) {
+                out.push((usize::MAX, row));
+            }
+            continue;
+        };
+        let prior = previous.unwrap_or(&empty);
+        if let Some(fields) = row.as_object_mut() {
+            if name == "projects" && fields.get("hidden") == prior.get("hidden") {
+                fields.remove("hidden");
+                if current["hidden"] == true {
+                    fields.insert("hidden".into(), true.into());
+                }
+            }
+            for (field, value) in fields {
+                if *value == prior[field] {
+                    value.clone_from(&current[field]);
+                } else if field == "roadmap" && current[field] != prior[field] {
+                    *value = merge_project_rows(field, &prior[field], value, &current[field]);
+                }
+            }
+        }
+        out.push((i, row));
+    }
+    for (i, row) in disk.iter().enumerate() {
+        let key = id(row);
+        if remote.contains_key(&key) && !before.contains_key(&key) {
+            out.push((i, row.clone()));
+        }
+    }
+    if same_order {
+        out.sort_by_key(|(i, _)| *i);
+    }
+    let out = out.into_iter().map(|(_, row)| row).collect();
+    Value::Array(out)
 }
 
 /// Only controls changed since the last displayed snapshot override the editor's values.
@@ -331,7 +392,11 @@ pub(crate) fn merge_config(
                 );
             }
             let kept = !changed && raw.get(name).is_some();
-            let chosen = if changed {
+            let merged;
+            let chosen = if name == "projects" && changed && remote != before && remote != value {
+                merged = merge_project_rows(name, before, value, remote);
+                &merged
+            } else if changed {
                 value
             } else if kept {
                 previous

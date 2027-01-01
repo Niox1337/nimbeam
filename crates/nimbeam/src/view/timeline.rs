@@ -481,15 +481,7 @@ fn folder_row(
             on(s, r, || Msg::Timeline(TimelineMsg::Fold(path.to_owned())));
             let show = prev_show || r.focused();
             main_r = Some(r);
-            let icon = if nimbeam_core::is_remote(path) {
-                "server"
-            } else if folded {
-                "folder"
-            } else {
-                "folder.open"
-            };
-            let mark = ui.row().size(16, 16).center();
-            mark.children(|ui| symbol(ui, look, icon, 14., SOFT));
+            super::projects::project_icon(ui, s, look, path, !folded, false);
             caption(ui, look, &name, 13., Face::Medium, SOFT).w_fill();
             if show {
                 hint_at(
@@ -500,9 +492,11 @@ fn folder_row(
                     Side::Right,
                     Align::Center,
                 );
-                let b = icon_button(ui, look, "gearshape", &t!("Settings of {name}", name));
-                btn_focused = b.focused();
-                on(s, b, || Msg::Project(ProjectMsg::Open(path.to_owned())));
+                if !s.settings.project_hidden(path) {
+                    let b = icon_button(ui, look, "gearshape", &t!("Settings of {name}", name));
+                    btn_focused = b.focused();
+                    on(s, b, || Msg::Project(ProjectMsg::Open(path.to_owned())));
+                }
                 let b = icon_button(ui, look, "plus", &t!("New thread in {name}", name));
                 btn_focused |= b.focused();
                 on(s, b, || Msg::Timeline(TimelineMsg::Start(path.to_owned())));

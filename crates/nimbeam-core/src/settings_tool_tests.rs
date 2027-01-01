@@ -125,7 +125,7 @@ fn an_agent_on_a_host_reads_and_changes_settings_without_this_computer() {
     let start = json!({
         "agents": ["claude"],
         "prefs": {"theme": "dark", "folder": "/Users/me/notes", "proxy": "http://127.0.0.1:7"},
-        "projects": [{"folder": "/Users/me/secret"}, {"folder": far, "name": "App"}],
+        "projects": [{"folder": "/Users/me/secret"}, {"folder": far, "name": "App", "icon": "/Users/me/app.svg"}],
         "custom_agents": [{"id": 7, "name": "Mine", "command": "/Users/me/agent", "icon": "/Users/me/i.png"}],
         "servers": [{"name": "db", "command": "/Users/me/db"}],
         "pictures": {"background": "/Users/me/p.png"},
@@ -156,7 +156,34 @@ fn an_agent_on_a_host_reads_and_changes_settings_without_this_computer() {
         json!({"prefs": {"proxy": "off"}}),
         json!({"pictures": {"welcome": "/a.png"}}),
         json!({"projects": [{"folder": "~/app"}]}),
+        json!({"projects": [{"folder": "/srv/app", "icon":"a.svg"}]}),
     ] {
         assert!(change_from(&far, change).is_err())
     }
+}
+
+#[test]
+fn roadmap_patches_keep_rows_added_between_changes() {
+    let patch = |s: &Settings, rows| {
+        propose_settings(s, &json!({"projects":[{"folder":"/app", "roadmap":rows}]}))
+            .unwrap()
+            .0
+    };
+    let mut s = patch(
+        &settings(),
+        json!([{"text":"Login"},{"text":"Export","remove":true}]),
+    );
+    assert_eq!(s.projects[0].roadmap.len(), 1);
+    let user = RoadmapRow {
+        text: "Search".into(),
+        done: false,
+    };
+    s.projects[0].roadmap.push(user.clone());
+    let s = patch(&s, json!([{"text":"Login","done":true},{"text":"Export"}]));
+    let rows = &s.projects[0].roadmap;
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].done);
+    assert_eq!(rows[1], user);
+    let s = patch(&s, json!([{"text":"Login","remove":true}]));
+    assert_eq!(s.projects[0].roadmap, rows[1..]);
 }

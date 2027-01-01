@@ -16,6 +16,7 @@ pub enum Section {
     Threads,
     Usage,
     Prompts,
+    Projects,
     Workflows,
     Routines,
     Servers,
@@ -26,10 +27,11 @@ pub enum Section {
     Archive,
     About,
 }
-pub const SECTIONS: [Section; 15] = [
+pub const SECTIONS: [Section; 16] = [
     Section::General,
     Section::Appearance,
     Section::Shortcuts,
+    Section::Projects,
     Section::Workflows,
     Section::Routines,
     Section::Usage,
@@ -54,6 +56,7 @@ impl Section {
     }
     pub fn icon(self) -> &'static str {
         match self {
+            Self::Projects => "folder",
             Self::Workflows => "arrow.triangle.branch",
             Self::Routines => "clock",
             Self::Usage => "gauge",
@@ -68,6 +71,7 @@ impl Section {
             Self::Threads => mark!("Threads"),
             Self::Usage => mark!("Usage"),
             Self::Prompts => mark!("Prompts"),
+            Self::Projects => mark!("Projects"),
             Self::Workflows => mark!("Workflows"),
             Self::Routines => mark!("Routines"),
             Self::Servers => mark!("MCP servers"),
@@ -181,7 +185,7 @@ impl Section {
                 "Restore last good",
                 "Open in editor",
             ],
-            Self::Workflows | Self::Usage | Self::Routines => &[],
+            Self::Projects | Self::Workflows | Self::Usage | Self::Routines => &[],
         }
     }
     pub fn scroll_name(self) -> &'static str {
@@ -385,6 +389,7 @@ impl State {
         self.pictures.edit = None;
         self.pictures.choose = false;
         self.page.menu = None;
+        self.project.page.menu = None;
         if self.page.confirm.take().is_some() && !self.in_settings {
             self.focus(Focus::Composer)
         }

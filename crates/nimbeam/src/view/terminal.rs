@@ -6,6 +6,7 @@ mod grid;
 mod input;
 mod powerline;
 
+use crate::terminal::Conversation;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -171,7 +172,7 @@ pub fn panel(
     ui: &mut Ui<'_>,
     look: &Look,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     above: f32,
     review: Option<f32>,
 ) -> TerminalAction {
@@ -349,7 +350,12 @@ pub fn panel(
     action
 }
 
-fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversation: u64) {
+fn draw_header(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    terminals: &mut Terminals,
+    conversation: Conversation,
+) {
     let Some(group) = terminals.group(conversation) else {
         return;
     };
@@ -484,7 +490,7 @@ fn draw_header(ui: &mut Ui<'_>, look: &Look, terminals: &mut Terminals, conversa
     }
 }
 
-fn copy_output(ui: &mut Ui<'_>, terminals: &mut Terminals, conversation: u64) {
+fn copy_output(ui: &mut Ui<'_>, terminals: &mut Terminals, conversation: Conversation) {
     let Some(tab) = terminals.active_tab_mut(conversation) else {
         return;
     };
@@ -505,7 +511,7 @@ fn draw_find_bar(
     ui: &mut Ui<'_>,
     look: &Look,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     area: Rect,
 ) {
     if area.w <= 0.0 {
@@ -658,7 +664,7 @@ fn grid_line(font: Font, metrics: Metrics) -> f32 {
 pub fn paint(
     terminals: &mut Terminals,
     look: &Look,
-    conversation: u64,
+    conversation: Conversation,
     frame: &mut Frame<'_>,
     rect: Rect,
 ) {
@@ -684,6 +690,11 @@ pub fn paint(
         line_height,
     };
 
+    // The area on screen can be newer than the one the last frame measured.
+    let (size, slack) = grid_size(rect, cell, line_height, frame.scale());
+    if let Some(tab) = terminals.active_tab_mut(conversation) {
+        tab.set_view_size(usize::from(size.rows), slack)
+    }
     let Some(tab) = terminals.active_tab(conversation) else {
         return;
     };

@@ -227,6 +227,52 @@ fn powershell_text(text: &str) -> String {
     out
 }
 
+/// Both fish and POSIX shells accept single quotes with backslashes escaped outside them.
+pub fn project_script(lines: &str) -> String {
+    let mut script = String::new();
+    let mut background = false;
+    for line in lines.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        let text = shell_text(line);
+        script += &format!("printf '%s\\n' {text}\neval {text} || exit 1\n");
+        background |= line.ends_with('&') && !line.ends_with("&&");
+    }
+    if background {
+        script += "wait\n"
+    }
+    script
+}
+
+/// The same lines for cmd. The brackets keep `if`, `||` and the value of `set` within their line.
+pub fn project_cmd(lines: &str) -> String {
+    let mut commands = Vec::new();
+    for line in lines.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        let mut echo = String::from("echo(");
+        for ch in line.chars() {
+            if "^&|<>()\"".contains(ch) {
+                echo.push('^')
+            }
+            echo.push(ch)
+        }
+        commands.push(echo);
+        let run = line.strip_suffix('&').unwrap_or(line).trim_end();
+        commands.push(format!("({run})"))
+    }
+    commands.join("&&")
+}
+
+fn shell_text(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for ch in text.chars() {
+        match ch {
+            '\'' => quoted.push_str(r"'\''"),
+            '\\' => quoted.push_str(r"'\\'"),
+            _ => quoted.push(ch),
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
 /// The program for a terminal in a folder of a host, with a shell or with one command line. The
 /// host notes the process of a shell with a name. What an agent starts does not learn from where the
 /// host is reached.
@@ -235,6 +281,20 @@ pub fn terminal_command(
     run: Option<&str>,
     name: Option<&str>,
     by_agent: bool,
+) -> Option<(String, Vec<String>)> {
+    terminal_with(folder, run, name, by_agent, false)
+}
+
+pub fn project_terminal(folder: &str, lines: &str) -> Option<(String, Vec<String>)> {
+    terminal_with(folder, Some(lines), None, false, true)
+}
+
+fn terminal_with(
+    folder: &str,
+    run: Option<&str>,
+    name: Option<&str>,
+    by_agent: bool,
+    project: bool,
 ) -> Option<(String, Vec<String>)> {
     let at = winc_backend::locate(Path::new(folder))?;
     let host = known(&at.target).filter(|host| !host.program.is_empty());
@@ -247,6 +307,9 @@ pub fn terminal_command(
     let unix = || {
         let path = quoted(&String::from_utf8_lossy(&at.path));
         let shell = match (run, named) {
+            (Some(run), _) if project => {
+                format!("$SHELL -ilc {}", shell_text(&project_script(run)))
+            }
             (Some(run), _) => format!("$SHELL -ilc {}", quoted(run)),
             (None, None) => "$SHELL -l".into(),
             (None, Some((name, host))) => {
@@ -284,6 +347,10 @@ pub fn terminal_command(
     let command = match windows_path(&at) {
         Some(path) => {
             let (option, script) = match run {
+                Some(run) if project => {
+                    let run = project_cmd(run);
+                    ("-NoProfile", run_on_windows(&path, &run, by_agent))
+                }
                 Some(run) => ("-NoProfile", run_on_windows(&path, run, by_agent)),
                 None => {
                     let mut script =
@@ -319,6 +386,37 @@ pub fn terminal_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_lines_stop_on_failure_and_keep_the_same_shell() {
+        #[cfg(unix)]
+        {
+            let script = project_script("false\necho unexpected");
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert_eq!(output.stdout, b"false\n");
+        }
+        let unix = project_script("cd web\nserve &\ncheck");
+        assert_eq!(
+            unix,
+            "printf '%s\\n' 'cd web'\neval 'cd web' || exit 1\nprintf '%s\\n' 'serve &'\neval 'serve &' || exit 1\nprintf '%s\\n' 'check'\neval 'check' || exit 1\nwait\n"
+        );
+        assert_eq!(shell_text(r"a'b\c"), r"'a'\''b'\\'c'");
+        let folder = wsl_folder(r"\\wsl$\Debian\srv\app").unwrap();
+        let (program, args) = project_terminal(&folder, "cd web\nserve &\ncheck").unwrap();
+        assert_eq!(program, "wsl.exe");
+        assert_eq!(
+            args[6],
+            format!("cd '/srv/app' && exec $SHELL -ilc {}", shell_text(&unix))
+        );
+        assert_eq!(
+            project_cmd("if a (b)\nserve &\ncheck || c"),
+            "echo(if a ^(b^)&&(if a (b))&&echo(serve ^&&&(serve)&&echo(check ^|^| c&&(check || c)"
+        );
+    }
 
     #[test]
     fn a_folder_keeps_its_host_and_path() {

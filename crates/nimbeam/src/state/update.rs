@@ -455,7 +455,7 @@ impl State {
             Mode(a) => update_mode(self, a),
             Folder => {
                 self.choose_folder = true;
-                self.composer.drafts.dirty = true
+                self.composer.drafts.dirty |= !self.projects_open()
             }
             OpenPart(ix) => {
                 self.open_part = (self.open_part != Some(ix)).then_some(ix);

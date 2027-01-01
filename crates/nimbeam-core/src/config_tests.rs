@@ -188,6 +188,43 @@ fn projects_keep_their_settings_and_unknown_fields_when_another_setting_changes(
     assert!(text.contains(r#""icon": "x""#) && text.contains(r#""agent": "codex""#));
     assert!(text.contains("https://example.com/mcp") && !text.contains("/work/b"));
     assert_eq!(c.settings, local);
+
+    let base = local.clone();
+    local.projects[0].description = "Typed".into();
+    local.projects[0].roadmap.push(RoadmapRow {
+        text: "Test".into(),
+        done: false,
+    });
+    fs::write(
+        &c.path,
+        r#"{"projects":[{"folder":"/work/a","description":"Edited","instructions":"Keep","roadmap":[{"text":"Build","done":true}]},{"folder":"/work/c"}]}"#,
+    )?;
+    c.sync(&base, &local, ConfigAction::Save);
+    let project = c.settings.project("/work/a").unwrap();
+    assert_eq!(project.description, "Typed");
+    assert_eq!(project.instructions, "Keep");
+    assert_eq!(project.roadmap[0].text, "Test");
+    assert!(project.roadmap[1].done);
+    assert!(c.settings.project("/work/c").is_some());
+
+    fs::write(
+        &c.path,
+        r#"{"prefs":{"mode":"bypass"},"projects":[{"folder":"/work","mode":"Bypass"}]}"#,
+    )?;
+    c.sync(&local, &local, ConfigAction::Read);
+    assert!(c.notice.is_empty());
+    let base = c.settings.clone();
+    assert_eq!(base.prefs.mode, Mode::Ask);
+    assert_eq!(base.projects[0].mode, Some(Mode::Ask));
+    let mut local = base.clone();
+    local.prefs.allow_bypass = true;
+    c.sync(&base, &local, ConfigAction::Save);
+    assert_eq!(c.settings, local);
+    let base = local.clone();
+    local.prefs.mode = Mode::Bypass;
+    local.projects[0].mode = Some(Mode::Bypass);
+    c.sync(&base, &local, ConfigAction::Save);
+    assert_eq!(c.settings, local);
     Ok(())
 }
 

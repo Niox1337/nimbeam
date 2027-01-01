@@ -208,6 +208,7 @@ pub fn send_prompt(s: &mut State) {
     } else {
         let stamp = if s.current.is_none() {
             let Some(id) = s.next_thread_id() else { return };
+            s.restore_project(&s.setup.folder.clone());
             id
         } else {
             s.now_ms

@@ -5,7 +5,7 @@ use crate::*;
 use serde_json::Value;
 
 /// The fields that only concern the computer of the user.
-const OWN: [(&str, &[&str]); 3] = [
+const OWN: [(&str, &[&str]); 4] = [
     (
         "prefs",
         &[
@@ -30,6 +30,7 @@ const OWN: [(&str, &[&str]); 3] = [
         &["agents", "background", "background_dark", "welcome"],
     ),
     ("custom_agents", &["icon"]),
+    ("projects", &["icon"]),
 ];
 
 fn is_own(topic: &str, field: &str) -> bool {

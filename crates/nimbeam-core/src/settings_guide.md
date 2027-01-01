@@ -60,6 +60,10 @@ prefs.language chooses a language.
 Settings of a folder:
 folder: absolute path
 name: name in the Timeline
+icon: local picture path
+description: project notes
+roadmap: rows matched by text, done is true or false
+start: command lines run in order on success
 instructions: what agents are told here
 commands: name and command for the play button
 setup: command line for each new copy of the repository, NIMBEAM_ORIGIN is the original folder

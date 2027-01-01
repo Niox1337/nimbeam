@@ -371,7 +371,8 @@ fn orchestra_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
 
 /// The services agents started in the open conversation, as a count that opens their list.
 fn services(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let mine = |row: &&ServiceRow| Some(row.thread) == s.current && row.title.is_none();
+    let mine =
+        |row: &&ServiceRow| Some(row.thread) == s.current.map(u128::from) && row.title.is_none();
     if !s.services.iter().any(|row| mine(&row)) {
         return;
     }

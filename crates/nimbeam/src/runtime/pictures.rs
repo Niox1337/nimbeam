@@ -59,7 +59,10 @@ fn picture_extensions(use_for: PictureUse) -> Vec<&'static str> {
     known
 }
 fn is_icon(use_for: PictureUse) -> bool {
-    matches!(use_for, PictureUse::Agent(_) | PictureUse::Icon)
+    matches!(
+        use_for,
+        PictureUse::Agent(_) | PictureUse::Icon | PictureUse::Project(_) | PictureUse::ProjectDraft
+    )
 }
 fn copy_picture(data: &str, path: &str, bytes: &[u8], use_for: PictureUse) -> Option<String> {
     if data.is_empty() {
@@ -318,6 +321,21 @@ pub fn wanted_pictures(s: &State, scale: f32) -> Vec<PictureSpec> {
             }
         }
     }
+    for project in s.settings.visible_projects() {
+        if !project.icon.is_empty() {
+            out.push(icon_spec(
+                s,
+                PictureUse::project(&project.folder),
+                &project.icon,
+                1,
+            ))
+        }
+    }
+    if let Some(draft) = &s.project.draft
+        && !draft.icon.is_empty()
+    {
+        out.push(icon_spec(s, PictureUse::ProjectDraft, &draft.icon, 1))
+    }
     for custom in &s.settings.custom_agents {
         if !custom.icon.is_empty() {
             let use_for = PictureUse::Agent(custom.agent());
@@ -342,6 +360,10 @@ pub fn finish_picture(s: &mut State, work: PictureWork, scale: f32) {
         let path = match use_for {
             PictureUse::Background(true) => &mut p.background_dark,
             PictureUse::Background(false) => &mut p.background,
+            PictureUse::ProjectDraft => match &mut s.project.draft {
+                Some(draft) => &mut draft.icon,
+                None => return,
+            },
             _ => match &mut s.custom.edit {
                 Some(edit) => &mut edit.icon,
                 None => return,
@@ -351,7 +373,7 @@ pub fn finish_picture(s: &mut State, work: PictureWork, scale: f32) {
             return;
         }
         path.clone_from(&work.spec.path);
-        s.save_settings |= use_for != PictureUse::Icon
+        s.save_settings |= !is_icon(use_for)
     }
     if !wanted_pictures(s, scale).contains(&work.spec) {
         return;
@@ -405,9 +427,10 @@ pub fn picture_work(s: &mut State, job: &mut PictureJob, ui: &mut Ui<'_>, notify
         s.pictures.busy = false
     }
     if std::mem::take(&mut s.pictures.choose)
-        && let Some(spec) = match (&s.custom.edit, s.pictures.edit) {
-            (Some(edit), _) => Some(icon_spec(s, PictureUse::Icon, &edit.icon, 1)),
-            (_, Some(dark)) => Some(background_spec(&s.settings.pictures, dark, size, scale)),
+        && let Some(spec) = match (&s.custom.edit, &s.project.draft, s.pictures.edit) {
+            (Some(edit), _, _) => Some(icon_spec(s, PictureUse::Icon, &edit.icon, 1)),
+            (_, Some(p), _) => Some(icon_spec(s, PictureUse::ProjectDraft, &p.icon, 1)),
+            (_, _, Some(dark)) => Some(background_spec(&s.settings.pictures, dark, size, scale)),
             _ => None,
         }
     {

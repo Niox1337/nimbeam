@@ -1,5 +1,6 @@
 //! Keyboard, IME, pointer, wheel, selection, mouse reporting, and link handling for the terminal.
 
+use crate::terminal::Conversation;
 use cpui::{CursorIcon, Key, KeyCode, Response, Shortcut, Ui};
 use winc_pty::input::{self, Button, Key as TermKey, Mods as TermMods, MouseAction};
 use winc_pty::protocol::Modes;
@@ -34,7 +35,7 @@ pub(super) const TERMINAL_KEYS: &[Key] = &[
 pub(super) fn handle_grid_input(
     ui: &mut Ui<'_>,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     resp: &Response,
     geom: &GridGeometry,
     action: &mut TerminalAction,
@@ -84,7 +85,7 @@ pub(super) fn handle_grid_input(
 fn handle_keyboard(
     ui: &mut Ui<'_>,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     ime_text: &str,
     pasted: bool,
 ) {
@@ -392,7 +393,7 @@ enum DragMode {
 fn handle_pointer(
     ui: &mut Ui<'_>,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     resp: &Response,
     geom: &GridGeometry,
     action: &mut TerminalAction,
@@ -473,6 +474,10 @@ fn handle_pointer(
     }
 
     let mut drag = ui.local(("term_drag", conversation), DragState::default);
+    let on_scrollbar = pointer.is_some_and(|(x, _)| x >= geom.area.right() - super::PAD_X)
+        && terminals
+            .active_tab(conversation)
+            .is_some_and(|tab| tab.scroll_position().0 > 0.);
 
     if resp.hovered() && pressed {
         ui.focus(resp);
@@ -497,7 +502,7 @@ fn handle_pointer(
                     shift,
                 );
                 drag.mode = DragMode::Mouse(Button::Left);
-            } else {
+            } else if !on_scrollbar {
                 start_selection(
                     terminals,
                     conversation,
@@ -549,6 +554,7 @@ fn handle_pointer(
     } else if resp.clicked()
         && resp.clicks() >= 2
         && !reports_mouse
+        && !on_scrollbar
         && let Some((x, y)) = pointer
     {
         let unit = if resp.clicks() == 2 {
@@ -663,7 +669,7 @@ fn handle_pointer(
 fn scroll_selection(
     ui: &mut Ui<'_>,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     geom: &GridGeometry,
     y: f32,
 ) {
@@ -686,7 +692,7 @@ fn scroll_selection(
 
 fn start_selection(
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     geom: &GridGeometry,
     (x, y): (f32, f32),
     shift: bool,
@@ -722,7 +728,7 @@ fn start_selection(
 
 fn report_mouse(
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     geom: &GridGeometry,
     button: Button,
     action: MouseAction,
@@ -750,7 +756,7 @@ fn report_mouse(
 fn handle_wheel(
     ui: &Ui<'_>,
     terminals: &mut Terminals,
-    conversation: u64,
+    conversation: Conversation,
     geom: &GridGeometry,
     dy: f32,
     reports: bool,
@@ -825,7 +831,7 @@ fn handle_wheel(
     }
 }
 
-fn scroll_lines(terminals: &mut Terminals, conversation: u64, lines: isize) {
+fn scroll_lines(terminals: &mut Terminals, conversation: Conversation, lines: isize) {
     if let Some(tab) = terminals.active_tab_mut(conversation) {
         tab.scroll = tab.scroll.saturating_add_signed(lines);
         tab.scroll_frac = 0.0;
