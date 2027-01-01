@@ -772,8 +772,14 @@ fn handle_wheel(
         terminals.bump();
         return;
     }
+    // A program that follows the mouse gets one report a notch and chooses the distance.
+    let notch = if reports && ui.input().scroll_notches {
+        3.
+    } else {
+        1.
+    };
     let lines = if let Some(tab) = terminals.active_tab_mut(conversation) {
-        tab.scroll_rest += dy / lh;
+        tab.scroll_rest += dy / lh / notch;
         let whole = tab.scroll_rest.trunc();
         tab.scroll_rest -= whole;
         whole as isize

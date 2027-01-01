@@ -48,6 +48,8 @@ impl Nimbeam {
     }
     fn begin(&mut self, waker: cpui::Waker) {
         if let Some((dir, file)) = self.start.take() {
+            #[cfg(any(windows, target_os = "macos"))]
+            runtime::scroll_further();
             let notify: Notify = Arc::new(move || waker.wake());
             self.door = Door::open(&nimbeam_core::own_doors(), notify.clone()).ok();
             let mut terminals = terminal::Terminals::new(notify.clone());

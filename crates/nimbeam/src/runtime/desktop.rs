@@ -22,6 +22,16 @@ pub fn clicked_notices() -> Vec<u64> {
         .unwrap_or_default()
 }
 
+/// Lets a mouse wheel scroll three lines of text a notch, and more with Option or Alt held.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn scroll_further() {
+    unsafe extern "C" {
+        fn nimbeam_wheel();
+    }
+    // SAFETY: The main thread calls this once, before its window gets events.
+    unsafe { nimbeam_wheel() }
+}
+
 #[cfg(target_os = "macos")]
 mod system {
     use super::*;

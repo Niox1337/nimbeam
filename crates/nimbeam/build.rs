@@ -43,6 +43,7 @@ fn main() {
                     "native/notify_mac.m",
                     "native/pictures_mac.m",
                     "native/speech_mac.m",
+                    "native/wheel_mac.m",
                 ])
                 .compile("desktop_mac");
             for framework in [
@@ -79,6 +80,7 @@ fn main() {
                 "native/open_win.c",
                 "native/config_win.c",
                 "native/frames_win.c",
+                "native/wheel_win.c",
             ]);
             let resource = std::env::var("OUT_DIR").unwrap() + "/icon.res";
             let icon = std::fs::read("assets/Nimbeam.ico").unwrap();
