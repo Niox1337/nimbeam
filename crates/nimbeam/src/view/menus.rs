@@ -89,7 +89,10 @@ fn mode_note(mode: Mode, agent: Agent) -> &'static str {
         (Mode::Auto, Claude) => t!("Claude reviews tool calls automatically."),
         (Mode::Auto, Copilot) => t!("Requests assisted approval."),
         (Mode::Auto, Kimi) => t!("Requests selective approval (yolo)."),
-        (Mode::Auto, _) => t!("Requests the agent’s auto mode."),
+        (Mode::Auto, Antigravity | WorkBuddy | Qwen | Qoder | TRAE | MiniMax) => {
+            t!("Requests the agent’s auto mode.")
+        }
+        (Mode::Auto, _) => t!("Allows reading and edits in the project, asks for the rest."),
         (Mode::Bypass, Codex) => t!("Full access without sandbox or approval."),
         (Mode::Bypass, Claude) => t!("Asks Claude to skip permission checks."),
         (Mode::Bypass, Pi) => t!("Runs every tool without asking."),
@@ -113,10 +116,10 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if let Some(report) = s.current.and_then(|id| s.stage.reported.get(&id))
         && report.member == s.setup.lead()
     {
-        name = if report.mode == Some(Mode::Ask) && agent.auto_edit() {
-            mode_name(Mode::Ask, agent)
-        } else {
-            &report.name
+        name = match report.mode {
+            Some(Mode::Ask) if agent.auto_edit() => mode_name(Mode::Ask, agent),
+            Some(Mode::Auto) => mode_name(Mode::Auto, agent),
+            _ => &report.name,
         };
         (icon, tone) = report
             .mode

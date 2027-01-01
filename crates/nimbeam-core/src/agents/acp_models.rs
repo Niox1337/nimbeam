@@ -7,6 +7,8 @@ pub struct AcpOptions {
     pub(crate) waiting: String,
     pub(crate) reported: String,
     pub(crate) mode: AcpSelect,
+    /// The agent has no Auto mode of its own, so Nimbeam answers harmless requests.
+    pub(crate) judged: bool,
     pub(crate) model: AcpSelect,
     pub(crate) effort: AcpSelect,
     /// What the program says about itself when a session starts, as a message of its own.
@@ -19,6 +21,7 @@ impl Default for AcpOptions {
             waiting: "2".into(),
             reported: Default::default(),
             mode: Default::default(),
+            judged: false,
             model: Default::default(),
             effort: Default::default(),
             notice: Default::default(),
@@ -96,7 +99,6 @@ pub(crate) fn acp_options(result: &Value, job: &mut Job) -> Models {
     job.acp.effort = effort;
     Models {
         agent,
-        automatic: offers_auto(&job.acp.mode, agent),
         names: job.acp.model.items.clone(),
         efforts: job.acp.effort.items.clone(),
         ..Models::default()

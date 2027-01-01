@@ -14,6 +14,8 @@ pub struct Ask {
     pub input: String,
     /// Rules that allow the same call from now on, or empty when the agent offers none.
     pub rules: String,
+    /// What the call wants to do, where the Auto mode of Nimbeam may answer it.
+    pub wish: Option<Wish>,
     /// What `rules` would allow, for the user to read.
     pub scope: String,
     pub confirmation: String,

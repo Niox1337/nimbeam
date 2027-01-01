@@ -114,10 +114,11 @@ pub(crate) fn acp_mode(job: &mut Job) -> Option<Event> {
     } else {
         acp_auto(agent)
     };
-    if job.mode == Mode::Auto && !offers_auto(select, agent) {
-        job.mode = Mode::Ask
-    }
-    if matches!(job.mode, Mode::Bypass | Mode::Auto) && offers_mode(select, special) {
+    job.acp.judged = job.mode == Mode::Auto && !offers_auto(select, agent);
+    if matches!(job.mode, Mode::Bypass | Mode::Auto)
+        && !job.acp.judged
+        && offers_mode(select, special)
+    {
         return (select.current != special).then(|| acp_select(job, special));
     }
     let profile = agent.profile();
@@ -246,7 +247,11 @@ pub(crate) fn acp_current(update: &Value, job: &mut Job, out: &mut Vec<Event>) {
     let mode = if profile.read_modes.contains(&id) && (!edit || job.mode == Mode::ReadOnly) {
         Some(Mode::ReadOnly)
     } else if edit {
-        Some(Mode::Ask)
+        Some(if job.acp.judged {
+            Mode::Auto
+        } else {
+            Mode::Ask
+        })
     } else if id == acp_auto(agent) {
         Some(Mode::Auto)
     } else if id == acp_bypass(agent, select) {

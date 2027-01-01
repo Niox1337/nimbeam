@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub struct Stage {
     pub allow_bypass: bool,
-    pub automatic: Vec<Agent>,
     pub reported: HashMap<u64, ReportedMode>,
     pub plans: HashMap<u64, Prompt>,
     pub plan_results: Vec<(u64, Prompt, String)>,
@@ -293,7 +292,6 @@ impl Stage {
         let compact = self.usage.compacting.contains(&seat);
         match event {
             Event::Models(list) => {
-                self.note_modes(&list);
                 self.offers.push(list);
                 return;
             }
@@ -756,7 +754,7 @@ pub(super) fn queue(g: &mut Stage, i: usize, request: &str) {
         mode: if finale || t.orchestra {
             Mode::ReadOnly
         } else {
-            g.effective_mode(t.mode, agent)
+            t.mode.allowed(g.allow_bypass)
         },
         ..Default::default()
     });

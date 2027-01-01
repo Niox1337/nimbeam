@@ -27,10 +27,7 @@ fn agent(s: &State, m: Member) -> Agent {
             .iter()
             .any(|c| c.agent == m.agent && c.model == item.id)
     });
-    let mut modes = vec![Permission::ReadOnly, Permission::Ask];
-    if s.stage.has_auto(m.agent) {
-        modes.push(Permission::Auto)
-    }
+    let modes = vec![Permission::ReadOnly, Permission::Ask, Permission::Auto];
     Agent {
         id: m.key().to_string(),
         name: s.settings.label(m).into(),
@@ -102,7 +99,7 @@ pub(super) fn setup(s: &State, t: &Thread) -> Setup {
         agent: t.lead().key().to_string(),
         model: t.model.clone(),
         effort: t.effort.clone(),
-        mode: permission(s.stage.effective_mode(t.mode, t.conductor)),
+        mode: permission(t.mode.allowed(s.stage.allow_bypass)),
         orchestra: t.orchestra,
         workflow: s.phones.workflows.get(&t.id).cloned().unwrap_or_default(),
     }
@@ -139,7 +136,7 @@ fn defaults(s: &State, folder: &str, usual: Option<Member>, agents: &[Agent]) ->
         return setup;
     };
     setup.agent = m.key().to_string();
-    setup.mode = permission(s.stage.effective_mode(mode, m.agent));
+    setup.mode = permission(mode);
     let choice = s.stage.default_choice(m.agent);
     if let Some(a) = agents.iter().find(|a| a.id == setup.agent) {
         if a.models.iter().any(|model| model.id == choice.model) {

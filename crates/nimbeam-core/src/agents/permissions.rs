@@ -187,11 +187,40 @@ pub(crate) fn acp_asked(id: String, params: &Value, job: &mut Job, out: &mut Vec
             ask.child = child_name(job, text_at(child, "id"))
         }
     }
+    // Several options of the agent may allow once.
+    let once = rows(options)
+        .iter()
+        .filter(|o| text_at(o, "kind") == "allow_once");
+    let wish = acp_wish(&call, job.seat.agent);
+    if job.acp.judged && once.count() == 1 {
+        ask.wish = wish
+    }
     ask.permits = acp_permits(options);
     if ask.permits.is_empty() {
         acp_always(options, &mut ask)
     }
     Event::Ask(ask)
+}
+
+fn acp_wish(call: &Value, agent: Agent) -> Option<Wish> {
+    let title = text_at(call, "title");
+    let kind = match (agent, title) {
+        // The title is the name of the tool.
+        (Agent::DeepSeek, "bash") => "execute",
+        (Agent::DeepSeek, "edit" | "write" | "apply_patch") => "edit",
+        (Agent::DeepSeek, "read") => "read",
+        _ => text_at(call, "kind"),
+    };
+    let diffs = rows(&call["content"]).iter();
+    let diffs = diffs.filter(|part| text_at(part, "type") == "diff");
+    let named = rows(&call["locations"]).iter().chain(diffs);
+    let paths = named.map(|part| text_at(part, "path").into()).collect();
+    // Gemini sends no input. Its title is the whole command, and its diff names the file.
+    match (agent, kind) {
+        (Agent::Gemini, "execute") => wish(kind, &serde_json::json!({"command": title}), paths),
+        (Agent::Gemini, "edit") => wish(kind, &serde_json::json!({}), paths),
+        _ => wish(kind, call.get("rawInput")?, paths),
+    }
 }
 
 fn acp_detail(call: &Value, kind: &str) -> String {

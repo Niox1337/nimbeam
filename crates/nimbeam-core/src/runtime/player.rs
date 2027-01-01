@@ -1,6 +1,9 @@
 use crate::*;
 use nimbeam_locale::t;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc::{self, Receiver, TryRecvError},
+};
 
 /// A running agent process and its pending input.
 pub struct Player {
@@ -15,6 +18,8 @@ pub struct Player {
     pub(crate) context_until: u64,
     closing: Option<u64>,
     opening: bool,
+    /// Requests whose host is finding out whether they are harmless.
+    weighing: Vec<(Ask, Receiver<bool>)>,
     /// The folder of the thread. The job of an agent on a host has the path there.
     folder: String,
     /// Describes the command of a process on this computer.
@@ -240,6 +245,7 @@ fn play(
         context_until: 0,
         closing: None,
         opening,
+        weighing: Vec::new(),
         folder,
         key,
         _files: files,
@@ -281,6 +287,12 @@ impl Player {
 
 pub(super) fn listen(p: &mut Player, g: &mut Stage, now_ns: u64, wake: &Wake) -> bool {
     let preparing = p.job.preparing.is_some();
+    for (ask, reply) in std::mem::take(&mut p.weighing) {
+        match reply.try_recv() {
+            Err(TryRecvError::Empty) => p.weighing.push((ask, reply)),
+            result => answer(p, g, ask, result == Ok(true)),
+        }
+    }
     let mut bytes = 0;
     let mut events = Vec::new();
     while let Some(msg) = p.child.receive() {
@@ -387,6 +399,8 @@ fn handle(p: &mut Player, g: &mut Stage, event: Event, now_ns: u64, wake: &Wake)
             }
         }
         Event::Fault(_) => p.failed = true,
+        Event::Ask(ask) if ask.wish.is_some() => return weigh(p, g, ask, wake),
+        Event::Withdrawn(ref id) => p.weighing.retain(|(ask, _)| ask.id != *id),
         Event::Send(line) => {
             if p.context_until > 0 {
                 session_cost(p, &mut g.usage, line)
@@ -398,6 +412,36 @@ fn handle(p: &mut Player, g: &mut Stage, event: Event, now_ns: u64, wake: &Wake)
         _ => {}
     }
     g.hear(p.seat, event);
+}
+
+/// Finds out where the agent runs whether a request is harmless.
+fn weigh(p: &mut Player, g: &mut Stage, ask: Ask, wake: &Wake) {
+    let Some(wish) = ask.wish.clone() else { return };
+    if !remote::is_remote(&p.folder) {
+        let harmless = wish.is_harmless(&p.job.folder);
+        return answer(p, g, ask, harmless);
+    }
+    let (send, reply) = mpsc::channel();
+    let (folder, wake) = (p.folder.clone(), wake.clone());
+    let work = move || {
+        let _ = send.send(remote::call(&folder, &remote::Call::Harmless(wish)).unwrap_or(false));
+        wake.request()
+    };
+    // Without a thread, the sender is gone and the user answers.
+    let _ = std::thread::Builder::new().spawn(work);
+    p.weighing.push((ask, reply))
+}
+
+fn answer(p: &mut Player, g: &mut Stage, ask: Ask, harmless: bool) {
+    if p.finished || p.failed {
+        return;
+    }
+    if harmless {
+        let line = (p.seat.agent.profile().reply)(ask, Answer::Allow);
+        say(p, &line, g)
+    } else {
+        g.hear(p.seat, Event::Ask(ask))
+    }
 }
 
 fn close_turn(p: &Player, g: &mut Stage) {

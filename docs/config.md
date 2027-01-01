@@ -152,7 +152,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `text_size` | integer | `14` | Set conversation text to 12 through 18 points. |
 | `split_diff` | boolean | `false` | Show changes side by side when the review is wide enough. |
 | `folder` | string | `""` | Choose a folder for new threads. An empty string uses the last folder. |
-| `mode` | string | `"ask"` | Choose the permission mode for new threads. Auto requires agent support. `readonly`, `ask`, `auto`. |
+| `mode` | string | `"ask"` | Choose the permission mode for new threads. Auto lets the agent judge its requests. For agents without an own Auto mode, Nimbeam allows commands that only read and edits in the project, and asks for the rest. `readonly`, `ask`, `auto`. |
 | `allow_bypass` | boolean | `false` | Offer Bypass for individual threads. It lets agents act without asking. |
 | `computer` | boolean | `false` | Let agents see and operate the apps you allow in a thread. Turn it on in Settings → Threads, which also installs the driver. |
 | `computer_browsers` | boolean | `false` | Let them also click and type in browsers. They can then act as you on every site you are signed in to. Turn it on in Settings → Threads. |

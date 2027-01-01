@@ -128,14 +128,21 @@ fn pi_dialog(v: &Value, job: &mut Job, out: &mut Vec<Event>) {
             job.pi_plan = text_at(v, "statusText") == "subscription"
         }
         "confirm" if text_at(v, "title").starts_with("nimbeam:") => {
-            let (tool, detail) = pi_call(
-                &text_at(v, "title")["nimbeam:".len()..],
-                text_at(v, "message"),
-            );
-            let ask = Ask {
+            let name = &text_at(v, "title")["nimbeam:".len()..];
+            let (tool, detail) = pi_call(name, text_at(v, "message"));
+            let kind = match name {
+                "bash" | "powershell" => "execute",
+                "edit" | "write" => "edit",
+                _ => "",
+            };
+            let input = serde_json::from_str(text_at(v, "message")).unwrap_or_default();
+            let mut ask = Ask {
                 id: id.into(),
                 tool,
                 detail,
+                wish: (mode == Mode::Auto)
+                    .then(|| wish(kind, &input, Vec::new()))
+                    .flatten(),
                 ..Default::default()
             };
             out.push(match mode {

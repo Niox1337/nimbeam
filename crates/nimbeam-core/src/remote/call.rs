@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     Change, Comparison, Disk, FileJob, Folders, GitError, GitReply, GitWork, MergeResult,
-    PullBranch, PullReport, PullText, Sources, Untrusted,
+    PullBranch, PullReport, PullText, Sources, Untrusted, Wish,
     changes::trusted_on,
     checkpoint_now,
     runtime::{carried_proxy, knows_proxy},
@@ -52,6 +52,8 @@ pub enum Call {
     Open(String),
     File(FileJob),
     Branch,
+    /// Whether the Auto mode may answer a request.
+    Harmless(Wish),
     Folders,
     /// Waits until the shell with this name runs nothing that began within these milliseconds.
     Shell(String, u64),

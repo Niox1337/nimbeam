@@ -94,7 +94,7 @@ pub(super) fn approval(
 
 /// Who runs a prompt, how and where, in words.
 fn about(s: &State, setup: &Setup) -> String {
-    let mode = s.stage.effective_mode(setup.mode, setup.conductor);
+    let mode = setup.mode.allowed(s.stage.allow_bypass);
     let run = if setup.orchestra {
         t!("Orchestra")
     } else {

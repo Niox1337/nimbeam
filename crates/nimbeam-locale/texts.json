@@ -810,6 +810,7 @@
     "Requests assisted approval.",
     "Requests selective approval (yolo).",
     "Requests the agent’s auto mode.",
+    "Allows reading and edits in the project, asks for the rest.",
     "Full access without sandbox or approval.",
     "Asks Claude to skip permission checks.",
     "Runs every tool without asking.",

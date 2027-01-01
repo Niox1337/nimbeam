@@ -503,7 +503,7 @@ pub(super) fn part_job(g: &Stage, i: usize, p: usize, prompt: String, fresh_prom
         session: part.session.clone(),
         folder: t.part_folder(p).into(),
         subagents: part.allowance(&t.score),
-        mode: g.effective_mode(t.run_mode(), agent),
+        mode: t.run_mode().allowed(g.allow_bypass),
         ..Default::default()
     }
 }
