@@ -391,6 +391,9 @@ impl State {
             SignIn(m) => self.sign_in = Some(m),
             Use(a, on) => {
                 self.settings.turn(a, on);
+                if let Some(m) = nimbeam_core::keyed(a) {
+                    self.stage.usage.accounts.remove(&m.key());
+                }
                 self.save_settings = true;
                 self.offer()
             }
@@ -515,7 +518,9 @@ impl State {
             }
             Look | Tick | ConfigChanged => {}
         }
-        if !self.key_popup() && self.keys.status != KeyStatus::Unknown {
+        let shown = self.key_popup();
+        if self.keys.shown != shown {
+            self.keys.shown = shown;
             self.keys.dismiss()
         }
         if self.current != before {

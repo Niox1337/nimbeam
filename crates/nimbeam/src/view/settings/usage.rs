@@ -6,7 +6,7 @@ use cpui::Ui;
 pub(super) fn usage_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let usage = &s.stage.usage;
     let mut empty = true;
-    for &m in &s.stage.available {
+    for m in s.usage_members() {
         let totals = usage.totals(m, None);
         if !m.can_read() && totals.is_none() {
             continue;

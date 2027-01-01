@@ -1,5 +1,5 @@
 use crate::*;
-use nimbeam_core::valid_token;
+use nimbeam_core::{Agent, valid_token};
 use nimbeam_locale::t;
 
 pub fn wipe(bytes: &mut Vec<u8>) {
@@ -16,14 +16,16 @@ pub enum CredentialError {
     Unsupported,
     Failed,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u32)]
 pub enum KeyAction {
+    #[default]
     Read,
     Save,
     Delete,
 }
 pub struct KeyWork {
+    pub(crate) agent: Agent,
     pub action: KeyAction,
     pub(crate) bytes: Vec<u8>,
     pub error: Option<CredentialError>,
@@ -34,15 +36,16 @@ impl Drop for KeyWork {
     }
 }
 impl KeyWork {
-    pub fn new(action: KeyAction) -> Self {
+    pub fn new(agent: Agent, action: KeyAction) -> Self {
         Self {
+            agent,
             action,
             bytes: Vec::new(),
             error: None,
         }
     }
-    fn failed(action: KeyAction) -> Self {
-        let mut w = Self::new(action);
+    fn failed(agent: Agent, action: KeyAction) -> Self {
+        let mut w = Self::new(agent, action);
         w.error = Some(CredentialError::Failed);
         w
     }
@@ -67,8 +70,11 @@ pub unsafe fn take_environment() -> Result<Vec<u8>, CredentialError> {
     Ok(bytes)
 }
 #[cfg(not(test))]
-pub(crate) fn native_access(action: KeyAction, secret: &[u8]) -> Result<Vec<u8>, CredentialError> {
-    use nimbeam_core::DEEPSEEK_VARIABLE;
+pub(crate) fn native_access(
+    agent: Agent,
+    action: KeyAction,
+    secret: &[u8],
+) -> Result<Vec<u8>, CredentialError> {
     unsafe extern "C" {
         fn nimbeam_keys(
             op: u32,
@@ -80,7 +86,11 @@ pub(crate) fn native_access(action: KeyAction, secret: &[u8]) -> Result<Vec<u8>,
             cap: u64,
         ) -> i32;
     }
-    let account = DEEPSEEK_VARIABLE.as_bytes();
+    let account = if agent == Agent::DeepSeek {
+        nimbeam_core::DEEPSEEK_VARIABLE
+    } else {
+        "OPENCODE_GO_API_KEY"
+    };
     let mut out = vec![0; 4096];
     // SAFETY: The synchronous credential call borrows both inputs and writes at most the supplied capacity.
     let n = unsafe {
@@ -109,7 +119,7 @@ pub(crate) fn native_access(action: KeyAction, secret: &[u8]) -> Result<Vec<u8>,
     })
 }
 #[cfg(test)]
-pub(crate) fn native_access(_: KeyAction, _: &[u8]) -> Result<Vec<u8>, CredentialError> {
+pub(crate) fn native_access(_: Agent, _: KeyAction, _: &[u8]) -> Result<Vec<u8>, CredentialError> {
     Err(CredentialError::Unsupported)
 }
 
@@ -151,20 +161,12 @@ fn key_worker(work: KeyWork) -> KeyWork {
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {
-        key_work(work, native_access)
-    }
-}
-fn key_target(s: &State) -> &'static str {
-    match s.keys.status {
-        KeyStatus::Unavailable => "sign",
-        _ if s.keys.confirming => "cancel",
-        KeyStatus::Stored => "remove",
-        _ if !s.keys.editing && !s.stage.usage.deepseek.environment.is_empty() => "edit",
-        _ => "field",
+        let agent = work.agent;
+        key_work(work, |action, secret| native_access(agent, action, secret))
     }
 }
 pub fn paste_key(s: &mut State, ui: &cpui::Ui<'_>) {
-    if !s.key_popup() {
+    if s.key_popup().is_none() {
         s.keys.dismiss()
     }
     if std::mem::take(&mut s.keys.paste) {
@@ -184,29 +186,35 @@ pub fn poll_keys(s: &mut State, running: &mut Option<Worker<KeyWork>>, notify: &
         let work = match worker.result() {
             Ok(v) => v,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => KeyWork::failed(KeyAction::Read),
+            Err(_) => {
+                let (agent, action) = s.keys.running;
+                KeyWork::failed(agent, action)
+            }
         };
         *running = None;
+        let agent = work.agent;
         finish_key(s, work);
-        if open {
-            s.focus = Some(Focus::Menu(key_target(s)))
+        if open == Some(agent) {
+            s.focus = Some(Focus::Menu(s.key_target(agent)))
         }
     }
-    if s.keys.action.is_none()
-        && (s.stage.usage.deepseek.wanted || open && s.keys.status == KeyStatus::Unknown)
-    {
-        s.keys.action = Some(KeyAction::Read)
-    }
-    let Some(action) = s.keys.action.take() else {
+    let wanted = nimbeam_core::KEYED
+        .map(|m| m.agent)
+        .into_iter()
+        .find(|&a| s.stage.usage.key(a).wanted);
+    let unknown = open.filter(|_| s.keys.status == KeyStatus::Unknown);
+    let read = wanted.or(unknown).map(|agent| (agent, KeyAction::Read));
+    let Some((agent, action)) = s.keys.action.take().or(read) else {
         return;
     };
-    let mut work = KeyWork::new(action);
+    let mut work = KeyWork::new(agent, action);
     if action == KeyAction::Save {
         work.bytes = std::mem::take(&mut s.keys.input)
     }
     s.keys.busy = true;
+    s.keys.running = (agent, action);
     match Worker::start(notify, move || key_worker(work)) {
         Ok(w) => *running = Some(w),
-        Err(_) => finish_key(s, KeyWork::failed(action)),
+        Err(_) => finish_key(s, KeyWork::failed(agent, action)),
     }
 }

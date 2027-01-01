@@ -129,7 +129,7 @@ use std::io;
 
 pub(super) fn start(
     mut job: Job,
-    deepseek: &DeepSeekKey,
+    deepseek: &StoredKey,
     resting: &mut Vec<Resting>,
     wake: &Wake,
 ) -> io::Result<Player> {

@@ -220,7 +220,7 @@ impl Probe {
         if now_ns >= self.until_ns {
             return Poll::Failed;
         }
-        let capture = matches!(self.member.agent, Agent::Antigravity | Agent::DeepSeek);
+        let capture = self.member.agent == Agent::Antigravity || keyed(self.member.agent).is_some();
         let mut used = 0;
         while let Some(msg) = self.child.receive() {
             match msg {
@@ -254,6 +254,8 @@ impl Probe {
         let text = std::str::from_utf8(&self.bytes).unwrap_or_default();
         let data = if self.member.agent == Agent::DeepSeek {
             deepseek_balance(text)
+        } else if self.member == GO_USAGE {
+            go_limits(text)
         } else {
             let file = home_dir().map(|home| home + "/.gemini/antigravity-cli/settings.json");
             let settings =
@@ -305,7 +307,8 @@ pub fn read_usage(
     now_ns: u64,
     wake: &Wake,
 ) -> Option<u64> {
-    let wanted = g.usage.deepseek.wanted;
+    let wants = |u: &Usage| u.deepseek.wanted || u.go.wanted;
+    let wanted = wants(&g.usage);
     for seat in std::mem::take(&mut g.usage.logs) {
         read_deepseek(g, seat)
     }
@@ -368,12 +371,18 @@ pub fn read_usage(
             g.usage.request(m);
             continue;
         }
-        let started = if m.agent == Agent::DeepSeek {
-            if !g.usage.deepseek.available() {
+        let started = if keyed(m.agent).is_some() {
+            if !g.usage.key_mut(m.agent).available() {
                 g.usage.request(m);
                 continue;
             }
-            let value = g.usage.deepseek.value();
+            let key = g.usage.key(m.agent);
+            // The environment only counts for an agent in use.
+            let value = if g.available.contains(&m) {
+                key.value()
+            } else {
+                &key.stored
+            };
             if value.is_empty() {
                 report_usage(
                     &mut g.usage,
@@ -388,7 +397,7 @@ pub fn read_usage(
                 );
                 continue;
             }
-            balance_probe(m, value, now_ns, wake)
+            key_probe(m, value, now_ns, wake)
         } else {
             probe(
                 m,
@@ -419,7 +428,7 @@ pub fn read_usage(
         }
     }
     g.usage.reading = busy;
-    if !wanted && g.usage.deepseek.wanted {
+    if !wanted && wants(&g.usage) {
         wake.request();
     }
     running.iter().map(|p| p.until_ns).min()
@@ -448,10 +457,15 @@ pub fn curl() -> io::Result<Command> {
     Ok(curl)
 }
 
-fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Result<Probe> {
+fn key_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Result<Probe> {
     if !valid_token(token) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    let url = if m == GO_USAGE {
+        "https://opencode.ai/inference/go/v1/usage"
+    } else {
+        "https://api.deepseek.com/user/balance"
+    };
     let mut cmd = curl()?;
     cmd.args([
         "--disable",
@@ -461,7 +475,7 @@ fn balance_probe(m: Member, token: &[u8], now_ns: u64, wake: &Wake) -> io::Resul
         "20",
         "--config",
         "-",
-        "https://api.deepseek.com/user/balance",
+        url,
     ]);
     super::use_proxy(&mut cmd);
     let mut child = Process::spawn(

@@ -1,5 +1,5 @@
 use super::*;
-use nimbeam_core::{ACTIVITY_DAYS, DAY_MS};
+use nimbeam_core::{ACTIVITY_DAYS, DAY_MS, KEYED};
 use nimbeam_locale::{mark, t, tr};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Meter {
@@ -35,6 +35,23 @@ pub struct Meters {
     pub retry_time: String,
 }
 impl State {
+    /// The accounts whose usage is shown: those of the agents in use and those with a saved key.
+    pub fn usage_members(&self) -> impl Iterator<Item = Member> {
+        let Stage {
+            available, usage, ..
+        } = &self.stage;
+        let saved = |m: &Member| {
+            !available.contains(m)
+                && usage
+                    .accounts
+                    .get(&m.key())
+                    .is_some_and(|a| !a.data.balance.missing)
+        };
+        available
+            .iter()
+            .copied()
+            .chain(KEYED.into_iter().filter(saved))
+    }
     pub fn window_usage(&self) -> Context {
         self.at()
             .map(|i| self.stage.threads[i].context(self.setup.lead()))
@@ -284,6 +301,9 @@ pub fn poll_meters(
     let m = s.setup.lead();
     let page = s.in_settings && s.page.section == Section::Usage;
     let mut shown = s.stage.available.clone();
+    if page {
+        shown.extend(KEYED.iter().filter(|m| !s.stage.available.contains(m)))
+    }
     shown.retain(|&other| page || !s.in_settings && other == m);
     // The account on a host is known from the runs there.
     let here = page || !nimbeam_core::is_remote(&s.setup.folder);

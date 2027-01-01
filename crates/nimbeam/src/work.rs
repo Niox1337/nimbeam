@@ -297,6 +297,7 @@ impl Work {
         });
         due = earlier(due, probed);
         s.stage.usage.deepseek.finish();
+        s.stage.usage.go.finish();
         with_path(path, || look(s, &mut self.scans, &self.notify));
         due = earlier(due, pull_work(s, &mut self.pulls, &self.notify, path, now));
         note_pulls(s);

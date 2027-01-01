@@ -49,7 +49,9 @@ pub struct Usage {
     pub desktop: HashMap<u64, Resets>,
     pub now_ms: u64,
     pub day: String,
-    pub deepseek: DeepSeekKey,
+    pub deepseek: StoredKey,
+    /// The key of an OpenCode Go subscription, which only reads its limits.
+    pub go: StoredKey,
     pub(crate) logs: Vec<Seat>,
     pub waiting: Vec<Member>,
     pub reading: Vec<Member>,
@@ -77,7 +79,7 @@ impl Member {
         matches!(
             self.agent,
             Agent::Claude | Agent::Codex | Agent::Antigravity | Agent::DeepSeek
-        )
+        ) || self == GO_USAGE
     }
 }
 

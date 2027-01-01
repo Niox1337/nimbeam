@@ -179,7 +179,7 @@ fn a_refused_save_wipes_the_input_and_preserves_the_stored_credential() {
     };
     s.stage.usage.deepseek.environment = b"fallback".to_vec();
     let mut stored = b"first".to_vec();
-    let mut save = KeyWork::new(KeyAction::Save);
+    let mut save = KeyWork::new(Agent::DeepSeek, KeyAction::Save);
     save.bytes = b"second".to_vec();
     let result = key_work(save, |_, _| Err(CredentialError::AccessDenied));
     assert!(result.bytes.is_empty());
@@ -187,13 +187,15 @@ fn a_refused_save_wipes_the_input_and_preserves_the_stored_credential() {
     assert!(!s.notice.is_empty() && !s.notice.contains("second"));
     finish_key(
         &mut s,
-        key_work(KeyWork::new(KeyAction::Read), |_, _| Ok(stored.clone())),
+        key_work(KeyWork::new(Agent::DeepSeek, KeyAction::Read), |_, _| {
+            Ok(stored.clone())
+        }),
     );
     assert!(s.keys.status == KeyStatus::Stored && s.stage.usage.deepseek.value() == b"first");
     s.stage.usage.deepseek.finish();
     finish_key(
         &mut s,
-        key_work(KeyWork::new(KeyAction::Delete), |_, _| {
+        key_work(KeyWork::new(Agent::DeepSeek, KeyAction::Delete), |_, _| {
             wipe(&mut stored);
             Ok(vec![])
         }),
@@ -203,6 +205,43 @@ fn a_refused_save_wipes_the_input_and_preserves_the_stored_credential() {
     wipe(&mut s.stage.usage.deepseek.environment);
 }
 #[test]
+fn a_go_key_stays_apart_from_deepseek_and_shows_its_limits_only_when_saved() {
+    let mut s = State::default();
+    s.show_section(Section::Agents);
+    s.update(Msg::Accounts(Agent::OpenCode));
+    let read = |agent, bytes: &[u8]| {
+        key_work(KeyWork::new(agent, KeyAction::Read), |_, _| {
+            Ok(bytes.to_vec())
+        })
+    };
+    finish_key(&mut s, read(Agent::DeepSeek, b"deep"));
+    assert!(s.keys.status == KeyStatus::Unknown && s.stage.usage.go.value().is_empty());
+    finish_key(&mut s, read(Agent::OpenCode, b"go"));
+    assert!(s.keys.status == KeyStatus::Stored);
+    assert!(s.stage.usage.go.value() == b"go" && s.stage.usage.deepseek.value() == b"deep");
+    s.update(Msg::Accounts(Agent::DeepSeek));
+    assert!(s.keys.status == KeyStatus::Unknown);
+
+    s.show_section(Section::Usage);
+    let failed = key_work(KeyWork::new(Agent::OpenCode, KeyAction::Read), |_, _| {
+        Err(CredentialError::Unsupported)
+    });
+    finish_key(&mut s, failed);
+    assert!(s.notice.is_empty() && s.usage_members().next().is_none());
+    let go = nimbeam_core::GO_USAGE;
+    s.stage
+        .usage
+        .accounts
+        .entry(go.key())
+        .or_default()
+        .data
+        .balance
+        .missing = true;
+    assert!(s.usage_members().next().is_none());
+    s.stage.usage.accounts.insert(go.key(), Default::default());
+    assert!(s.usage_members().eq([go]));
+}
+#[test]
 fn the_api_field_keeps_text_out_of_the_view_and_the_draft_and_wipes_it_on_escape() {
     let mut s = sample();
     s.installed = ENSEMBLE.to_vec();
@@ -210,8 +249,8 @@ fn the_api_field_keeps_text_out_of_the_view_and_the_draft_and_wipes_it_on_escape
     s.setup.conductor = Agent::DeepSeek;
     s.stage.available = vec![s.setup.lead()];
     s.update(Msg::Keys(KeyMsg::Open));
-    assert!(s.key_popup() && s.meters.open.is_none());
-    finish_key(&mut s, KeyWork::new(KeyAction::Read));
+    assert!(s.key_popup() == Some(Agent::DeepSeek) && s.meters.open.is_none());
+    finish_key(&mut s, KeyWork::new(Agent::DeepSeek, KeyAction::Read));
     s.update(Msg::Keys(KeyMsg::Type(b"private-input".to_vec())));
     assert!(s.keys.input_len() == 13 && s.composer.text().is_empty());
     escape(&mut s);

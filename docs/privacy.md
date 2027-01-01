@@ -4,7 +4,8 @@ Nimbeam has no telemetry and no account. Conversations are plain files on your c
 
 ## Requests by Nimbeam
 
-- **Usage** checks your DeepSeek balance at `api.deepseek.com` with the key saved in Settings or, if none is saved, with `DEEPSEEK_API_KEY` from your environment or login shell.
+- **Usage** checks your DeepSeek balance at `api.deepseek.com` with the key saved in Settings or, if none is saved, with `DEEPSEEK_API_KEY` from your environment or login shell. While the DeepSeek agent is not in use, only the saved key is used.
+- **Usage** also reads the limits of OpenCode Go at `opencode.ai` if you save a key for it under OpenCode in Settings. The key is used for nothing else.
 - **Model scores** for workflows and Orchestra are public rankings from Hugging Face. They are read again when the saved ones are older than a day.
 - **Computer use** downloads its driver from GitHub when you turn it on.
 - **Updates** asks GitHub for the newest release once an hour. Turn it off in Settings → About. A new version is only downloaded when you click it.

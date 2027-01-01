@@ -4,7 +4,7 @@ use crate::view::{
 };
 use crate::*;
 use cpui::{Key, Rect, Sizing, Ui, accesskit::Role};
-use nimbeam_core::{Agent, ENSEMBLE, Member};
+use nimbeam_core::{Agent, ENSEMBLE, Member, keyed};
 use nimbeam_locale::t;
 
 /// Installed and missing agents with switches and account management popups.
@@ -43,7 +43,7 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         });
     let mut names = Vec::new();
     for a in missing {
-        if a == Agent::DeepSeek || s.settings.uses(a) || s.settings.several(a) {
+        if keyed(a).is_some() || s.settings.uses(a) || s.settings.several(a) {
             agent_row(ui, s, look, a, false);
         } else {
             names.push(a.label());
@@ -71,7 +71,7 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
     let signed = members
         .first()
         .and_then(|m| s.stage.signed.get(&m.key()).copied());
-    let more = a == Agent::DeepSeek
+    let more = keyed(a).is_some()
         || members.len() > 1
         || (here && (!a.profile().account_var.is_empty() || signed != Some(true)));
     let open = s.popup == Some(a);
@@ -170,7 +170,7 @@ fn sign_state(ui: &mut Ui<'_>, look: &Look, signed: Option<bool>) {
 
 fn manage_accounts(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, at: Rect) {
     let multiple = !a.profile().account_var.is_empty();
-    let width = if multiple || a == Agent::DeepSeek {
+    let width = if multiple || keyed(a).is_some() {
         368.
     } else {
         260.
@@ -181,8 +181,8 @@ fn manage_accounts(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, at: Rect) 
         for m in s.settings.members(a) {
             account_row(ui, s, look, m, several);
         }
-        if a == Agent::DeepSeek {
-            key_row(ui, s, look);
+        if keyed(a).is_some() {
+            key_row(ui, s, look, a);
         }
         if multiple && s.usable(a) {
             menu_rule(ui, look);
@@ -220,13 +220,13 @@ fn account_row(ui: &mut Ui<'_>, s: &State, look: &Look, m: Member, several: bool
                         let sign = icon_button(ui, look, "person.crop.circle", &label);
                         claim(ui, s, &sign, Focus::Menu("sign"));
                         on(s, sign, || Msg::SignIn(m));
-                        if m.agent == Agent::DeepSeek
+                        if keyed(m.agent).is_some()
                             && s.keys.status != KeyStatus::Unknown
                             && !s.keys.busy
                             && sign.focused()
                             && pressed(ui, s, "menu_next")
                         {
-                            s.send(Msg::MoveFocus(Focus::Menu(key_target(s))));
+                            s.send(Msg::MoveFocus(Focus::Menu(s.key_target(m.agent))));
                         }
                     } else if several {
                         ui.row().size(28, 1).children(|_| {});
@@ -280,17 +280,13 @@ fn key_place() -> &'static str {
     }
 }
 
-fn key_target(s: &State) -> &'static str {
-    match s.keys.status {
-        KeyStatus::Unavailable => "sign",
-        _ if s.keys.confirming => "cancel",
-        KeyStatus::Stored => "remove",
-        _ if !s.keys.editing && !s.stage.usage.deepseek.environment.is_empty() => "edit",
-        _ => "field",
-    }
-}
-
-fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
+fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look, agent: Agent) {
+    let environment = !s.stage.usage.key(agent).environment.is_empty();
+    let name = if agent == Agent::OpenCode {
+        t!("Go usage key")
+    } else {
+        t!("API key")
+    };
     let ready = s.keys.status != KeyStatus::Unknown && !s.keys.busy;
     ui.row()
         .w_fill()
@@ -300,16 +296,16 @@ fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
         .px(8)
         .children(|ui| {
             menu_mark(ui, look, "key", SOFT);
-            caption(ui, look, t!("API key"), 13., Face::Regular, INK);
+            caption(ui, look, name, 13., Face::Regular, INK);
             if !ready {
                 ui.row().w_fill().h(1).children(|_| {});
                 caption(ui, look, t!("Checking…"), 12., Face::Regular, SOFT);
             } else if s.keys.status == KeyStatus::Unavailable {
                 ui.row().w_fill().h(1).children(|_| {});
-                let source = if s.stage.usage.deepseek.environment.is_empty() {
-                    t!("Unavailable")
-                } else {
+                let source = if environment {
                     t!("From the environment")
+                } else {
+                    t!("Unavailable")
                 };
                 caption(ui, look, source, 12., Face::Regular, SOFT);
             } else if s.keys.confirming {
@@ -330,7 +326,7 @@ fn key_row(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 let rem = icon_button(ui, look, "trash", t!("Delete API key"));
                 claim(ui, s, &rem, Focus::Menu("remove"));
                 on(s, rem, || Msg::Keys(KeyMsg::Ask));
-            } else if !s.keys.editing && !s.stage.usage.deepseek.environment.is_empty() {
+            } else if !s.keys.editing && environment {
                 ui.row().w_fill().h(1).children(|_| {});
                 caption(
                     ui,

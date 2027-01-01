@@ -1,8 +1,28 @@
 pub const DEEPSEEK_VARIABLE: &str = "DEEPSEEK_API_KEY";
 
+/// The limits of an OpenCode Go subscription. They belong to its key and not to an installed agent.
+pub const GO_USAGE: Member = Member {
+    agent: Agent::OpenCode,
+    account: u64::MAX,
+};
+
+/// The accounts whose usage is read with a key from Settings.
+pub const KEYED: [Member; 2] = [
+    Member {
+        agent: Agent::DeepSeek,
+        account: 0,
+    },
+    GO_USAGE,
+];
+
+/// The account whose key is kept in the settings of an agent.
+pub fn keyed(agent: Agent) -> Option<Member> {
+    KEYED.into_iter().find(|m| m.agent == agent)
+}
+
 /// The login environment lasts for this launch. A store read serves one pass of the window loop.
 #[derive(Default)]
-pub struct DeepSeekKey {
+pub struct StoredKey {
     pub environment: Vec<u8>,
     pub stored: Vec<u8>,
     pub ready: bool,
@@ -10,6 +30,7 @@ pub struct DeepSeekKey {
 }
 
 use super::process::{Output, Process, Wake};
+use crate::{Agent, Member, Usage};
 use std::{io, process::Command};
 
 pub(super) fn wipe(bytes: &mut [u8]) {
@@ -26,7 +47,25 @@ impl Drop for Secret {
     }
 }
 
-impl DeepSeekKey {
+impl Usage {
+    pub fn key(&self, agent: Agent) -> &StoredKey {
+        if agent == Agent::DeepSeek {
+            &self.deepseek
+        } else {
+            &self.go
+        }
+    }
+
+    pub fn key_mut(&mut self, agent: Agent) -> &mut StoredKey {
+        if agent == Agent::DeepSeek {
+            &mut self.deepseek
+        } else {
+            &mut self.go
+        }
+    }
+}
+
+impl StoredKey {
     pub fn finish(&mut self) {
         wipe(&mut self.stored);
         self.stored.clear();
@@ -49,7 +88,7 @@ impl DeepSeekKey {
     }
 }
 
-impl Drop for DeepSeekKey {
+impl Drop for StoredKey {
     fn drop(&mut self) {
         self.finish();
         wipe(&mut self.environment);

@@ -1,5 +1,5 @@
 use crate::*;
-use nimbeam_core::{Agent, Member, prepare_codex_account, valid_token};
+use nimbeam_core::{Agent, keyed, prepare_codex_account, valid_token};
 use nimbeam_locale::t;
 pub enum KeyMsg {
     Open,
@@ -28,7 +28,11 @@ pub struct Keys {
     pub editing: bool,
     pub confirming: bool,
     pub busy: bool,
-    pub action: Option<KeyAction>,
+    pub action: Option<(Agent, KeyAction)>,
+    /// The access that runs while the keys are busy.
+    pub running: (Agent, KeyAction),
+    /// The agent whose popup the status belongs to.
+    pub shown: Option<Agent>,
     pub fresh: Option<u64>,
 }
 impl Drop for Keys {
@@ -37,15 +41,26 @@ impl Drop for Keys {
     }
 }
 impl State {
-    pub fn key_popup(&self) -> bool {
-        self.in_settings
-            && self.page.section == Section::Agents
-            && self.popup == Some(Agent::DeepSeek)
+    /// The agent whose key can be edited in the open popup.
+    pub fn key_popup(&self) -> Option<Agent> {
+        let open = self.in_settings && self.page.section == Section::Agents;
+        self.popup.filter(|&a| open && keyed(a).is_some())
+    }
+    pub fn key_target(&self, agent: Agent) -> &'static str {
+        match self.keys.status {
+            KeyStatus::Unavailable => "sign",
+            _ if self.keys.confirming => "cancel",
+            KeyStatus::Stored => "remove",
+            _ if !self.keys.editing && !self.stage.usage.key(agent).environment.is_empty() => {
+                "edit"
+            }
+            _ => "field",
+        }
     }
 }
 impl Keys {
     pub fn dismiss(&mut self) {
-        if self.action != Some(KeyAction::Save) {
+        if !matches!(self.action, Some((_, KeyAction::Save))) {
             wipe(&mut self.input)
         }
         self.editing = false;
@@ -58,7 +73,7 @@ impl Keys {
     }
 }
 pub fn key_text(s: &mut State, text: &[u8]) {
-    if !s.key_popup()
+    if s.key_popup().is_none()
         || s.keys.busy
         || s.keys.status != KeyStatus::Missing
         || s.keys.action.is_some()
@@ -108,36 +123,43 @@ pub fn update_keys(s: &mut State, msg: KeyMsg) {
             s.focus = Some(Focus::Menu("remove"))
         }
         KeyMsg::Save => {
-            if !s.key_popup() || s.keys.busy || s.keys.status != KeyStatus::Missing {
+            let Some(agent) = s.key_popup() else { return };
+            if s.keys.busy || s.keys.status != KeyStatus::Missing {
                 return;
             }
             if s.keys.input.is_empty() {
                 s.notice = t!("Enter an API key.").into();
                 return;
             }
-            s.keys.action = Some(KeyAction::Save)
+            s.keys.action = Some((agent, KeyAction::Save))
         }
         KeyMsg::Delete => {
-            if !s.key_popup()
-                || !s.keys.confirming
-                || s.keys.status != KeyStatus::Stored
-                || s.keys.busy
-            {
+            let Some(agent) = s.key_popup() else { return };
+            if !s.keys.confirming || s.keys.status != KeyStatus::Stored || s.keys.busy {
                 return;
             }
             s.keys.confirming = false;
-            s.keys.action = Some(KeyAction::Delete)
+            s.keys.action = Some((agent, KeyAction::Delete))
         }
     }
 }
 pub fn finish_key(s: &mut State, mut work: KeyWork) {
     s.keys.busy = false;
-    s.stage.usage.deepseek.wanted = false;
-    s.stage.usage.deepseek.ready = true;
+    let Some(m) = keyed(work.agent) else { return };
+    let open = s.key_popup() == Some(m.agent);
+    let key = s.stage.usage.key_mut(m.agent);
+    key.wanted = false;
+    key.ready = true;
     if let Some(err) = work.error {
-        wipe(&mut s.keys.input);
-        if work.action == KeyAction::Read && s.key_popup() {
-            s.keys.status = KeyStatus::Unavailable
+        let reading = work.action == KeyAction::Read;
+        if open {
+            wipe(&mut s.keys.input);
+            if reading {
+                s.keys.status = KeyStatus::Unavailable
+            }
+        } else if reading && err != CredentialError::AccessDenied && !s.stage.available.contains(&m)
+        {
+            return;
         }
         s.notice = match err {
             CredentialError::InvalidSecret => t!("Invalid API key."),
@@ -160,7 +182,7 @@ pub fn finish_key(s: &mut State, mut work: KeyWork) {
         .into();
         return;
     }
-    if s.key_popup() {
+    if open {
         s.keys.status = if work.bytes.is_empty() {
             KeyStatus::Missing
         } else {
@@ -170,14 +192,11 @@ pub fn finish_key(s: &mut State, mut work: KeyWork) {
             wipe(&mut s.keys.input)
         }
     }
-    wipe(&mut s.stage.usage.deepseek.stored);
-    s.stage.usage.deepseek.stored = std::mem::take(&mut work.bytes);
+    let key = s.stage.usage.key_mut(m.agent);
+    wipe(&mut key.stored);
+    key.stored = std::mem::take(&mut work.bytes);
     if work.action != KeyAction::Read {
         s.keys.editing = false;
-        let m = Member {
-            agent: Agent::DeepSeek,
-            account: 0,
-        };
         s.stage.usage.accounts.remove(&m.key());
         if s.stage.available.contains(&m) {
             s.stage.usage.request(m)

@@ -208,6 +208,32 @@ pub(crate) fn reset_time(text: &str) -> i64 {
     parse_rfc3339(text).unwrap_or_default() / 1_000_000_000
 }
 
+pub(crate) fn go_limits(text: &str) -> Option<Reading> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let windows = [
+        ("rolling", mark!("5 hours")),
+        ("weekly", mark!("Week")),
+        ("monthly", mark!("Month")),
+    ];
+    let limits: Vec<_> = windows
+        .into_iter()
+        .filter_map(|(field, name)| {
+            let row = &v["usage"][field];
+            Some(Limit {
+                name: name.into(),
+                used: row["percent"].as_f64()?.clamp(0., 100.).round() as u64,
+                reset: reset_time(text_at(row, "resetsAt")),
+                ..Default::default()
+            })
+        })
+        .collect();
+    (!limits.is_empty()).then(|| Reading {
+        billing: Billing::Subscription,
+        limits,
+        ..Default::default()
+    })
+}
+
 pub(crate) fn claude_control(kind: &str) -> String {
     format!(
         "{{\"type\":\"control_request\",\"request_id\":\"{kind}\",\"request\":{{\"subtype\":\"{kind}\"}}}}\n"

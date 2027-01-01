@@ -23,6 +23,9 @@ impl Member {
 
 impl Settings {
     pub fn label(&self, m: Member) -> &str {
+        if m == GO_USAGE {
+            return "OpenCode Go";
+        }
         self.accounts
             .iter()
             .find(|a| a.id == m.account)

@@ -3,7 +3,12 @@ use nimbeam_link::{Limit, Meter};
 
 pub(super) fn refresh(s: &mut State) {
     let usage = &mut s.stage.usage;
-    for &m in &s.stage.available {
+    let available = &s.stage.available;
+    let keyed = nimbeam_core::KEYED.iter();
+    for &m in available
+        .iter()
+        .chain(keyed.filter(|m| !available.contains(m)))
+    {
         if m.can_read()
             && !usage.reading.contains(&m)
             && !usage.attempts.contains_key(&m.key())
@@ -19,10 +24,8 @@ pub(super) fn refresh(s: &mut State) {
 
 pub(super) fn meters(s: &State) -> Vec<Meter> {
     let u = &s.stage.usage;
-    s.stage
-        .available
-        .iter()
-        .map(|&m| {
+    s.usage_members()
+        .map(|m| {
             let a = u.allowance(m);
             let reading = u.waiting.contains(&m) || u.reading.contains(&m);
             let limits: Vec<_> = a

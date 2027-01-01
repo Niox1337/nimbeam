@@ -173,6 +173,17 @@ pub(super) fn settings_sample(section: Section, theme: Theme) -> State {
             a.data.resets = resets;
             s.stage.usage.accounts.insert(m.key(), a);
         }
+        let mut go = nimbeam_core::Allowance {
+            at: s.now_ms - 120_000,
+            ..Default::default()
+        };
+        go.data.limits = vec![
+            limit("5 hours", 30, 1),
+            limit("Week", 58, 2),
+            limit("Month", 65, 3),
+        ];
+        let go_key = nimbeam_core::GO_USAGE.key();
+        s.stage.usage.accounts.insert(go_key, go);
         let mut seen = saved(&[later, later]);
         seen.seen = s.now_ms - 7_200_000;
         s.stage.usage.desktop.insert(m0.key(), seen);
@@ -351,6 +362,11 @@ fn settings_overlays_shots() {
         s.keys.status = KeyStatus::Missing;
         s.update(Msg::Keys(KeyMsg::Type(b"sk-secret-key".to_vec())));
         check(&format!("settings-deepseek-key-{tag}"), s, w, h);
+
+        let mut s = settings_sample(Section::Agents, theme);
+        s.update(Msg::Accounts(Agent::OpenCode));
+        s.keys.status = KeyStatus::Missing;
+        check(&format!("settings-go-key-{tag}"), s, w, h);
 
         let mut s = settings_sample(Section::Agents, theme);
         s.update(Msg::Keys(KeyMsg::Open));

@@ -99,6 +99,15 @@ fn deep_seek_counts_only_the_matching_session_and_uses_the_last_cached_input() -
 }
 
 #[test]
+fn go_limits_take_every_window_and_refuse_an_answer_without_one() {
+    let r = go_limits(r#"{"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"2026-11-21T15:00:00.000Z"},"weekly":{"status":"rate-limited","percent":100,"resetsAt":"2026-11-23T00:00:00.000Z"},"monthly":{"status":"ok","percent":7,"resetsAt":"2026-12-10T00:00:00.000Z"}}}"#).unwrap_or_default();
+    let used: Vec<_> = r.limits.iter().map(|l| l.used).collect();
+    assert_eq!(used, [30, 100, 7]);
+    assert_eq!(r.limits[0].reset, 1_795_273_200);
+    assert!(go_limits(r#"{"type":"error"}"#).is_none());
+}
+
+#[test]
 fn resets_kept_by_claude_desktop_count_only_what_can_still_be_used() -> std::io::Result<()> {
     let id = "00000000-0000-4000-8000-000000000001";
     let key =

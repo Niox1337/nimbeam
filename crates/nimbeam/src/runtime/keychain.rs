@@ -6,7 +6,7 @@ pub fn key_helper() -> u8 {
 #[cfg(all(target_os = "macos", not(test)))]
 mod mac {
     use crate::*;
-    use nimbeam_core::valid_token;
+    use nimbeam_core::{KEYED, valid_token};
     use std::io::{self, Read, Write};
     use std::process::{Command, Stdio};
     pub fn key_helper() -> u8 {
@@ -27,7 +27,12 @@ mod mac {
             Some("delete") => KeyAction::Delete,
             _ => return 1,
         };
-        let mut work = KeyWork::new(action);
+        let name = std::env::args().nth(3).unwrap_or_default();
+        let Some(m) = KEYED.iter().find(|m| m.agent.program() == name) else {
+            return 1;
+        };
+        let agent = m.agent;
+        let mut work = KeyWork::new(agent, action);
         work.bytes.reserve_exact(4097);
         if io::stdin()
             .lock()
@@ -39,7 +44,7 @@ mod mac {
         {
             return 1;
         }
-        let result = key_work(work, native_access);
+        let result = key_work(work, |action, secret| native_access(agent, action, secret));
         match result.error {
             Some(CredentialError::AccessDenied) => 2,
             Some(CredentialError::InvalidSecret) => 3,
@@ -58,10 +63,10 @@ mod mac {
             KeyAction::Save => "save",
             KeyAction::Delete => "delete",
         };
-        let mut reply = KeyWork::new(work.action);
+        let mut reply = KeyWork::new(work.agent, work.action);
         let mut exchange = || -> io::Result<Option<i32>> {
             let mut child = Command::new(std::env::current_exe()?)
-                .args([KEY_HELPER, op])
+                .args([KEY_HELPER, op, work.agent.program()])
                 .env_clear()
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
