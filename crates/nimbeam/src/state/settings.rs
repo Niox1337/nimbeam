@@ -783,6 +783,7 @@ fn installed_editors() -> Vec<String> {
         "Visual Studio Code",
         "Cursor",
         "Zed",
+        "Winc",
         "Xcode",
         "Sublime Text",
     ]

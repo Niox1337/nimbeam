@@ -12,10 +12,11 @@ use windows_sys::Win32::{
 };
 
 /// Editors by name, each with its program below a folder of installed programs.
-const EDITORS: [(&str, &str); 4] = [
+const EDITORS: [(&str, &str); 5] = [
     ("Visual Studio Code", r"Microsoft VS Code\Code.exe"),
     ("Cursor", r"cursor\Cursor.exe"),
     ("Zed", r"Zed\Zed.exe"),
+    ("Winc", r"winc\winc.exe"),
     ("Sublime Text", r"Sublime Text\sublime_text.exe"),
 ];
 
