@@ -2,6 +2,7 @@ use crate::*;
 use nimbeam_locale::{mark, t};
 use serde_json::Value;
 use std::{
+    cmp::Ordering,
     fs,
     io::{self, Read},
     process::Stdio,
@@ -194,7 +195,8 @@ fn model_key(name: &str) -> String {
     let name = name.split('[').next().unwrap_or_default().to_lowercase();
     let parts = name.split(|c: char| !c.is_ascii_alphanumeric());
     let dated = |p: &&str| p.len() == 8 && p.bytes().all(|b| b.is_ascii_digit());
-    parts.filter(|p| *p != "claude" && !dated(p)).collect()
+    let extra = |p: &&str| matches!(*p, "claude" | "free");
+    parts.filter(|p| !extra(p) && !dated(p)).collect()
 }
 
 /// The family and version of a ranked Claude model, such as `opus` and 5.6.
@@ -268,6 +270,11 @@ impl Rankings {
                     m.agent == list.agent && m.model == model && m.effort == effort
                 };
                 if offered && !found.iter().any(twice) {
+                    let cost = if model.ends_with("free") {
+                        Some(0.)
+                    } else {
+                        cost
+                    };
                     found.push(RankedModel {
                         agent: list.agent,
                         model,
@@ -279,6 +286,10 @@ impl Rankings {
                     })
                 }
             }
+        }
+        if aspect == Aspect::Cost {
+            // A free model stands on the board with the price of its paid one.
+            found.sort_by(|a, b| a.cost.partial_cmp(&b.cost).unwrap_or(Ordering::Equal))
         }
         found
     }
@@ -422,7 +433,7 @@ mod tests {
         let other = Models {
             agent: Agent::OpenCode,
             names: vec![ModelItem {
-                id: "zai/glm-5.3".into(),
+                id: "zai/glm-5.3-free".into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -437,7 +448,7 @@ mod tests {
             [
                 (Agent::Claude, "opus", "high", None),
                 (Agent::Codex, "gpt-6.3-astra", "medium", Some(0.79)),
-                (Agent::OpenCode, "zai/glm-5.3", "", None),
+                (Agent::OpenCode, "zai/glm-5.3-free", "", Some(0.)),
             ]
         );
         let bundled = load_rankings("");

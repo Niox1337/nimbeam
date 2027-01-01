@@ -412,7 +412,8 @@ fn relative_cost(s: &State, id: &str, effort: &str) -> Option<&'static str> {
         .clone()
         .find(|m| m.effort == effort)
         .or_else(|| choices.next())?
-        .cost?;
+        .cost
+        .filter(|&cost| cost > 0.)?;
     let cheaper = ranks.partition_point(|r| r.value < cost);
     Some(["$", "$$", "$$$"][(3 * cheaper / ranks.len()).min(2)])
 }
