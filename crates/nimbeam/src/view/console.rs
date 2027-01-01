@@ -770,8 +770,11 @@ fn console_line<'a>(
             .w_fill()
             .font(font.kind)
             .children_with_response(|ui| {
-                let link = ui
-                    .rich_text(|rich| {
+                // The line is already cut to its room, so a wider drawing must not wrap it again.
+                let width = ui.available_width() + height;
+                let place = ui.row().absolute().left(0).top(0).w(width).h(height);
+                let link = place.children(|ui| {
+                    ui.rich_text(|rich| {
                         if body.runs.is_empty() {
                             rich.text(&body.text[t.range.clone()]);
                             return;
@@ -827,7 +830,8 @@ fn console_line<'a>(
                     .text_size(font.size)
                     .line_height(height)
                     .text_color(look.color(INK))
-                    .clicked_key();
+                    .clicked_key()
+                });
                 pick.marks(ui, look, &t, height);
                 link
             });

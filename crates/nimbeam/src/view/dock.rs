@@ -142,6 +142,36 @@ fn place(ui: &mut Ui<'_>, s: &State, look: &Look) {
     })
 }
 
+pub(super) fn prompt_input(
+    ui: &mut Ui<'_>,
+    text: &mut String,
+    hint: &str,
+    size: f32,
+    rows: u32,
+) -> Response {
+    let theme = cpui::Theme {
+        radius: 0.,
+        control_height: (size * 1.5).round() + 12.,
+        ..super::common::multiline_theme(ui, size)
+    };
+    // The card supplies the border while the field keeps its internal padding.
+    ui.row().w_fill().overflow_hidden().children(|ui| {
+        ui.row().w_fill().m(-1).ml(-8).children(|ui| {
+            let r = ui.with_theme(theme, |ui| {
+                ui.textarea(text)
+                    .multiline(1)
+                    .max_rows(rows)
+                    .placeholder(hint)
+                    .aria_label(t!("Prompt"))
+                    .w_fill()
+                    .response()
+            });
+            still(ui, &r);
+            r
+        })
+    })
+}
+
 fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptField, room: f32) {
     let mut messages = vec![];
     if last.field.is_some_and(|r| r.focused()) && ui.input().preedit.is_empty() {
@@ -165,10 +195,6 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
     let hint = prompt_hint(s);
     let suggested = s.suggestion().map(String::from);
     let font = look.font(look.size, Face::Regular, true);
-    let theme = cpui::Theme {
-        font_size: font.size,
-        ..ui.theme()
-    };
     let rows = ((room - 10.) / (font.size * 1.5).round()).clamp(1., 8.) as u32;
     let mut text = std::mem::take(&mut s.composer.field);
     let mut before = last.field.and_then(|field| {
@@ -181,21 +207,13 @@ fn prompt_field(ui: &mut Ui<'_>, s: &mut State, look: &Look, last: &mut PromptFi
         Some(edits.before)
     });
     let r = ui.row().w_fill().items_end().children(|ui| {
-        let words = ui.row().w(Sizing::FILL).px(5).pt(4).pb(6);
-        let r = words.children(|ui| {
-            let r = ui.with_theme(theme, |ui| {
-                ui.textarea(before.as_mut().unwrap_or(&mut text))
-                    .multiline(1)
-                    .max_rows(rows)
-                    .unframed()
-                    .placeholder(&hint)
-                    .aria_label(t!("Prompt"))
-                    .w_fill()
-                    .response()
-            });
-            still(ui, &r);
-            r
-        });
+        let r = prompt_input(
+            ui,
+            before.as_mut().unwrap_or(&mut text),
+            &hint,
+            font.size,
+            rows,
+        );
         if let Some(text) = &suggested {
             let r = suggestion_key(ui, look, text);
             on(s, r, || Msg::Compose(Writing::Suggested))

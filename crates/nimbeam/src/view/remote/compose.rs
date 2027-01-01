@@ -2,7 +2,7 @@
 
 use super::logo;
 use crate::view::{
-    dock::{folder_choice, prompt_card, send_circle, suggestion_key},
+    dock::{folder_choice, prompt_card, prompt_input, send_circle, suggestion_key},
     menus::{CHOICE_W, DETAIL_W, WIDE_W, mode_label, mode_symbol, model_chip, option, segment},
     theme::{Face, caption, ink},
     usage_context::context_mark,
@@ -231,21 +231,12 @@ fn write(ui: &mut Ui<'_>, s: &mut State, look: &Look, session: &mut Session) -> 
     };
     let draft = session.drafts.entry(thread).or_default();
     let font = look.font(look.size, Face::Regular, true);
-    let theme = cpui::Theme {
-        font_size: font.size,
-        ..ui.theme()
-    };
     let field = ui.row().w_fill().items_end().children(|ui| {
-        let words = ui.row().w(Sizing::FILL).px(5).pt(4).pb(6);
-        let field = words.disabled(sending).children(|ui| {
-            let field = ui.with_theme(theme, |ui| {
-                let field = ui.textarea(&mut draft.text).multiline(1).max_rows(8);
-                let field = field.unframed().placeholder(&hint);
-                field.aria_label(t!("Prompt")).w_fill().response()
-            });
-            still(ui, &field);
-            field
-        });
+        let field = ui
+            .row()
+            .w_fill()
+            .disabled(sending)
+            .children(|ui| prompt_input(ui, &mut draft.text, &hint, font.size, 8));
         if let Some(text) = &suggested {
             taken |= suggestion_key(ui, look, text).clicked()
         }

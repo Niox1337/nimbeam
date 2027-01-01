@@ -499,13 +499,17 @@ fn breaks_anywhere(s: &str) -> bool {
 }
 fn piece_end(text: &str, from: usize) -> usize {
     let mut gs = text[from..].graphemes(true).peekable();
-    let Some(first) = gs.next() else { return from };
+    let Some(mut first) = gs.next() else {
+        return from;
+    };
     let mut end = from + first.len();
-    if OPENERS.contains(first) {
-        if let Some(g) = gs.next() {
-            end += g.len()
-        }
-    } else if !breaks_anywhere(first) && first != " " {
+    if OPENERS.contains(first)
+        && let Some(g) = gs.next()
+    {
+        first = g;
+        end += g.len()
+    }
+    if !breaks_anywhere(first) && !matches!(first, " " | "\n") && !OPENERS.contains(first) {
         while let Some(g) =
             gs.next_if(|g| *g != " " && *g != "\n" && !breaks_anywhere(g) && !OPENERS.contains(*g))
         {
@@ -529,10 +533,30 @@ pub(crate) fn flow(
     let limit = (width - 1.).max(1.);
     let mut rows = Vec::new();
     let (mut start, mut from, mut x) = (start, start, 0.);
-    while from < text.len() {
-        if text[from..].starts_with('\n') {
-            rows.push(start..from);
-            from += 1;
+    // Where the pieces of the row after its first one start.
+    let mut cuts = Vec::new();
+    // A quote is wider beside Chinese text than in a piece of its own, so a row counts as a whole.
+    let close = |start: usize, mut end: usize, cuts: &mut Vec<usize>| {
+        while measure(start..start + text[start..end].trim_end_matches(' ').len()) > limit
+            && let Some(cut) = cuts.pop()
+        {
+            end = cut
+        }
+        cuts.clear();
+        end
+    };
+    loop {
+        let done = from >= text.len();
+        if done || text[from..].starts_with('\n') {
+            let end = close(start, from, &mut cuts);
+            rows.push(start..end);
+            if end < from {
+                from = end
+            } else if done {
+                break;
+            } else {
+                from += 1
+            }
             start = from;
             x = 0.;
             continue;
@@ -546,9 +570,13 @@ pub(crate) fn flow(
                     && x + measure(from..from + piece.trim_end_matches(' ').len()) <= limit)
         };
         if !fits(x) && from > start {
-            rows.push(start..from);
-            start = from;
-            x = 0.
+            let end = close(start, from, &mut cuts);
+            rows.push(start..end);
+            (start, from, x) = (end, end, 0.);
+            continue;
+        }
+        if from > start {
+            cuts.push(from)
         }
         if !fits(x) {
             let mut separator = None;
@@ -558,6 +586,7 @@ pub(crate) fn flow(
                     let (at, used) = separator.take().unwrap_or((from + i, x));
                     rows.push(start..at);
                     start = at;
+                    cuts.clear();
                     x -= used;
                 }
                 x += advance;
@@ -570,14 +599,30 @@ pub(crate) fn flow(
         }
         from = end;
     }
-    rows.push(start..text.len());
     rows
 }
 
 #[cfg(test)]
 #[test]
+fn no_row_is_wider_than_its_room_as_a_whole() {
+    let fonts = FontSystem::new(&cpui::FontSet::default()).expect("fonts");
+    let text = "标题：建议区分“已装桌面版但未装 CLI”的情况并给出安装指引（Antigravity / Claude）";
+    for weight in [FontWeight::NORMAL, FontWeight::SEMIBOLD] {
+        let font = Font::new(FontKind::Ui, 14.).weight(weight);
+        for width in 120..640 {
+            let width = width as f32;
+            let rows = flow(text, 0, width, |r| fonts.measure(font, &text[r]));
+            let wide = |r: &Range<usize>| fonts.measure(font, text[r.clone()].trim_end()) > width;
+            assert!(!rows.iter().any(wide), "{width}");
+            assert!(rows[0].start == 0 && rows.last().is_some_and(|r| r.end == text.len()));
+            assert!(rows.windows(2).all(|r| r[0].end == r[1].start));
+        }
+    }
+}
+#[cfg(test)]
+#[test]
 fn chinese_text_beside_a_link_breaks_between_characters_and_keeps_its_punctuation() {
-    let text = "看（文件），再改 a.py，good. 完";
+    let text = "看（文件），再改 a.py，good. “CLI”（by me）完";
     let mut parts = Vec::new();
     let mut from = 0;
     while from < text.len() {
@@ -596,6 +641,9 @@ fn chinese_text_beside_a_link_breaks_between_characters_and_keeps_its_punctuatio
             "改 ",
             "a.py，",
             "good. ",
+            "“CLI”",
+            "（by ",
+            "me）",
             "完"
         ]
     );

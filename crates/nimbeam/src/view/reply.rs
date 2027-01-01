@@ -118,7 +118,10 @@ fn rich_line<'a>(
     formulas: &Formulas,
 ) -> (Option<&'a str>, bool) {
     if formulas.drawn.is_empty() {
-        return line_text(ui, look, body, t, tone, height);
+        // The line is already cut to its room, so a slightly wider drawing must not wrap it again.
+        let width = ui.available_width() + height;
+        let place = ui.row().absolute().left(0).top(0).w(width).h(height);
+        return place.children(|ui| line_text(ui, look, body, t, tone, height));
     }
     let fonts = ui.font_system().clone();
     let (mut opened, mut hovered, mut x) = (None, false, 0.);
@@ -133,7 +136,7 @@ fn rich_line<'a>(
             let width = text.width(&fonts);
             let place = ui.row().absolute().left(x).top(formulas.above);
             let (link, over) = place
-                .w(width + 8.)
+                .w(width + height)
                 .h(height)
                 .children(|ui| line_text(ui, look, body, &text, tone, height));
             opened = link.or(opened);
