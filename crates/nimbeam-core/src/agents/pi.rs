@@ -465,6 +465,12 @@ fn pi_target(args: &Value) -> std::borrow::Cow<'_, str> {
 fn decode_pi(mut v: Value, job: &mut Job, out: &mut Vec<Event>) {
     match text_at(&v, "type") {
         "auto_retry_start" => pi_retry(&v, out),
+        "extension_error" => {
+            let path = text_at(&v, "extensionPath");
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            let text = format!("{name}: {}", text_at(&v, "error"));
+            pi_note(job, mark!("Error"), &text, out)
+        }
         "auto_retry_end" => out.push(Event::Waiting(WaitChange::Resumed)),
         "compaction_start" => out.push(Event::Waiting(WaitChange::Compacting(String::new()))),
         "compaction_end" => {

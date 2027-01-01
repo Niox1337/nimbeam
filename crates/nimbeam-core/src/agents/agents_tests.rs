@@ -397,6 +397,30 @@ fn pi_streams_one_turn_and_waits_for_settlement_before_reporting_failure() {
 }
 
 #[test]
+fn details_of_an_extension_never_push_out_its_text() {
+    let mut j = job(Agent::Pi);
+    let mut shown = |tool: &str, details: serde_json::Value| {
+        let line = serde_json::json!({"type": "tool_execution_end", "toolCallId": "1", "toolName": tool,
+            "result": {"content": [{"type": "text", "text": "Found"}], "details": details}});
+        match decode(&mut j, &line.to_string()).remove(0) {
+            Event::Tool(call) => call.output,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        shown("search", serde_json::json!({"hits": 2})),
+        "Found\n\n{\n  \"hits\": 2\n}"
+    );
+    assert_eq!(shown("search", serde_json::json!({})), "Found");
+    assert_eq!(
+        shown("bash", serde_json::json!({"fullOutputPath": "/tmp/a"})),
+        "Found"
+    );
+    let long = shown("search", serde_json::json!((0..9000).collect::<Vec<_>>()));
+    assert!(long.starts_with("Found\n\n[") && long.ends_with("\n…") && long.len() < 16384);
+}
+
+#[test]
 fn pi_tools_wait_for_the_user_unless_the_mode_decides() {
     let line = r#"{"type":"extension_ui_request","id":"a","method":"confirm","title":"nimbeam:bash","message":"{\"command\":\"rm x\"}"}"#;
     let mut j = job(Agent::Pi);

@@ -431,13 +431,62 @@ fn told_exit(value: &Value) -> Option<(i64, String)> {
     Some((code.parse().ok()?, output_tail(body)))
 }
 
+/// The tools of Pi itself, whose details only repeat or measure the text.
+const PI_TOOLS: &[&str] = &[
+    "bash",
+    "powershell",
+    "read",
+    "write",
+    "edit",
+    "grep",
+    "find",
+    "ls",
+    "codemode",
+    "tool_search",
+];
+
+/// Adds what a tool of an extension returns beside its text. Long details end early, so the text stays.
+fn add_details(output: &mut String, details: &Value) {
+    let empty = match details {
+        Value::Null => true,
+        Value::Object(fields) => fields.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    };
+    if empty || serde_json::from_str::<Value>(output).is_ok_and(|shown| shown == *details) {
+        return;
+    }
+    let text = codex_raw(details);
+    let room = 16000_usize.saturating_sub(output.len());
+    let lines = 190_usize.saturating_sub(output.lines().count());
+    let part = &text[..text.floor_char_boundary(room)];
+    let end = part
+        .match_indices('\n')
+        .nth(lines)
+        .map_or(part.len(), |(i, _)| i);
+    if end == 0 || lines == 0 {
+        return;
+    }
+    if !output.is_empty() {
+        output.push_str("\n\n")
+    }
+    output.push_str(&part[..end]);
+    if end < text.len() {
+        output.push_str("\n…")
+    }
+}
+
 pub(crate) fn pi_output(v: &Value, done: bool) -> Event {
     let result = &v[if done { "result" } else { "partialResult" }];
+    let mut output = tool_text(&result["content"]);
+    if done && !PI_TOOLS.contains(&text_at(v, "toolName")) {
+        add_details(&mut output, &result["details"])
+    }
     Event::Tool(Tool {
         id: text_at(v, "toolCallId").into(),
         done,
         failed: flag_at(v, "isError"),
-        output: tool_text(&result["content"]),
+        output,
         code: exit_code(&result["structuredContent"], "exit_code"),
         ..Default::default()
     })
