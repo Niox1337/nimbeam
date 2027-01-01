@@ -302,7 +302,10 @@ impl State {
             ForkApart(id) => fork_apart(self, id),
             Rewind(a) => update_rewind(self, a),
             HoldTimeline(hold) => self.held = hold.then(|| hold_timeline(self)),
-            Archive(id) if !self.stage.busy(id) && self.running_programs(Some(id)) > 0 => {
+            Archive(id)
+                if !self.stage.busy(id)
+                    && (self.has_thread_edits(id) || self.running_programs(Some(id)) > 0) =>
+            {
                 preference(self, super::Preference::Ask(Confirmation::Archive(id)))
             }
             Archive(id) => archive_thread(self, id),

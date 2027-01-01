@@ -147,8 +147,13 @@ pub fn rewind_work(s: &mut State, dir: &str) {
     let Some(i) = s.at().filter(|_| s.current == Some(cut.thread)) else {
         return;
     };
+    let files = |s: &mut State| {
+        if cut.restored {
+            s.notice = format!("{} {}", t!("The files are restored."), s.notice)
+        }
+    };
     if !can_cut(s) {
-        return;
+        return files(s);
     }
     let Some(entry) = s.stage.threads[i].entries.get(cut.entry) else {
         return;
@@ -163,8 +168,8 @@ pub fn rewind_work(s: &mut State, dir: &str) {
         .is_err()
     {
         s.notice =
-            t!("The conversation could not be saved in the archive. Nothing was removed.").into();
-        return;
+            t!("The conversation could not be saved in the archive and stays as it is.").into();
+        return files(s);
     }
     let (id, end) = (cut.thread, cut.entry);
     s.unsaved.remove(&id);

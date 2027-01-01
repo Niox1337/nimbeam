@@ -186,12 +186,22 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
             }
             text
         }
-        Confirmation::DeleteAfter(days) => {
-            t!(
-                "Archived threads are permanently deleted after {days} days.",
+        Confirmation::DeleteAfter(days) => match s.page.expired {
+            None => t!("Checking…").into(),
+            Some(0) => t!(
+                "Archived threads are permanently deleted after {days} days. No thread is deleted now.",
                 days
-            )
-        }
+            ),
+            Some(1) => t!(
+                "Archived threads are permanently deleted after {days} days. 1 thread is deleted now.",
+                days
+            ),
+            Some(n) => t!(
+                "Archived threads are permanently deleted after {days} days. {n} threads are deleted now.",
+                days,
+                n
+            ),
+        },
         Confirmation::Computer => {
             let size = crate::runtime::computer_download();
             let mut text = t!(
@@ -257,7 +267,15 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
         _ => INK,
     };
     let later = (what == Confirmation::Update).then(|| t!("When finished"));
-    if let Some(answer) = choice_popup(ui, look, title, (accept, tone), warning, later) {
+    let ready = !matches!(what, Confirmation::DeleteAfter(_)) || s.page.expired.is_some();
+    if let Some(answer) = choice_popup(
+        ui,
+        look,
+        title,
+        ready.then_some((accept, tone)),
+        warning,
+        later,
+    ) {
         s.send(match answer {
             Answer::Accept => Msg::Preference(Preference::Confirm(what)),
             Answer::Other => Msg::Updates(UpdateMsg::Later),

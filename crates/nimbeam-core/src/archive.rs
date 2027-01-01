@@ -144,17 +144,32 @@ fn pack(path: &str, id: u64) -> io::Result<()> {
     fs::remove_file(path)
 }
 
-/// Deletes the threads that were compressed more than `age` ago and returns their ids and folders.
-pub fn delete_expired(dir: &str, age: Duration) -> Vec<(u64, String)> {
-    let old = archive_files(dir, PACKED).into_iter();
-    old.filter(|(_, path)| is_older(path, age))
-        .filter_map(|(id, path)| {
-            let home = read_listed(&path, true, &mut Vec::new())
-                .ok()?
-                .home()
-                .into();
-            delete_archived(dir, id).ok()?;
-            Some((id, home))
-        })
-        .collect()
+/// The threads that were compressed more than `age` ago.
+pub fn expired(dir: &str, age: Duration) -> Vec<(u64, PathBuf)> {
+    let mut files = archive_files(dir, PACKED);
+    files.retain(|(_, path)| is_older(path, age));
+    files
+}
+
+/// Deletes the threads that were compressed more than `age` ago. Returns their ids and folders,
+/// and the number of those that are still there.
+pub fn delete_expired(
+    dir: &str,
+    age: Duration,
+    include: impl Fn(u64) -> bool,
+) -> (Vec<(u64, String)>, usize) {
+    let mut old = expired(dir, age);
+    old.retain(|(id, _)| include(*id));
+    let count = old.len();
+    let delete = |(id, path): (u64, PathBuf)| {
+        let home = read_listed(&path, true, &mut Vec::new())
+            .ok()?
+            .home()
+            .into();
+        delete_archived(dir, id).ok()?;
+        Some((id, home))
+    };
+    let deleted: Vec<_> = old.into_iter().filter_map(delete).collect();
+    let left = count - deleted.len();
+    (deleted, left)
 }

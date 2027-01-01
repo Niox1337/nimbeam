@@ -493,7 +493,8 @@ pub fn confirm_popup(
     accept: (&str, Tone),
     warning: &str,
 ) -> Option<bool> {
-    choice_popup(ui, look, title, accept, warning, None).map(|answer| answer == Answer::Accept)
+    choice_popup(ui, look, title, Some(accept), warning, None)
+        .map(|answer| answer == Answer::Accept)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -508,7 +509,7 @@ pub fn choice_popup(
     ui: &mut Ui<'_>,
     look: &Look,
     title: &str,
-    (accept, tone): (&str, Tone),
+    accept: Option<(&str, Tone)>,
     warning: &str,
     other: Option<&str>,
 ) -> Option<Answer> {
@@ -547,12 +548,13 @@ pub fn choice_popup(
                     ui.focus(&cancel)
                 }
                 let other = other.is_some_and(|label| chip(ui, look, label, |_| {}).clicked());
-                let ok = main_button(ui, look, accept, tone);
+                let ok = accept
+                    .is_some_and(|(label, tone)| main_button(ui, look, label, tone).clicks() == 1);
                 if dismiss || cancel.clicked() {
                     Some(Answer::Cancel)
                 } else if other {
                     Some(Answer::Other)
-                } else if ok.clicks() == 1 {
+                } else if ok {
                     Some(Answer::Accept)
                 } else {
                     None

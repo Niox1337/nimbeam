@@ -37,6 +37,8 @@ fn editing_a_cue_keeps_the_original_until_the_replacement_is_saved() -> Result {
     let dir = &temp.timeline();
     let mut s = sample();
     s.now_ms = DAY_MS;
+    s.installed.push(Agent::Claude);
+    s.settings.agents.push(Agent::Claude);
     let cue = Cue {
         prompt: prompt("Original"),
         repeat: Repetition::Daily,
@@ -52,6 +54,9 @@ fn editing_a_cue_keeps_the_original_until_the_replacement_is_saved() -> Result {
     assert!(cue_work(&mut s, dir));
     assert_eq!(load(dir)[0].cues[0].prompt.text, "Original");
     s.composer.insert(" edited");
+    s.stage.restore(Thread::new(6, "Other", s.setup.clone()));
+    s.update(Msg::Open(6));
+    s.update(Msg::Open(7));
     s.update(Msg::Cue(CueMsg::Open));
     assert!(s.cue.repeat == Repetition::Daily && s.cue.skip);
     s.update(Msg::Cue(CueMsg::Choose(CueChoice::Hour)));

@@ -67,9 +67,9 @@ fn packed_threads_come_back_whole_and_expire_only_by_their_own_age() -> io::Resu
     }
     assert!(!unchanged_for(dir, 3, day * 30));
     // An archived thread that is not packed yet has no age.
-    assert!(delete_expired(dir, day).is_empty());
+    assert_eq!(delete_expired(dir, day, |_| true), (vec![], 0));
     pack_archive(dir);
-    assert!(delete_expired(dir, day).is_empty());
+    assert_eq!(delete_expired(dir, day, |_| true), (vec![], 0));
     let (threads, skipped) = archived(dir);
     assert!(!skipped && threads.len() == 2 && in_archive(dir, 1));
     let packed = format!("{}/archive/1.json.zst", temp.0);
@@ -82,7 +82,11 @@ fn packed_threads_come_back_whole_and_expire_only_by_their_own_age() -> io::Resu
     let packed = format!("{}/archive/2.json.zst", temp.0);
     let file = fs::File::options().write(true).open(packed)?;
     file.set_modified(old)?;
-    assert_eq!(delete_expired(dir, day * 30), [(2, String::new())]);
+    assert_eq!(delete_expired(dir, day * 30, |id| id != 2), (vec![], 0));
+    assert_eq!(
+        delete_expired(dir, day * 30, |_| true),
+        (vec![(2, String::new())], 0)
+    );
     assert!(!in_archive(dir, 2) && load(dir).len() == 2);
     Ok(())
 }

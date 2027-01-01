@@ -359,14 +359,15 @@ fn change_cue(s: &mut State, dir: &str, i: usize, k: usize, action: CueAction) {
             text.push('\n')
         }
         text.push_str(&c.prompt.text);
+        let previous = s.composer.editing_cue;
         s.composer.show(text);
         s.composer.add_files(c.prompt.files.clone());
+        s.composer.editing_cue = Some((id, c.id));
         keep_drafts(s, dir, 0, true);
         if s.composer.drafts.failed {
             s.composer.show(draft.text);
             s.composer.files = draft.files;
-        } else {
-            s.composer.editing_cue = Some((id, c.id));
+            s.composer.editing_cue = previous;
         }
         return;
     }

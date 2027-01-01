@@ -1,9 +1,11 @@
+use super::{checked_expiry, expired_ids};
 use crate::*;
 use nimbeam_core::{
     Appearance, Mode, PROXY_OFF, Policy, Shortcuts, Sizes, Theme, Thread, archived, choose_store,
     delete_archived, measure_store, restore_archived, store_in,
 };
 use nimbeam_locale::{mark, t, tr};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Section {
@@ -216,7 +218,6 @@ pub enum Setting {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Confirmation {
     Delete(u64),
-    /// Archives a conversation whose services still run.
     Archive(u64),
     Quit,
     /// Quits and opens the new version.
@@ -241,6 +242,7 @@ pub enum Confirmation {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsWork {
     Load,
+    Expired(u64, Option<usize>),
     Editors,
     Folder,
     Reveal,
@@ -260,6 +262,8 @@ pub struct SettingsPage {
     pub section: Section,
     pub menu: Option<Setting>,
     pub confirm: Option<Confirmation>,
+    /// How many archived threads a rule that waits for its confirmation deletes at once.
+    pub expired: Option<usize>,
     /// The question before something is removed and the message that removes it.
     pub removing: Option<(String, Msg)>,
     pub work: Option<SettingsWork>,
@@ -289,6 +293,7 @@ impl Default for SettingsPage {
             section: Section::General,
             menu: None,
             confirm: None,
+            expired: None,
             removing: None,
             work: None,
             archive: None,
@@ -584,8 +589,9 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::ArchiveAfter(days) => {
             prefs.archive_after = days;
-            if days == 0 {
-                prefs.delete_after = 0
+            if days == 0 && prefs.delete_after > 0 {
+                prefs.delete_after = 0;
+                s.notice = t!("Archived threads are no longer deleted either.").into()
             }
         }
         Preference::DeleteAfter(days) => prefs.delete_after = days,
@@ -618,6 +624,10 @@ pub fn preference(s: &mut State, action: Preference) {
                 s.popup = None;
                 s.naming = None;
                 s.choosing = false;
+                if let Confirmation::DeleteAfter(n) = what {
+                    s.page.expired = None;
+                    s.page.work = Some(SettingsWork::Expired(n, None))
+                }
                 s.page.confirm = Some(what);
                 s.flow.doomed = s.workflow().cloned();
                 s.focus = Some(Focus::Menu("cancel"))
@@ -678,8 +688,10 @@ pub fn preference(s: &mut State, action: Preference) {
                     }
                 }
                 Confirmation::DeleteAfter(days) => {
-                    prefs.delete_after = days;
-                    s.save_settings = true
+                    s.page.confirm = Some(what);
+                    if let Some(count) = s.page.expired.take() {
+                        s.page.work = Some(SettingsWork::Expired(days, Some(count)))
+                    }
                 }
                 Confirmation::Archive(id) => archive_thread(s, id),
                 Confirmation::Shortcuts => {
@@ -742,6 +754,7 @@ fn installed_editors() -> Vec<String> {
 pub enum SettingsResult {
     Editors(Vec<String>, Vec<(String, String)>),
     Load(Vec<Thread>, bool),
+    Expired(u64, Option<usize>, HashSet<u64>),
     Sizes(Sizes),
     Restore(Box<Thread>),
     Delete(u64, Option<String>),
@@ -810,6 +823,7 @@ pub fn settings_work(
                         }
                     }
                 }
+                SettingsResult::Expired(n, count, ids) => checked_expiry(s, n, count, ids),
                 SettingsResult::Restore(t) => {
                     s.page
                         .archive
@@ -887,6 +901,7 @@ pub fn settings_work(
                 let (list, skipped) = archived(&dir);
                 Load(list, skipped)
             }
+            SettingsWork::Expired(n, count) => Expired(n, count, expired_ids(&dir, n)),
             SettingsWork::RevealConfig => Notice(if reveal(&format!("{data}/config.json")) {
                 ""
             } else {

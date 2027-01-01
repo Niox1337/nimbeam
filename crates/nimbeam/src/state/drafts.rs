@@ -58,6 +58,10 @@ impl State {
             thread: self.current,
             prompt: self.composer.prompt(),
             revision: self.sending.revision.clone(),
+            editing_cue: self
+                .composer
+                .editing_cue
+                .and_then(|(thread, id)| (self.current == Some(thread)).then_some(id)),
             comments: self.history.comments.clone(),
             commits: self.review.commits.clone(),
             ..Default::default()
@@ -130,7 +134,12 @@ impl State {
         self.review.change_repo(String::new());
         self.sending.revision = saved.revision;
         self.composer.show(saved.prompt.text);
-        self.composer.files = saved.prompt.files
+        self.composer.files = saved.prompt.files;
+        self.composer.editing_cue = thread.zip(saved.editing_cue).filter(|&(thread, id)| {
+            self.stage
+                .find(thread)
+                .is_some_and(|i| self.stage.threads[i].cues.iter().any(|c| c.id == id))
+        })
     }
     pub fn switch_draft(&mut self, thread: Option<u64>) {
         if self.current != thread {

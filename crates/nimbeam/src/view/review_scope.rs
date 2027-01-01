@@ -472,7 +472,9 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
     let side = if s.timeline.hidden { 0. } else { look.side };
     let width = 480.0_f32.min((w - 24.).max(0.));
     let rows = s.history.preview.as_ref().map_or(3, |p| p.files.len());
-    let most = (h * 0.75 - 108.).clamp(RESTORE_ROW, 8. * RESTORE_ROW);
+    let combined = s.history.cut.is_some() && s.history.preview.is_some();
+    let extra = if combined { 42. } else { 0. };
+    let most = (h * 0.75 - 108. - extra).clamp(RESTORE_ROW, 8. * RESTORE_ROW);
     let height = (rows as f32 * RESTORE_ROW).min(most);
     let busy = !s.history.restoring.is_empty();
     let left = (w + side - width) / 2.;
@@ -506,6 +508,14 @@ pub fn restore_dialog(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 }
             });
         if let Some(p) = &s.history.preview {
+            if combined {
+                ui.row().w_fill().px(12).pb(8).children(|ui| {
+                    let text = t!(
+                        "The prompt becomes a draft. The full conversation stays in the archive."
+                    );
+                    ink(ui, look, text, 13., Face::Regular, SOFT, false).w_fill();
+                });
+            }
             restore_files(ui, look, p, height);
         } else {
             ui.row().w_fill().h(height).children(|_| {});

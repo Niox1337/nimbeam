@@ -15,6 +15,8 @@ pub struct SavedPrompt {
     pub setup: Option<Setup>,
     pub own: bool,
     pub revision: Option<Revision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editing_cue: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "read_edits")]
