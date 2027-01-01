@@ -527,7 +527,11 @@ impl Terminals {
                     args,
                     login,
                     cwd: os_bytes(place.as_os_str()),
-                    env: base_env.clone(),
+                    env: if login && run.is_some() {
+                        with_proxy(base_env.clone())
+                    } else {
+                        base_env.clone()
+                    },
                     scrollback: SCROLLBACK,
                     size,
                     integration: None,
@@ -833,6 +837,18 @@ fn current_env() -> Vec<(Vec<u8>, Vec<u8>)> {
     std::env::vars_os()
         .map(|(k, v)| (os_bytes(&k), os_bytes(&v)))
         .collect()
+}
+
+fn with_proxy(mut env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    for (name, value) in nimbeam_core::proxy_variables() {
+        let same = |k: &[u8]| match cfg!(windows) {
+            true => k.eq_ignore_ascii_case(name.as_bytes()),
+            false => k == name.as_bytes(),
+        };
+        env.retain(|(k, _)| !same(k));
+        env.extend(value.map(|value| (name.into_bytes(), value.into_bytes())))
+    }
+    env
 }
 
 #[cfg(unix)]

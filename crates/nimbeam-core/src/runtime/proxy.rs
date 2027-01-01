@@ -347,7 +347,8 @@ impl Current {
     }
 }
 
-pub(crate) fn proxy_variables() -> Vec<(String, Option<String>)> {
+/// The variables for a program that uses the chosen proxy. `None` takes one away.
+pub fn proxy_variables() -> Vec<(String, Option<String>)> {
     current().proxies().for_programs().variables()
 }
 
