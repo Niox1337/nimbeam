@@ -3,7 +3,7 @@
 use super::logo;
 use crate::view::{
     dock::{folder_choice, prompt_card, send_circle, suggestion_key},
-    menus::{CHOICE_W, DETAIL_W, WIDE_W, mode_label, mode_symbol, option, segment},
+    menus::{CHOICE_W, DETAIL_W, WIDE_W, mode_label, mode_symbol, model_chip, option, segment},
     theme::{Face, caption, ink},
     usage_context::context_mark,
     widgets::*,
@@ -12,7 +12,7 @@ use crate::*;
 use cpui::{FileDialog, FileDialogOutcome, Key, KeyCode, Shortcut, Sizing, Ui};
 use nimbeam_link::{
     Action, Change, Mode, Query, Setup,
-    session::{Panel, Session, levels, model},
+    session::{Panel, Session, levels},
 };
 use nimbeam_locale::t;
 use std::time::Duration;
@@ -316,32 +316,6 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Du
         if choosing {
             agent_menu(ui, s, look, session, r.rect(), now)
         }
-        let open = session.panel == Some(Panel::Model);
-        let label = if setup.model.is_empty() && setup.effort.is_empty() {
-            t!("Model and effort").into()
-        } else {
-            model(&session.offer, &setup, true).1
-        };
-        let r = toggle(ui, look, "slider.horizontal.3", &label, open, SOFT);
-        if r.clicked() {
-            panel = Some(Panel::Model)
-        }
-        if open {
-            let wide = session
-                .offer
-                .agents
-                .iter()
-                .find(|a| a.id == setup.agent)
-                .is_some_and(|a| levels(a, &setup).len() > 5);
-            menu_at(
-                ui,
-                s,
-                look,
-                r.rect(),
-                if wide { WIDE_W } else { DETAIL_W },
-                |ui| models(ui, look, session, now),
-            )
-        }
         ui.row().px(4).children(|ui| {
             let line = ui.row().size(1, 14).bg(look.color(LINE));
             line.children(|_| {})
@@ -384,6 +358,29 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look, session: &mut Session, now: Du
             ui.show_file_dialog(
                 PICTURES,
                 dialog.filter(t!("Pictures"), &["png", "jpg", "jpeg"]),
+            )
+        }
+        let open = session.panel == Some(Panel::Model);
+        let agent = session.offer.agents.iter().find(|a| a.id == setup.agent);
+        let words = agent.map_or_else(Default::default, |a| {
+            let model = a.models.iter().find(|m| m.id == setup.model);
+            let level = levels(a, &setup).iter().find(|e| e.id == setup.effort);
+            [model.map(|m| &m.name), level.map(|e| &e.name)].map(|n| n.cloned().unwrap_or_default())
+        });
+        let chosen = !setup.model.is_empty();
+        let r = model_chip(ui, look, &words, false, open, chosen);
+        if r.clicked() {
+            panel = Some(Panel::Model)
+        }
+        if open {
+            let wide = agent.is_some_and(|a| levels(a, &setup).len() > 5);
+            menu_at(
+                ui,
+                s,
+                look,
+                r.rect(),
+                if wide { WIDE_W } else { DETAIL_W },
+                |ui| models(ui, look, session, now),
             )
         }
     }

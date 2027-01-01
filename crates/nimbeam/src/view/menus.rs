@@ -3,7 +3,7 @@ use super::{
     widgets::*,
 };
 use crate::*;
-use cpui::{Align, Rect, Side, Ui};
+use cpui::{Align, Rect, Response, Side, Ui};
 use nimbeam_core::{Agent, Member, Mode};
 use nimbeam_locale::t;
 
@@ -271,6 +271,63 @@ pub fn effort_label(name: &str) -> &str {
         _ => name,
     }
 }
+/// The names of a model and an effort. Empty ones stand for what the agent uses without a choice.
+fn model_words(s: &State, model: &str, level: &str) -> [String; 2] {
+    let m = s.setup.lead();
+    let (own, own_level) = unchosen_model(s, m);
+    let default = model.is_empty();
+    let model = if default { &own } else { model };
+    let level = if default && level.is_empty() {
+        &own_level
+    } else {
+        level
+    };
+    let levels = model_list(s).levels(model);
+    let known = levels.iter().find(|l| l.id == *level);
+    [
+        shown_model(s, m.agent, model).into(),
+        effort_label(known.map_or(level, |l| &l.name)).into(),
+    ]
+}
+fn joined(words: &[String]) -> String {
+    let words: Vec<_> = words.iter().filter(|w| !w.is_empty()).cloned().collect();
+    words.join(" · ")
+}
+/// The button with the names of the model and the effort. It is an icon where they have no room or
+/// `plain` is set.
+pub fn model_chip(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    words: &[String; 2],
+    plain: bool,
+    open: bool,
+    chosen: bool,
+) -> Response {
+    let [name, level] = words;
+    // The name of the provider stands before the last slash.
+    let name = name.rsplit('/').next().unwrap_or_default();
+    let mut label = t!("Model and effort").to_owned();
+    let empty = name.is_empty() && level.is_empty();
+    if !empty {
+        label = format!("{label}, {}", joined(words))
+    }
+    let tone = if chosen { SOFT } else { FAINT };
+    // The rest of the row holds the other buttons.
+    let room = (ui.available_width() - 290.).min(240.);
+    if plain || empty || room < 120. {
+        return toggle(ui, look, "slider.horizontal.3", &label, open, tone);
+    }
+    let r = menu_item(ui, look, open, 7.).h(26).gap(5).children(|ui| {
+        let left = if level.is_empty() { room } else { room - 56. };
+        ui.row().max_w(left).children(|ui| {
+            caption(ui, look, name, 12., Face::Medium, tone);
+        });
+        caption(ui, look, level, 12., Face::Regular, FAINT);
+        action(ui, &label, open, 26.)
+    });
+    hint_label(ui, look, &r, &label, "");
+    r
+}
 pub fn model_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if !s.stage.available.contains(&s.setup.lead()) || !has_models(s) {
         if s.models.searching || s.models.wanted.is_some() {
@@ -279,16 +336,10 @@ pub fn model_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
         return;
     }
     let list = model_list(s);
-    let chosen = &s.setup.model;
-    let (label, tone) = if chosen.is_empty() {
-        (t!("Model and effort"), FAINT)
-    } else {
-        let known = list.names.iter().find(|item| item.id == *chosen);
-        let name = known.map_or(chosen.as_str(), |item| model_label(list.agent, &item.name));
-        (name, INK)
-    };
     let open = s.models.open;
-    let r = toggle(ui, look, "slider.horizontal.3", label, open, tone);
+    let words = model_words(s, &s.setup.model, &s.setup.effort);
+    let plain = !s.setup.workflow.is_empty();
+    let r = model_chip(ui, look, &words, plain, open, !s.setup.model.is_empty());
     on(s, r, || Msg::Model(ModelMsg::Open));
     if open {
         model_menu(ui, s, look, &list, r.rect())
@@ -390,18 +441,10 @@ fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
             });
             menu_text(ui, look, name, INK, Face::Regular);
             let cost = if id.is_empty() {
-                let m = s.setup.lead();
-                let (model, level) = unchosen_model(s, m);
-                let levels = model_list(s).levels(&model);
+                let (model, level) = unchosen_model(s, s.setup.lead());
                 let cost = relative_cost(s, &model, &level);
-                let level = levels.iter().find(|l| l.id == level);
-                let parts = [
-                    known_model(s, m.agent, &model)
-                        .map_or("", |known| model_label(m.agent, &known.name)),
-                    level.map_or("", |l| effort_label(&l.name)),
-                ];
-                let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-                caption(ui, look, &parts.join(" · "), 12., Face::Regular, SOFT);
+                let words = joined(&model_words(s, "", ""));
+                caption(ui, look, &words, 12., Face::Regular, SOFT);
                 cost
             } else {
                 relative_cost(s, id, &s.setup.effort)

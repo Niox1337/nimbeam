@@ -249,7 +249,6 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
         let r = toggle(ui, look, "plus", t!("Add agent"), false, ACCENT);
         on(s, r, || Msg::Settings(true))
     }
-    model_button(ui, s, look);
     ui.row()
         .px(4)
         .children(|ui| ui.row().size(1, 14).bg(look.color(LINE)).children(|_| {}));
@@ -257,6 +256,8 @@ fn tools(ui: &mut Ui<'_>, s: &State, look: &Look) {
     mode_button(ui, s, look);
     let r = icon_button(ui, look, "paperclip", t!("Attach files"));
     on(s, r, || Msg::Compose(Writing::Attach));
+    // Its width changes with the model, so no other button follows it.
+    model_button(ui, s, look);
     ui.row().w(Sizing::FILL).children(|_| {});
     if s.halting() && !s.composer.field.is_empty() {
         let text = t!("{keys} again", keys = shortcut(s, "Close or stop"));
