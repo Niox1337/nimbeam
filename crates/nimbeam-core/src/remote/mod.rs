@@ -16,7 +16,7 @@ pub use askpass::*;
 pub(crate) use call::{
     Call, Prepare, Run as AgentRun, call, git, open, pull, server_program, there,
 };
-pub use call::{hang_up_stalled, is_connected, list_remote_folders, upload};
+pub use call::{hang_up_stalled, is_connected, list_remote_folders, near_port, upload};
 pub use connect::*;
 pub use held::{end_with_connection, parted_hosts};
 pub use serve::serve;

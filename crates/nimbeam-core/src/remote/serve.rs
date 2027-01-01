@@ -19,10 +19,16 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::File,
     io::{self, Read, Write},
+    net::{SocketAddr, TcpStream},
     path::Path,
     process::Command,
     time::Duration,
 };
+
+/// How long to wait for a port of this computer.
+const CONNECT: Duration = Duration::from_secs(3);
+/// The exit code when no address has a program that listens.
+const NOT_LISTENING: i32 = 3;
 
 /// The variables of the login shell that this computer passes to the programs it starts here.
 const PASSED: [&str; 10] = [
@@ -118,6 +124,15 @@ pub fn serve() -> io::Result<i32> {
         Some(crate::SERVICE_ARG) => {
             crate::serve_tool()?;
             Ok(0)
+        }
+        Some("listening") => {
+            let port = modes.next().and_then(|port| port.parse().ok()).unwrap_or(0);
+            let found = modes.find(|address| {
+                let address = address.parse().map(|ip| SocketAddr::new(ip, port));
+                address.is_ok_and(|at| TcpStream::connect_timeout(&at, CONNECT).is_ok())
+            });
+            print!("{}", found.as_deref().unwrap_or_default());
+            Ok(if found.is_some() { 0 } else { NOT_LISTENING })
         }
         Some("gate") => {
             keep_gate()?;

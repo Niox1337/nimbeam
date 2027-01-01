@@ -32,4 +32,6 @@ Agents, their services, terminals and Git run on the host. They use the network 
 
 Agents there are not told about this computer. They see the threads, projects and settings that concern their host, without paths, proxies or devices of this computer. They and their services do not get the address you connect from or your forwarded SSH keys.
 
+When you open a `localhost` link in a thread on a host, Nimbeam opens that port on this computer, only for programs here, until the connection ends.
+
 An agent goes on when the connection is lost, and Nimbeam picks it up again. It ends after a day without a connection, or at once if you choose that in Settings. On Linux hosts that end all programs at the logout, Nimbeam turns on lingering for your account.

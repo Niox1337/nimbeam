@@ -1,6 +1,7 @@
 use crate::*;
 use nimbeam_core::{
-    EntryKind, existing_links, file_names, is_remote, media, media_file, read_branch,
+    EntryKind, existing_links, file_names, host_of, is_remote, media, media_file, near_port,
+    read_branch,
 };
 use nimbeam_locale::t;
 #[cfg(any(target_os = "macos", windows))]
@@ -37,6 +38,32 @@ pub fn web_host(link: &str) -> Option<&str> {
         port.parse::<u16>().ok()?;
     }
     (!host.is_empty()).then_some(host)
+}
+/// A link to a page of the computer it comes from, as `near` makes that computer reachable. It gets
+/// the loopback address to try first and the port, and returns the port here.
+pub fn near_page<E>(
+    link: &str,
+    near: impl FnOnce(&str, u16) -> Result<u16, E>,
+) -> Option<Result<String, E>> {
+    let host = web_host(link)?;
+    let name = host.to_ascii_lowercase();
+    let wide = matches!(&*name, "[::1]" | "[::]");
+    let shown = match &*name {
+        "127.0.0.1" | "localhost" => host,
+        "0.0.0.0" | "[::1]" | "[::]" => "localhost",
+        _ if name.ends_with(".localhost") => host,
+        _ => return None,
+    };
+    let start = host.as_ptr() as usize - link.as_ptr() as usize;
+    let rest = &link[start + host.len()..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let secure = link
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https:"));
+    let usual = if secure { 443 } else { 80 };
+    let port = rest[..end].trim_start_matches(':').parse().unwrap_or(usual);
+    let port = near(if wide { "::" } else { "localhost" }, port);
+    Some(port.map(|port| format!("{}{shown}:{port}{}", &link[..start], &rest[end..])))
 }
 pub fn viewable(path: &str) -> bool {
     Path::new(path)
@@ -114,6 +141,7 @@ pub struct Files {
 enum ResultItem {
     Branch(String),
     Notice(&'static str),
+    Refused(String),
     Opened(Box<FilePanel>),
     Indexed(Files),
     Done,
@@ -163,6 +191,7 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             Branch(_) | Indexed(_) if t.outdated => {}
             Branch(name) => s.reading.branch = name,
             Notice(message) => s.notice = message.into(),
+            Refused(message) => s.notice = message,
             Opened(file) => {
                 if !s.file.open() {
                     s.file = *file
@@ -199,8 +228,20 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         }
     }
     let page = |dest: &mut Destination| matches!(dest, Destination::Link(link) if web(link));
-    if let Some(dest) = s.reading.open.take_if(page)
+    // A page of a program on a host is there and not on this computer.
+    let host = s.at().filter(|_| s.remotes.open.is_none());
+    let host = host.and_then(|i| host_of(&s.stage.threads[i].folder));
+    let host = host.filter(|host| host.is_ssh());
+    if let Some(mut dest) = s.reading.open.take_if(page)
         && !enqueue(running, notify, None, move || {
+            if let (Some(host), Destination::Link(link)) = (&host, &mut dest)
+                && let Some(near) = near_page(link, |first, port| near_port(host, first, port))
+            {
+                match near {
+                    Ok(near) => *link = near,
+                    Err(e) => return Refused(e.to_string()),
+                }
+            }
             if launch("", "", dest) {
                 Done
             } else {

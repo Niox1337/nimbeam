@@ -757,6 +757,7 @@
     "Not received. Check before trying again.": "电脑未收到，请先检查再重试。",
     "Not selected": "未选",
     "Not signed in": "未登录",
+    "Nothing answers on port {port} of {host}.": "{host} 的端口 {port} 没有响应。",
     "Nothing new to merge.": "没有新提交可合并。",
     "Nothing to reset": "无需重置",
     "Notifications": "通知",

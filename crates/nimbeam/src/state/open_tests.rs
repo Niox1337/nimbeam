@@ -137,3 +137,26 @@ fn default_app_opens_only_saved_documents_and_refuses_runnable_files() -> Result
     }
     Ok(())
 }
+#[test]
+fn a_local_page_of_a_host_opens_through_its_port_here() {
+    let page = |link| near_page(link, |first, port| Ok::<_, ()>(port + first.len() as u16));
+    for (link, near) in [
+        (
+            "http://localhost:3000/a?b=1#c",
+            "http://localhost:3009/a?b=1#c",
+        ),
+        ("http://127.0.0.1:3000", "http://127.0.0.1:3009"),
+        ("HTTPS://app.localhost/x:1", "HTTPS://app.localhost:452/x:1"),
+        ("http://0.0.0.0:3000/", "http://localhost:3009/"),
+        ("http://me@[::1]:3000/", "http://me@localhost:3002/"),
+    ] {
+        assert_eq!(page(link), Some(Ok(near.into())));
+    }
+    for link in [
+        "https://localhost.example:3000",
+        "http://localhost@other.net",
+        "notes.md",
+    ] {
+        assert_eq!(page(link), None);
+    }
+}

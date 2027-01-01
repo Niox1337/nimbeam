@@ -178,6 +178,7 @@
     "Workflow {name}",
     "{host} is not connected.",
     "{host} did not answer.",
+    "Nothing answers on port {port} of {host}.",
     "The connection failed.",
     "This copy of Nimbeam holds no program for hosts.",
     "Copying the Nimbeam program",

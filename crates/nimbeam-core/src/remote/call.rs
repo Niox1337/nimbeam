@@ -302,6 +302,19 @@ pub fn list_remote_folders(target: &Target, path: &str) -> io::Result<Folders> {
     Ok(listed)
 }
 
+/// Opens a port of the host on this computer too, until the connection ends. `first` is the loopback
+/// address to try first, as a host in a link. Returns the port here. It blocks.
+pub fn near_port(target: &Target, first: &str, port: u16) -> io::Result<u16> {
+    let host = target.display_name();
+    self::host(target)?;
+    remote::forward_port(target, first, port).map_err(|e| match e.kind() {
+        io::ErrorKind::ConnectionRefused => {
+            io::Error::other(t!("Nothing answers on port {port} of {host}.", port, host))
+        }
+        _ => e,
+    })
+}
+
 /// Copies a file of this computer to the host of the folder. Returns its path there.
 pub fn upload(folder: &str, file: &str) -> io::Result<String> {
     const LIMIT: u64 = 64 << 20;
