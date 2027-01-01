@@ -565,6 +565,8 @@ impl Work {
             );
             s.finding = self.login.is_some();
             if !s.finding {
+                let path = self.path.as_deref().unwrap_or("could not be read");
+                nimbeam_core::log(&format!("PATH of the login shell: {path}"));
                 s.find = true;
                 self.proxy = None;
                 use_key_agent(&s.stage.environment)
@@ -607,6 +609,10 @@ impl Work {
             }
             let (member, purpose) = (e.member, e.purpose);
             let answer = e.finish();
+            if answer != Some(true) {
+                let name = member.agent.label();
+                nimbeam_core::log(&format!("{name} {purpose:?}: {answer:?}"))
+            }
             match purpose {
                 Purpose::SignIn if answer != Some(true) => sign_in_by_hand(s, member),
                 Purpose::SignOut if answer != Some(true) => sign_out_failed(s, member),
@@ -896,7 +902,11 @@ fn clock(s: &mut State) {
 pub fn find_agents(s: &mut State) {
     s.find = false;
     nimbeam_core::know_custom_agents(&s.settings.custom_agents);
-    s.installed = installed(s.settings.ensemble());
+    let found = installed(s.settings.ensemble());
+    if found != s.installed || found.is_empty() {
+        nimbeam_core::log(&nimbeam_core::search_report(s.settings.ensemble()))
+    }
+    s.installed = found;
     s.offer()
 }
 fn sign_out_failed(s: &mut State, m: Member) {

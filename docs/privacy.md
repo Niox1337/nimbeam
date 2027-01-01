@@ -2,6 +2,8 @@
 
 Nimbeam has no telemetry and no account. Conversations are plain files on your computer. On a Mac they are in `~/Library/Application Support/Nimbeam`.
 
+Nimbeam keeps a log for finding problems in the same folder, `nimbeam.log`. It names your programs, folders and the errors of agents, but no keys it recognises. It stays on your computer. Look through it before you share it.
+
 ## Requests by Nimbeam
 
 - **Usage** checks your DeepSeek balance at `api.deepseek.com` with the key saved in Settings or, if none is saved, with `DEEPSEEK_API_KEY` from your environment or login shell. While the DeepSeek agent is not in use, only the saved key is used.

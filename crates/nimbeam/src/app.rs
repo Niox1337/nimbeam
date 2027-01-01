@@ -394,6 +394,14 @@ pub fn launch() -> Result<(), cpui::Error> {
     {
         return Ok(());
     }
+    nimbeam_core::open_log(&nimbeam_core::data_dir());
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    nimbeam_core::log(&format!("{NAME} {VERSION} {os} {arch}"));
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        nimbeam_core::log(&info.to_string());
+        hook(info)
+    }));
     let moving = std::thread::spawn(nimbeam_core::open_store);
     let started = Instant::now();
     while !moving.is_finished() && started.elapsed() < Duration::from_secs(1) {

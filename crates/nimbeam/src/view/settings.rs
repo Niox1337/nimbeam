@@ -842,6 +842,10 @@ fn about_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         ink(ui, look, &s.page.data, 12., Face::Regular, SOFT, false).w_fill();
     });
     config_row(ui, s, look);
+    setting_row(ui, look, t!("Log"), |ui| {
+        let r = icon_button(ui, look, "folder", tr(crate::REVEAL));
+        on(s, r, || Msg::Preference(Preference::RevealLog));
+    });
     menu_rule(ui, look);
     ui.row().w_fill().px(8).children(|ui| {
         ink(

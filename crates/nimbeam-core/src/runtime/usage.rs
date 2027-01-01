@@ -340,6 +340,10 @@ pub fn read_usage(
         } else if let Poll::Done(r) = result {
             report_usage(&mut g.usage, p.member, *r)
         } else {
+            let (name, code) = (p.member.agent.label(), p.child.code);
+            log(&format!(
+                "{name} usage could not be read, exit code {code:?}"
+            ));
             g.usage.failure(p.member, None)
         }
         false

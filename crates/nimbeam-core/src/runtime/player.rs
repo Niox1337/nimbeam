@@ -476,10 +476,16 @@ pub(super) fn start_fault(g: &mut Stage, seat: Seat, err: &io::Error) {
 
 pub(super) fn finish(p: Player, g: &mut Stage, wake: &Wake) {
     let seat = p.seat;
+    let ok = p.finished && !p.failed;
+    if !ok {
+        let (agent, code) = (seat.agent.label(), p.child.code);
+        let from = p.errors.len().saturating_sub(4096);
+        let errors = String::from_utf8_lossy(&p.errors[from..]);
+        log(&format!("{agent} failed, exit code {code:?}\n{errors}"))
+    }
     if p.job.fork || p.job.lost || lost_session(&p) {
         return start_again(p, g);
     }
-    let ok = p.finished && !p.failed;
     if !ok && !p.failed {
         let detail = String::from_utf8_lossy(&p.errors);
         let detail = detail.trim();

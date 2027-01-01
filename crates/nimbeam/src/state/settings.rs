@@ -240,6 +240,7 @@ pub enum SettingsWork {
     Editors,
     Folder,
     Reveal,
+    RevealLog,
     RevealConfig,
     Store,
     RevealStore,
@@ -338,6 +339,7 @@ pub enum Preference {
     /// Lets the programs on a host use the network of this computer, or no longer.
     ProxyHost(String, bool),
     Reveal,
+    RevealLog,
     OpenConfig,
     RevealConfig,
     RestoreConfig,
@@ -586,6 +588,10 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::Reveal => {
             s.page.work = Some(SettingsWork::Reveal);
+            return;
+        }
+        Preference::RevealLog => {
+            s.page.work = Some(SettingsWork::RevealLog);
             return;
         }
         Preference::Restore(id) => {
@@ -871,6 +877,14 @@ pub fn settings_work(
             } else {
                 t!("Could not reveal config.json.")
             }),
+            SettingsWork::RevealLog => {
+                let path = std::path::Path::new(&data).join(nimbeam_core::LOG_FILE);
+                Notice(if path.to_str().is_some_and(reveal) {
+                    ""
+                } else {
+                    t!("Could not reveal the log.")
+                })
+            }
             SettingsWork::Sizes => Sizes(measure_store(&dir)),
             SettingsWork::Reveal | SettingsWork::RevealStore => {
                 Notice(if std::fs::create_dir_all(&data).is_ok() && reveal(&data) {

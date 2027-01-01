@@ -110,7 +110,10 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             job.services = services.and_then(|s| s.admit(seat, job.mode, &job.folder));
         }
         match start(job, &g.usage.deepseek, &mut g.resting, wake) {
-            Ok(player) => players.push(player),
+            Ok(player) => {
+                log(&format!("{} started", seat.agent.label()));
+                players.push(player)
+            }
             Err(err) => {
                 start_fault(g, seat, &err);
                 g.ended(seat, Outcome::Failed);

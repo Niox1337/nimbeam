@@ -19,3 +19,7 @@ body:
     attributes:
       label: Agent
       description: If it happens with one agent, its name and version.
+  - type: textarea
+    attributes:
+      label: Log
+      description: The last lines of nimbeam.log (Settings, About, Log). Look through them first.

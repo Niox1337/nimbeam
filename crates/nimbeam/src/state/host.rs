@@ -184,6 +184,7 @@ fn redial(s: &mut State, lost: &mut Vec<Lost>, notify: &Notify, now: u64) {
                     return false;
                 }
                 DialEvent::Done(Err(e)) => {
+                    nimbeam_core::log(&format!("host: {e}"));
                     e.contains("Permission denied") || e.contains("verification failed")
                 }
             };
@@ -449,6 +450,7 @@ pub fn host_work(s: &mut State, job: &mut HostWork, notify: &Notify, now: u64) -
                 m.stage = "";
                 match result {
                     Err(problem) => {
+                        nimbeam_core::log(&format!("host: {problem}"));
                         m.problem = problem;
                         m.target = None;
                         match_rows(m)

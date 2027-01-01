@@ -363,6 +363,21 @@ pub(crate) fn check_folder(agent: Agent, folder: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Where the programs of these agents were found, for the log.
+pub fn search_report(agents: Vec<Agent>) -> String {
+    let dirs = dirs();
+    let mut text = String::from("agents");
+    for a in agents {
+        let path = locate_in(a.program(), &dirs).unwrap_or_else(|| "not found".into());
+        text += &format!("\n  {} ({}): {path}", a.label(), a.program())
+    }
+    text += "\n  searched:";
+    for dir in dirs {
+        text += &format!(" {};", dir.display())
+    }
+    text
+}
+
 /// The agents whose program is on this computer.
 pub fn installed(agents: Vec<Agent>) -> Vec<Agent> {
     let dirs = dirs();

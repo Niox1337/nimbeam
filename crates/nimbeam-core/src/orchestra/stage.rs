@@ -287,6 +287,9 @@ impl Stage {
                 host = host.display_name()
             );
         }
+        if let Event::Fault(text) = &event {
+            crate::log(&format!("{}: {text}", seat.agent.label()))
+        }
         let compact = self.usage.compacting.contains(&seat);
         match event {
             Event::Models(list) => {
