@@ -56,6 +56,16 @@ impl State {
             || self.finding && self.settings.uses(a)
             || nimbeam_core::on_a_host(a)
     }
+    /// The agents in use on the computer of a folder, each with its first account.
+    pub fn agents_in(&self, folder: &str) -> impl Iterator<Item = &Member> {
+        let first = self.stage.available.iter().filter(|m| m.account == 0);
+        first.filter(move |m| self.stage.reaches(m.agent, folder))
+    }
+    /// Whether the chosen agent is in use and on the computer of the chosen folder.
+    fn lead_reaches(&self) -> bool {
+        let lead = self.setup.lead();
+        self.stage.available.contains(&lead) && self.stage.reaches(lead.agent, &self.setup.folder)
+    }
     /// Hands the instructions and MCP servers to the next runs.
     pub fn brief(&mut self) {
         let settings = &self.settings;
@@ -84,6 +94,9 @@ impl State {
                 self.stage.available.extend(self.settings.members(a))
             }
         }
+        let used = self.stage.available.iter().map(|m| m.agent);
+        let absent = used.filter(|a| !self.finding && !self.installed.contains(a));
+        self.stage.absent = absent.collect();
         // Asks again only for other agents, and for old rankings once an hour.
         let old = !self.ranks.data.fresh(self.now_ms)
             && self.now_ms.saturating_sub(self.ranks.asked_ms) >= HOUR_MS;
@@ -99,7 +112,8 @@ impl State {
             let Member { agent, account } = self.setup.lead();
             if let Some(account) = self.stage.account_of(agent, account) {
                 self.setup.account = account
-            } else if self.current.is_none() {
+            }
+            if self.current.is_none() && !self.lead_reaches() {
                 self.lead_with_most_used()
             }
         }
@@ -116,8 +130,12 @@ impl State {
     }
     /// Chooses the only agent that is on when the chosen one is not.
     pub fn take_only_agent(&mut self) {
-        let all = &self.stage.available;
-        if let Some(&first) = all.first()
+        let folder = &self.setup.folder;
+        let all = self.stage.available.iter();
+        let all: Vec<_> = all
+            .filter(|m| self.stage.reaches(m.agent, folder))
+            .collect();
+        if let Some(&&first) = all.first()
             && first.agent != self.setup.conductor
             && !self.pinned()
             && all.iter().all(|m| m.agent == first.agent)
@@ -140,9 +158,12 @@ impl State {
             return;
         }
         let mut most = 0;
-        for &m in &self.stage.available {
+        for m in self.stage.available.clone() {
+            if !self.stage.reaches(m.agent, &self.setup.folder) {
+                continue;
+            }
             let n = prompts_to(&self.stage.threads, m);
-            if n > most || !self.stage.available.contains(&self.setup.lead()) {
+            if n > most || !self.lead_reaches() {
                 most = n;
                 self.setup.choose(m)
             }
@@ -167,7 +188,7 @@ impl State {
     }
     /// Whether the chosen agent can be asked. The agents of a host are known once it is connected.
     pub fn lead_offered(&self) -> bool {
-        self.stage.available.contains(&self.setup.lead()) || is_cut_off(&self.setup.folder)
+        self.lead_reaches() || is_cut_off(&self.setup.folder)
     }
 }
 

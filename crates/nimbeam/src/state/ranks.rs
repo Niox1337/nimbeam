@@ -21,7 +21,7 @@ pub struct Ranks {
 
 /// Sorts the models by the chosen aspect, and those a conductor chooses from.
 pub fn rank_models(s: &mut State) {
-    let agents = s.stage.agents().into_iter();
+    let agents = s.stage.agents("").into_iter();
     let lists: Vec<_> = agents.map(|agent| models_of(s, agent)).collect();
     s.ranks.found = s.ranks.data.choices(s.ranks.aspect, &lists);
     let mut agents: Vec<_> = s.stage.available.iter().map(|m| m.agent).collect();
@@ -33,7 +33,7 @@ pub fn rank_models(s: &mut State) {
 
 /// Asks for the models that are not known yet and for new data when the kept one is old.
 pub fn open_ranks(s: &mut State) {
-    let asking = s.stage.agents().into_iter();
+    let asking = s.stage.agents("").into_iter();
     let here = |agent| s.finding || s.installed.contains(&agent);
     let asking = asking.filter(|&a| here(a) && unlisted(s, a));
     s.ranks.asking = asking.collect();

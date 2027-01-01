@@ -35,13 +35,13 @@ impl Stage {
             return false;
         }
         let phase = match &t.run {
-            Some(RunMark::Compact(setup)) if self.can_run(setup.lead()) => {
+            Some(RunMark::Compact(setup)) if self.can_run(setup.lead(), t.home()) => {
                 let setup = setup.clone();
                 self.compact(i, &setup);
                 return self.busy(id);
             }
             Some(RunMark::Turn(phase @ (Phase::Planning | Phase::Idle)))
-                if self.can_run(t.lead()) =>
+                if self.can_run(t.lead(), t.home()) =>
             {
                 *phase
             }
@@ -51,7 +51,7 @@ impl Stage {
         let text =
             "Check what was already done before the interruption and finish the last request.";
         let text = if phase == Phase::Planning {
-            self.brief(text)
+            self.brief(text, t.home())
         } else {
             text.into()
         };

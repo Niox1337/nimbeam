@@ -34,7 +34,7 @@ fn a_blocked_dependency_prevents_play_and_its_replacement_keeps_its_own_account(
     s.update(Msg::Dismiss);
     assert!(s.guard.part.is_none() && s.stage.stops.is_empty());
     s.update(Msg::Guard(GuardMsg::Choose(1)));
-    assert!(!s.stage.can_run(m));
+    assert!(!s.stage.can_run(m, ""));
     s.update(Msg::Guard(GuardMsg::Assign(work)));
     assert_eq!(s.stage.threads[0].score[1].account, Some(8));
     s.stage.play(7);

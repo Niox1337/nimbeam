@@ -465,7 +465,7 @@ fn folders(ui: &mut Ui<'_>, l: &Look, s: &mut Session) {
     }
 }
 fn agent(ui: &mut Ui<'_>, l: &Look, offer: &Offer, setup: &mut Setup) -> bool {
-    for a in &offer.agents {
+    for a in offer.agents_in(&setup.folder.clone()) {
         ui.row().w_fill().gap(GAP).items_center().children(|ui| {
             logo(ui, l, &a.logo, &a.name, LOGO);
             let on = a.id == setup.agent;

@@ -123,6 +123,7 @@ impl State {
         }
         if let Some(agent) = agent
             && !self.project.chosen
+            && self.stage.reaches(agent, &self.setup.folder)
             && let Some(account) = own.or_else(|| self.stage.account_of(agent, self.setup.account))
         {
             self.setup.choose(Member { agent, account });
@@ -142,6 +143,12 @@ impl State {
             if !self.project.chosen {
                 self.lead_with_most_used()
             }
+        }
+        // An agent the user has chosen may be missing on the computer of this project.
+        let lead = self.setup.conductor;
+        if !self.stage.reaches(lead, &self.setup.folder) {
+            self.project.chosen = false;
+            self.lead_with_most_used()
         }
         self.project_defaults();
         self.keep_own_account()

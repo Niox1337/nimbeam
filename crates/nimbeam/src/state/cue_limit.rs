@@ -13,7 +13,7 @@ pub fn continuation_ready(s: &mut State, i: usize, k: usize, due: u64) -> bool {
     let t = &s.stage.threads[i];
     let c = &t.cues[k];
     let m = c.setup.lead();
-    if !s.stage.can_run(m) {
+    if !s.stage.can_run(m, t.home()) {
         s.guard.checks.remove(&t.id);
         s.stage.threads[i].cues[k].trigger = Trigger::Waiting;
         s.notice = t!("The cued agent is unavailable.").into();

@@ -65,6 +65,8 @@ pub struct Stage {
     /// The only account of an agent in a project folder.
     pub pins: HashMap<String, Member>,
     pub servers: Vec<Server>,
+    /// The agents in use that only hosts have.
+    pub absent: HashSet<Agent>,
     /// Threads whose last turns mention pull requests that are not watched yet.
     pub pulls: Vec<u64>,
     /// What was told about lost servers and changed models of the agents in each thread.
@@ -142,7 +144,7 @@ impl Stage {
             return Some(id);
         }
         if setup.orchestra {
-            let brief = self.brief(prompt);
+            let brief = self.brief(prompt, &setup.folder);
             queue(self, i, &brief);
         } else {
             queue(self, i, prompt);
@@ -205,9 +207,10 @@ impl Stage {
         }
     }
 
-    pub fn agents(&self) -> Vec<Agent> {
+    /// The agents that can work in a folder, or in any when none is given.
+    pub fn agents(&self, folder: &str) -> Vec<Agent> {
         let mut agents = Vec::new();
-        for m in self.available.iter().filter(|&&m| self.can_run(m)) {
+        for m in self.available.iter().filter(|&&m| self.can_run(m, folder)) {
             if !agents.contains(&m.agent) {
                 agents.push(m.agent)
             }
@@ -244,7 +247,7 @@ impl Stage {
         self.available
             .iter()
             .copied()
-            .filter(|&m| m != t.lead())
+            .filter(|&m| m != t.lead() && self.reaches(m.agent, t.home()))
             .collect()
     }
 
@@ -296,7 +299,9 @@ impl Stage {
                 return;
             }
             Event::Fault(ref text) if text.starts_with(&signed_out(seat.agent)) => {
-                self.signed.insert(seat.member().key(), false);
+                if !self.is_far(seat) {
+                    self.signed.insert(seat.member().key(), false);
+                }
             }
             Event::Meter(r) => return measure_usage(self, seat, r),
             Event::Withdrawn(id) => {
@@ -533,7 +538,7 @@ impl Stage {
         self.usage.checking.retain(|&s| s != seat);
         if self.usage.refreshed.contains(&seat) {
             self.usage.refreshed.retain(|&s| s != seat);
-        } else if seat.part.is_none() || self.can_run(seat.member()) {
+        } else if seat.part.is_none() || self.can_run(seat.member(), "") {
             self.usage.request(seat.member());
         }
         self.live.retain(|&s| s != seat);
@@ -553,7 +558,7 @@ impl Stage {
         if let Some(services) = &mut self.services {
             services.dismiss(seat)
         }
-        if done {
+        if done && !self.is_far(seat) {
             self.signed.insert(seat.member().key(), true);
         }
         let Some(i) = self.find(id) else {

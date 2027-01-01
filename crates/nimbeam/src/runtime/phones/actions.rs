@@ -102,7 +102,7 @@ fn next(s: &mut State) -> Result<u64, Outcome> {
 }
 
 fn check(s: &State, setup: &Setup) -> Result<(), Outcome> {
-    if !s.stage.can_run(setup.lead()) {
+    if !s.stage.can_run(setup.lead(), &setup.folder) {
         return Err(refused(UNAVAILABLE));
     }
     if crate::is_cut_off(&setup.folder) {

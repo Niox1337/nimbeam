@@ -153,6 +153,24 @@ fn a_read_only_project_limits_the_mode_until_the_user_changes_it_there() {
     assert_eq!(s.setup.mode, Mode::ReadOnly);
 }
 #[test]
+fn a_project_here_leaves_out_the_agents_of_hosts() {
+    let mut s = sample();
+    let here = s.setup.lead();
+    let far = Member {
+        agent: Agent::Pi,
+        account: 0,
+    };
+    s.stage.available = vec![far, here];
+    s.stage.absent.insert(far.agent);
+    s.current = None;
+    s.setup.choose(far);
+    s.project.chosen = true;
+    s.enter_project("/other");
+    assert_eq!(s.setup.lead(), here);
+    assert!(s.agents_in("/other").eq([&here]));
+}
+
+#[test]
 fn a_project_never_changes_to_another_account() {
     let mut s = sample();
     let agent = Agent::Claude;

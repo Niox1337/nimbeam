@@ -45,7 +45,7 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
                 .stage
                 .available
                 .iter()
-                .find(|&&m| s.stage.can_run(m))
+                .find(|&&m| s.stage.can_run(m, t.home()))
                 .map_or(Focus::Menu("add"), |&m| Focus::Member(m));
             s.focus(target)
         }
@@ -137,7 +137,8 @@ pub fn guard_update(s: &mut State, action: GuardMsg) {
 fn assign(s: &mut State, i: usize, m: Member, choice: Choice) {
     let Some(p) = s.guard.part.take() else { return };
     let t = &s.stage.threads[i];
-    if t.score.get(p).is_none_or(|p| p.status == PartStatus::Done) || !s.stage.can_run(m) {
+    if t.score.get(p).is_none_or(|p| p.status == PartStatus::Done) || !s.stage.can_run(m, t.home())
+    {
         return;
     }
     let thread = t.id;

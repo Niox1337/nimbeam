@@ -153,7 +153,7 @@ pub fn mode_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
 /// The agents in use, above the button in the composer. A click on one chooses its first account.
 pub fn ensemble(ui: &mut Ui<'_>, s: &State, look: &Look, at: Rect) {
     menu_at(ui, s, look, at, CHOICE_W, |ui| {
-        for &m in s.stage.available.iter().filter(|m| m.account == 0) {
+        for &m in s.agents_in(&s.setup.folder) {
             let several = s.settings.several(m.agent);
             let r = ui.key(member_key(m), |ui| choice(ui, s, look, m, several));
             if several && r.hovered() && s.popup != Some(m.agent) {
