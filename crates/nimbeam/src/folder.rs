@@ -1,7 +1,6 @@
 use crate::*;
 use nimbeam_core::{
-    EntryKind, existing_links, file_names, host_of, is_remote, media, media_file, near_port,
-    read_branch,
+    existing_links, file_names, host_of, is_remote, media, media_file, near_port, read_branch,
 };
 use nimbeam_locale::t;
 #[cfg(any(target_os = "macos", windows))]
@@ -137,8 +136,8 @@ pub struct Files {
     pub names: HashSet<String>,
     pub checked: HashSet<String>,
     pub links: HashSet<String>,
-    pub entries: usize,
-    pub rev: u64,
+    pub pending: HashSet<String>,
+    pub ready: bool,
     pub generation: u64,
 }
 enum ResultItem {
@@ -202,10 +201,10 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             }
             Indexed(files) => {
                 let f = &mut s.reading.files;
+                f.ready |= files.ready;
                 f.names.extend(files.names);
                 f.generation += files.links.len() as u64;
                 f.links.extend(files.links);
-                f.checked.extend(files.checked)
             }
             Done => {}
         }
@@ -255,7 +254,10 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
         s.notice = t!("Could not open the item.").into()
     }
     if let Some(i) = s.at() {
-        if s.reading.refresh && !is_cut_off(&s.stage.threads[i].folder) {
+        if s.reading.refresh
+            && s.stage.threads[i].away.is_none()
+            && !is_cut_off(&s.stage.threads[i].folder)
+        {
             let folder = s.stage.threads[i].folder.clone();
             if !enqueue(running, notify, s.current, move || {
                 read_branch(&folder).map_or(Notice(t!("Could not read the Git branch.")), Branch)
@@ -355,6 +357,9 @@ pub fn folder_tasks(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
 pub fn index_files(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
     let Some(i) = s.at() else { return };
     let t = &s.stage.threads[i];
+    if t.away.is_some() {
+        return;
+    }
     index_pages(&mut s.reading.pages, t, &s.stage.tools);
     let f = &mut s.reading.files;
     let refresh = s.reading.refresh;
@@ -364,48 +369,31 @@ pub fn index_files(s: &mut State, running: &mut Vec<Task>, notify: &Notify) {
             ..Files::default()
         }
     }
-    let n = t.entries.len();
-    let rev = t.entries.last().map_or(0, |e| e.rev);
-    if !refresh && (n == 0 || f.entries == n && rev == f.rev) {
-        return;
-    }
-    let candidate = |name: &str, files: &Files| {
-        name.contains(['/', ':'])
-            || files.names.contains(name)
-            || nimbeam_core::line_fragment(name).is_some()
-    };
-    let mut names = HashSet::new();
-    for e in t.entries.iter().skip(f.entries.saturating_sub(1)) {
-        let text = e.text.replace("**", "").replace('\u{60}', "");
-        for a in addresses(&text, e.kind == EntryKind::Reply) {
-            let name = address_name(&text, a);
-            if !name.contains("://")
-                && !f.checked.contains(name.as_ref())
-                && (refresh || candidate(&name, f))
-            {
-                names.insert(name.into_owned());
-            }
-        }
-    }
-    f.entries = n;
-    f.rev = rev;
-    if names.is_empty() && !refresh {
+    if !refresh && (!f.ready || f.pending.is_empty()) {
         return;
     }
     let folder = t.folder.clone();
     if is_cut_off(&folder) {
         return;
     }
+    let names: Vec<_> = std::mem::take(&mut f.pending)
+        .into_iter()
+        .filter(|name| {
+            name.contains(['/', ':'])
+                || f.names.contains(name)
+                || nimbeam_core::line_fragment(name).is_some()
+        })
+        .filter(|name| f.checked.insert(name.clone()))
+        .collect();
+    if names.is_empty() && !refresh {
+        return;
+    }
     let _ = enqueue(running, notify, s.current, move || {
         let mut files = Files::default();
         if refresh {
-            files.names = file_names(&folder)
+            files.names = file_names(&folder);
+            files.ready = true
         }
-        let checked = names
-            .into_iter()
-            .filter(|n| !refresh || candidate(n, &files));
-        files.checked = checked.collect();
-        let names = files.checked.iter().cloned().collect();
         files.links = existing_links(&folder, names).into_iter().collect();
         ResultItem::Indexed(files)
     });

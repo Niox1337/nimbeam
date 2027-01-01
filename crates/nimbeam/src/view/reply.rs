@@ -1,7 +1,7 @@
 use super::{
     icons::draw,
     inline::{Inline, Marks, spans},
-    markdown::{Block, DiagramView, Kind, Marker, Reply, Table, Text, spreadsheet},
+    markdown::{Block, Kind, Marker, Reply, Table, Text, spreadsheet},
     media::draw_media,
     palettes::*,
     theme::{Face, Look, caption},
@@ -462,11 +462,11 @@ impl<'a> Row<'a, '_> {
                     }
                 }),
             Kind::Table { head, first, .. } => self.table(ui, first, head),
-            Kind::Formula(ref plain) | Kind::Diagram(DiagramView { ref plain, .. }) => {
+            Kind::Formula | Kind::Diagram(_) => {
                 let source = body.text.as_str();
                 let width = ui.available_width();
                 let fonts = ui.font_system().clone();
-                let formula = matches!(block.kind, Kind::Formula(_));
+                let formula = matches!(block.kind, Kind::Formula);
                 let chart = match &block.kind {
                     Kind::Diagram(view) => view.chart.as_ref(),
                     _ => None,
@@ -487,9 +487,10 @@ impl<'a> Row<'a, '_> {
                     (drawing, None, t!("Copy diagram source"))
                 };
                 let code = (self.node.id, self.node.row);
+                let plain = self.pick.sources.contains(&code);
                 let tint = self.pick.tint(look, self.node, source);
                 let (_, area) = ui.column().w_fill().children_with_response(|ui| {
-                    if plain.get() {
+                    if plain {
                         let font = look.font(13., Face::Mono, false);
                         ui.column()
                             .w_fill()
@@ -517,7 +518,7 @@ impl<'a> Row<'a, '_> {
                                 drawing.paint(p, (left, 0.), k, ink)
                             });
                     }
-                    let toggle = match (plain.get(), formula) {
+                    let toggle = match (plain, formula) {
                         (false, _) => ("curlybraces", t!("Show source")),
                         (_, true) => ("eye", t!("Show formula")),
                         _ => ("eye", t!("Show diagram")),
@@ -535,7 +536,9 @@ impl<'a> Row<'a, '_> {
                     ) {
                         Some(0) => ui.copy_text(source),
                         Some(1) => {
-                            plain.set(!plain.get());
+                            if !self.pick.sources.remove(&code) {
+                                self.pick.sources.insert(code);
+                            }
                             ui.request_repaint();
                         }
                         Some(2) => {
@@ -552,7 +555,7 @@ impl<'a> Row<'a, '_> {
                 if area.hovered() {
                     self.pick.next_code = Some(code)
                 }
-                if !plain.get() {
+                if !plain {
                     if chart.is_some()
                         && ui.input().pressed
                         && self.pick.clicks == 1

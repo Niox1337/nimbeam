@@ -13,10 +13,7 @@ use super::{
     usage::{plan_button, quiet_time, retry_button},
     widgets::*,
 };
-use crate::{
-    select::{Pick, matches},
-    *,
-};
+use crate::{select::Pick, *};
 use console::{Detail, Step, expand_id};
 use cpui::{Response, Ui};
 use nimbeam_core::{Entry, EntryKind, Part, PartStatus, Phase, Thread, Tool, ToolLog};
@@ -30,6 +27,7 @@ pub struct Feed {
     thread: Option<(u64, u64)>,
     newest: Option<usize>,
     text: MarkdownCache,
+    replies: HashMap<usize, Sections>,
     steps: HashMap<usize, Step>,
     search: StepSearch,
     plain: HashMap<u64, (u64, Shown)>,
@@ -42,6 +40,7 @@ pub struct Feed {
     hovered: Option<usize>,
     shown: f32,
     drawn_at: f32,
+    estimate: f32,
     /// The height of the question that lies over the transcript.
     pub question: f32,
     pub asked: Asked,
@@ -69,6 +68,7 @@ fn mix(stamp: &mut u64, value: u64) {
 pub enum Row {
     Gap(f32),
     Head(usize),
+    Section(usize),
     /// A row of the reply at the first position.
     Text(u32, u32, Option<(f32, u32)>),
     /// Lines of the prompt at the first position with the text at the second, the part of a long
@@ -99,6 +99,84 @@ const PARTS: u64 = 1 << 24;
 const PART: u64 = 1 << 40;
 const DETAIL: u64 = 1 << 41;
 pub(crate) const HEADING: u64 = 1 << 42;
+pub(super) const SECTION: u64 = 1 << 43;
+
+struct Sections {
+    stamp: (u64, usize, u64),
+    parts: Vec<(Range<usize>, Shown)>,
+    plain: bool,
+}
+
+impl Sections {
+    fn new(id: u64, text: &str, stamp: (u64, usize, u64)) -> Self {
+        let mut parts = Vec::with_capacity(1);
+        let mut start = 0;
+        let mut add = |end| {
+            let key = id | (parts.len() as u64 * SECTION);
+            parts.push((start..end, Shown::deferred(key)));
+            start = end
+        };
+        let plain = text.len() > 2048
+            && text.starts_with(char::is_alphabetic)
+            && text
+                .bytes()
+                .all(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || b" ,.!?".contains(&b));
+        if plain {
+            let mut at = 0;
+            while at + 1200 < text.len() {
+                let end = text.floor_char_boundary(at + 1024);
+                let from = text.floor_char_boundary(at + 800);
+                at = text[from..end].rfind(' ').map_or(end, |i| from + i + 1);
+                add(at)
+            }
+        } else if text.len() > 2048 {
+            let mut fence = None;
+            let mut offset = 0;
+            let mut next = 384;
+            let mut blank = false;
+            for line in text.split_inclusive('\n') {
+                let body = line.trim_start();
+                // References, display maths and details can span separate paragraphs.
+                if fence.is_none()
+                    && (body.starts_with('[') && body.contains("]:")
+                        || body.starts_with("<details")
+                        || body.starts_with("$$")
+                        || body.starts_with("\\["))
+                {
+                    return Self {
+                        stamp,
+                        parts: vec![],
+                        plain,
+                    };
+                }
+                if blank
+                    && offset >= next
+                    && fence.is_none()
+                    && line.starts_with(char::is_alphabetic)
+                {
+                    add(offset);
+                    next = offset + 384
+                }
+                super::markdown::fence_line(&mut fence, line);
+                offset += line.len();
+                blank = body.is_empty()
+            }
+        }
+        add(text.len());
+        if parts
+            .iter()
+            .any(|(range, _)| range.len() > 8192 || text[range.clone()].lines().nth(64).is_some())
+        {
+            parts.clear()
+        }
+        Self {
+            stamp,
+            parts,
+            plain,
+        }
+    }
+}
+
 /// The most room for the text of a prompt, and the room beside it.
 const BUBBLE: f32 = 532.;
 const BESIDE: f32 = 90. + 28.;
@@ -133,6 +211,27 @@ impl Feed {
             match item.kind {
                 EntryKind::Reply => {
                     let text = shown_text(t, e, newest, self.shown);
+                    if item.open || text.len() < item.reply().len() {
+                        self.replies.remove(&e);
+                    } else {
+                        let stamp = (item.rev, text.len(), files.generation);
+                        let reply = self
+                            .replies
+                            .entry(e)
+                            .or_insert_with(|| Sections::new(id, text, stamp));
+                        if reply.stamp.0 != item.rev || reply.stamp.1 != text.len() {
+                            *reply = Sections::new(id, text, stamp)
+                        } else if reply.stamp.2 != files.generation {
+                            reply.stamp = stamp;
+                            for (_, shown) in &mut reply.parts {
+                                shown.invalidate()
+                            }
+                        }
+                        if !reply.parts.is_empty() {
+                            self.text.remove(id);
+                            continue;
+                        }
+                    }
                     self.text
                         .update(id, (item.rev << 32) ^ text.len() as u64, text, files);
                     if newest != Some(e) {
@@ -160,12 +259,14 @@ impl Feed {
                     if call.is_none() && super::steps::step_mark(&item.text) != "terminal" {
                         continue;
                     }
+                    let found = steps.detail.contains(&e);
+                    if !found && !open.contains(&fold_id(t.id, e, false)) {
+                        self.steps.remove(&e);
+                        continue;
+                    }
                     let step = self.steps.entry(e).or_default();
                     step.read(item, call);
-                    let found = steps.detail.contains(&e);
-                    if let Some(call) = call.filter(|c| has_detail(c))
-                        && (found || open.contains(&fold_id(t.id, e, false)))
-                    {
+                    if let Some(call) = call.filter(|c| has_detail(c)) {
                         let full = found || open.contains(&expand_id(t.id, e));
                         if step.detail.as_ref().is_none_or(|d| d.full != full) {
                             step.detail = Some(Box::new(Detail::new(id | DETAIL, call, full)))
@@ -175,7 +276,9 @@ impl Feed {
                     }
                 }
                 EntryKind::Score => {
-                    for (p, part) in t.score.iter().enumerate() {
+                    if let Some(p) = s.open_part
+                        && let Some(part) = t.score.get(p)
+                    {
                         let text = part_text(part);
                         self.text.update(
                             id | PART | (p as u64) << 24,
@@ -191,6 +294,11 @@ impl Feed {
     /// Lets go of the rows of texts that no pass from `pass` on has used.
     fn rest(&mut self, pass: u64) {
         self.text.rest(pass);
+        for reply in self.replies.values_mut() {
+            for (_, shown) in &mut reply.parts {
+                shown.rest(pass)
+            }
+        }
         self.plain.retain(|id, _| id & HEADING == 0);
         let lines = self.plain.iter_mut();
         lines.for_each(|(_, (_, text))| text.rest(pass))
@@ -291,6 +399,7 @@ struct Plan<'a> {
     steps: Steps,
     parsed: &'a HashMap<usize, Step>,
     text: &'a MarkdownCache,
+    replies: &'a HashMap<usize, Sections>,
     plain: &'a HashMap<u64, (u64, Shown)>,
     newest: Option<usize>,
     shown: f32,
@@ -318,7 +427,19 @@ impl<'a> Plan<'a> {
             (self.text.get(id)?, Source::Markdown(part_text(part), files))
         } else if kind == EntryKind::Reply {
             let text = shown_text(t, e, self.newest, self.shown);
-            (self.text.get(id)?, Source::Markdown(text, files))
+            if let Some(full) = self.text.get(e as u64) {
+                (full, Source::Markdown(text, files))
+            } else {
+                let reply = self.replies.get(&e)?;
+                let (range, shown) = reply.parts.get((id / SECTION) as usize)?;
+                let part = &text[range.clone()];
+                let source = if reply.plain {
+                    Source::Lines(part, files, INK)
+                } else {
+                    Source::Markdown(part, files)
+                };
+                (shown, source)
+            }
         } else {
             let tone = if kind == EntryKind::Fault { FAULT } else { INK };
             let text = entry_text(&t.entries[e]);
@@ -464,7 +585,17 @@ impl<'a> Plan<'a> {
                 }
                 EntryKind::Reply => {
                     self.rows.push(Row::Head(e));
-                    self.body(ui, look, id, width)
+                    if let Some(reply) =
+                        self.replies.get(&e).filter(|_| self.text.get(id).is_none())
+                    {
+                        for part in 0..reply.parts.len() {
+                            if let Some(at) = self.reply(id | (part as u64 * SECTION)) {
+                                self.rows.push(Row::Section(at))
+                            }
+                        }
+                    } else {
+                        self.body(ui, look, id, width)
+                    }
                 }
                 EntryKind::Step if item.checkpoint != 0 => self.rows.push(Row::Restored(e)),
                 EntryKind::Step => self.step(e, 0),
@@ -496,10 +627,14 @@ impl<'a> Plan<'a> {
 pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     let Scene { look, feed, .. } = scene;
     let look = &*look;
+    if s.stage.threads[i].away.is_some() {
+        *feed = Feed::default();
+        ui.column().fill().children(|_| {});
+        return;
+    }
     let id = s.stage.threads[i].id;
     let shown = Some((id, s.history.cuts));
-    let opened_now = feed.thread != shown;
-    if opened_now {
+    if feed.thread != shown {
         *feed = Feed {
             thread: shown,
             shown: f32::MAX,
@@ -550,6 +685,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         parsed: &feed.steps,
         texts: vec![],
         text: &feed.text,
+        replies: &feed.replies,
         plain: &feed.plain,
         newest,
         shown: feed.shown,
@@ -602,7 +738,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         if !query.is_empty() {
             read_all(&texts)
         }
-        pick.hits = matches(&texts, query);
+        pick.find(&texts, query);
         feed.found = Some((query.clone(), stamp))
     }
     // A result of the search over all threads names the entry to go to.
@@ -633,16 +769,28 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     let mut over = None;
     let mut opened = None;
     let mut matched_row = None;
+    if feed.pass == 1 {
+        let bytes = t.entries.iter().map(|e| e.text.len()).sum::<usize>();
+        feed.estimate = (bytes as f32 / rows.len() as f32 / 90.).clamp(1., 12.);
+    }
+    let mut names = std::collections::HashSet::new();
     let list = ui.key(("feed", id), |ui| {
         let mut list = ui
             .list(rows.len())
-            .estimated_row_height(look.size * 1.3 + look.spacing(6.))
+            .estimated_row_height((look.size * 1.3 + look.spacing(6.)) * feed.estimate)
             .fill();
         if !s.reading.above {
             list = list.stick_to_end()
         }
         list.row_key(|k| row_key(&rows[k], &texts, k))
             .show(|ui, k| {
+                match rows[k] {
+                    Row::Section(at) | Row::Prompt(_, at, ..) | Row::Score(Some(at)) => {
+                        texts[at].index(&mut names)
+                    }
+                    Row::Text(at, ..) => texts[at as usize].index(&mut names),
+                    _ => {}
+                }
                 let row = ui.row().w_fill().pl(pad.left - edge).pr(pad.right - edge);
                 let (_, area) = row.children_with_response(|ui| {
                     let sheet = ui.column().w_fill().px(edge);
@@ -669,7 +817,9 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     if let Some(e) = place_of
         && found.is_none()
     {
-        if let Some(row) = rows.iter().position(|row| row.entry() == Some(e)) {
+        let files = |row: &Row| query.is_empty() && matches!(row, Row::Outputs(at) if *at == e);
+        let row = rows.iter().position(files);
+        if let Some(row) = row.or_else(|| rows.iter().position(|row| row.entry() == Some(e))) {
             ui.scroll_to_row(&list, row)
         }
     } else if feed.revealing > 0
@@ -684,6 +834,7 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         };
         let row = matched_row.map(|(k, _)| k).or_else(|| {
             rows.iter().position(|row| match row {
+                Row::Section(at) => *at == node.entry,
                 &Row::Text(at, row, part) => row as usize == node.row && holds(at as usize, part),
                 Row::Prompt(_, at, lines, part, _) => {
                     lines.contains(&node.row) && holds(*at, *part)
@@ -717,11 +868,15 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     if let Some(text) = pick.quoted(ui, look, &texts, &list) {
         s.send(Msg::Read(Read::Quote(text)))
     }
-    if opened_now || searched && query.is_empty() {
+    if searched && query.is_empty() {
         crate::memory::give_back_memory()
     }
     if let Some(link) = opened {
         s.send(Msg::Read(Read::Open(Destination::Link(link.to_owned()))))
+    }
+    if !names.is_empty() {
+        s.reading.files.pending.extend(names);
+        ui.request_repaint()
     }
     let count = pick.hits.len();
     if place_of.is_some() {
@@ -764,6 +919,7 @@ fn row_key(row: &Row, texts: &[Text<'_>], k: usize) -> (u8, u64, usize, usize) {
     match row {
         Row::Gap(_) => (0, 0, k, 0),
         Row::Head(e) => (1, *e as u64, 0, 0),
+        Row::Section(at) => (12, texts[*at].id(), 0, 0),
         &Row::Text(at, row, part) => {
             let part = part.map_or(0, |(_, part)| part as usize);
             (2, texts[at as usize].id(), row as usize, part)
@@ -804,6 +960,32 @@ impl<'a> Sheet<'a, '_> {
         let (s, look) = (self.s, self.look);
         match row {
             Row::Gap(height) => ui.row().size(1, *height).children(|_| {}),
+            &Row::Section(at) => {
+                let reply = self.texts[at].reply();
+                let mut link = None;
+                let (_, area) = ui
+                    .column()
+                    .w_fill()
+                    .when(reply.id >= SECTION && !self.texts[at].continuation(), |c| {
+                        c.pt(look.spacing(10.))
+                    })
+                    .children_with_response(|ui| {
+                        for (row, block) in reply.blocks.iter().enumerate() {
+                            let opened = ui.key(row, |ui| {
+                                if matches!(block.kind, Kind::Media(..)) {
+                                    self.media(ui, pick, at, row)
+                                } else {
+                                    render_row(ui, look, pick, at, reply, row, None)
+                                }
+                            });
+                            link = opened.or(link)
+                        }
+                    });
+                return (
+                    link,
+                    area.hovered().then_some((reply.id & (PARTS - 1)) as usize),
+                );
+            }
             &Row::Text(at, row, part) => {
                 let (at, row) = (at as usize, row as usize);
                 let part = part.map(|(width, part)| (width, part as usize));

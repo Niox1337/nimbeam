@@ -1,9 +1,9 @@
 use crate::*;
 use nimbeam_core::{
-    Agent, Aspect, Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Purpose,
-    SetupRun, Wake, ask_signed, conduct, configure_proxy, finish_saves, hang_up_all, installed,
-    list_models, no_models, on_saved, open_sign_in, poll_login, quit, remove_unused, sign_out,
-    timeline_dir, use_key_agent, with_path,
+    Agent, Aspect, Errand, Login, Member, ModelSearch, Models, News, Player, Probe, Prompt,
+    Purpose, SetupRun, Wake, ask_signed, conduct, configure_proxy, finish_saves, hang_up_all,
+    installed, list_models, no_models, on_saved, open_sign_in, poll_login, quit, remove_unused,
+    sign_out, timeline_dir, use_key_agent, with_path,
 };
 use nimbeam_locale::t;
 use std::{
@@ -65,6 +65,163 @@ impl Alarm {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Opening {
+    waiting: VecDeque<(Msg, Option<Prompt>)>,
+    failed: Option<u64>,
+    last: Option<Instant>,
+    pending: Option<(u64, Instant)>,
+    reading: Option<(u64, Worker<std::io::Result<nimbeam_core::Thread>>)>,
+}
+
+impl Opening {
+    fn select(&mut self, id: u64, now: Instant) {
+        let repeating = self
+            .last
+            .replace(now)
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(120));
+        let delay = Duration::from_millis(if repeating { 55 } else { 12 });
+        self.pending = Some((id, now + delay));
+    }
+
+    fn restore_prompts(&mut self, s: &mut State) {
+        for (_, prompt) in self.waiting.iter_mut().rev() {
+            if let Some(prompt) = prompt.take() {
+                s.composer.prepend_prompt(prompt)
+            }
+        }
+    }
+
+    pub(crate) fn fail(&mut self, s: &mut State, dir: &str) {
+        self.failed = s.current;
+        s.reading.refresh = false;
+        self.restore_prompts(s);
+        self.messages(s, dir);
+        if self.failed.is_some() {
+            s.notice = t!("Could not read this conversation. The file was kept.").into()
+        }
+    }
+
+    fn sent_prompt(s: &mut State, msg: &Msg) -> Option<Prompt> {
+        if !matches!(
+            msg,
+            Msg::Send | Msg::Prompt(PromptMsg::Background) | Msg::Side(SideMsg::Ask(None))
+        ) {
+            return None;
+        }
+        let prompt = s.composer.prompt();
+        s.composer.clear();
+        Some(prompt)
+    }
+
+    pub(crate) fn messages(&mut self, s: &mut State, dir: &str) {
+        let mut waiting = take(&mut self.waiting);
+        while let Some((msg, prompt)) = waiting.pop_front().or_else(|| s.next().map(|m| (m, None)))
+        {
+            let open = matches!(msg, Msg::Open(_));
+            let needs = !open
+                && message_history(s, &msg).is_some_and(|id| {
+                    s.current == Some(id)
+                        && s.at().is_some_and(|i| s.stage.threads[i].away.is_some())
+                });
+            if needs && self.failed != s.current {
+                let prompt = prompt.or_else(|| Self::sent_prompt(s, &msg));
+                waiting.push_front((msg, prompt));
+                while let Some(msg) = s.next() {
+                    let prompt = Self::sent_prompt(s, &msg);
+                    waiting.push_back((msg, prompt))
+                }
+                self.waiting = waiting;
+                break;
+            }
+            let ready = match msg {
+                Msg::Open(id) => s.stage.find(id).is_some(),
+                _ => !needs && prepare_message(s, dir, &msg),
+            };
+            if !ready {
+                continue;
+            }
+            let before = s.current;
+            if let Some(prompt) = prompt
+                && (s.composer.history.is_none()
+                    || !prompt.text.is_empty()
+                    || !prompt.files.is_empty())
+            {
+                replay_prompt(s, msg, prompt)
+            } else if !matches!(msg, Msg::Compose(Writing::History(_)))
+                || s.composer.history.is_some()
+                || s.composer.field.is_empty()
+            {
+                s.update(msg)
+            }
+            if open || s.current != before {
+                self.failed = None;
+            }
+        }
+        if let Some(id) = s.current
+            && self.failed != Some(id)
+            && s.at().is_some_and(|i| s.stage.threads[i].away.is_some())
+        {
+            if self
+                .reading
+                .as_ref()
+                .is_some_and(|(target, _)| *target == id)
+            {
+                self.pending = None
+            } else if self.pending.is_none_or(|(target, _)| target != id) {
+                self.select(id, Instant::now())
+            }
+        }
+    }
+
+    fn poll(&mut self, s: &mut State, dir: &str, notify: &Notify, ui: &mut cpui::Ui<'_>) {
+        if let Some((target, worker)) = &self.reading {
+            let result = match worker.result() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                result => result,
+            };
+            if self.pending.is_none()
+                && s.current == Some(*target)
+                && let Some(i) = s.at().filter(|&i| s.stage.threads[i].away.is_some())
+            {
+                let thread = &mut s.stage.threads[i];
+                if let Ok(Ok(loaded)) = result
+                    && thread.install_entries(loaded)
+                {
+                    s.reading.refresh = true;
+                    s.look_at()
+                } else {
+                    self.fail(s, dir)
+                }
+            }
+            self.reading = None
+        }
+        let Some((id, due)) = self.pending else {
+            return;
+        };
+        let Some(i) = s
+            .at()
+            .filter(|&i| s.current == Some(id) && s.stage.threads[i].away.is_some())
+        else {
+            self.pending = None;
+            return;
+        };
+        if let Some(left) = due.checked_duration_since(Instant::now()) {
+            ui.request_repaint_after(left);
+            return;
+        }
+        self.pending = None;
+        let mut thread = s.stage.threads[i].clone();
+        let folder = dir.to_owned();
+        match Worker::start(notify, move || {
+            thread.read_entries(&folder).map(|()| thread)
+        }) {
+            Ok(worker) => self.reading = Some((id, worker)),
+            Err(_) => self.fail(s, dir),
+        }
+    }
+}
+
 /// The processes, threads and channels behind the window.
 pub struct Work {
     pub dir: String,
@@ -96,6 +253,7 @@ pub struct Work {
     ranks: Option<(Worker<nimbeam_core::Rankings>, Arc<AtomicUsize>)>,
     listing: (Sender<Listing>, Receiver<Listing>),
     tasks: Vec<Task>,
+    opening: Opening,
     scans: Option<Worker<ReviewResult>>,
     pulls: Option<Worker<PullReply>>,
     watched: Option<Worker<WatchReply>>,
@@ -170,6 +328,7 @@ impl Work {
             ranks: None,
             listing: mpsc::channel(),
             tasks: vec![],
+            opening: Opening::default(),
             scans: None,
             pulls: None,
             watched: None,
@@ -201,11 +360,7 @@ impl Work {
 
     /// Applies the queued messages in order.
     pub fn messages(&mut self, s: &mut State) {
-        while let Some(msg) = s.next() {
-            if prepare_message(s, &self.dir, &msg) {
-                s.update(msg)
-            }
-        }
+        self.opening.messages(s, &self.dir);
         if s.save_settings {
             s.brief()
         }
@@ -323,9 +478,6 @@ impl Work {
             }
         }
         result_work(s, &mut self.results, &self.notify);
-        if s.reading.refresh || !s.stage.live.is_empty() {
-            index_files(s, &mut self.tasks, &self.notify)
-        }
         folder_tasks(s, &mut self.tasks, &self.notify);
         if run_cues(s, &self.dir, now) {
             due = Some(now)
@@ -342,15 +494,14 @@ impl Work {
                 continue;
             }
             bring_forward();
-            let msg = Msg::Open(id);
-            if prepare_message(s, &self.dir, &msg) {
+            if s.stage.find(id).is_some() {
                 if s.file.open() {
                     if !saved_document(s) {
                         continue;
                     }
                     s.update(Msg::File(FileMsg::Close))
                 }
-                s.update(msg)
+                s.send(Msg::Open(id))
             }
         }
         for news in heard() {
@@ -401,6 +552,7 @@ impl Work {
     /// Work that needs the window: dialogs, the clipboard and pictures at the scale of the display.
     pub fn window(&mut self, s: &mut State, ui: &mut cpui::Ui<'_>) {
         use cpui::{FileDialog, FileDialogOutcome};
+        self.opening.poll(s, &self.dir, &self.notify, ui);
         paste_key(s, ui);
         settings_work(s, &self.dir, &mut self.settings, ui, &self.notify);
         picture_work(s, &mut self.pictures, ui, &self.notify);
@@ -855,6 +1007,7 @@ impl Work {
     pub fn close(&mut self, s: &mut State) {
         clock(s);
         self.messages(s);
+        self.opening.restore_prompts(s);
         keep_instructions(s, 0, true);
         if let Some(config) = &mut self.config {
             poll_config(s, config, true)

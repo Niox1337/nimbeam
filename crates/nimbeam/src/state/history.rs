@@ -34,13 +34,61 @@ pub fn ensure_entries(s: &mut State, dir: &str, i: usize) -> bool {
     s.notice = t!("Could not read this conversation. The file was kept.").into();
     false
 }
-pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
-    let id = match msg {
+impl Composer {
+    pub(crate) fn prepend_prompt(&mut self, mut prompt: Prompt) {
+        if !prompt.text.is_empty() {
+            if !self.field.is_empty() {
+                prompt.text.push('\n');
+                prompt.text.push_str(&self.field)
+            }
+            self.show(prompt.text)
+        }
+        self.add_files(prompt.files)
+    }
+}
+
+pub(crate) fn replay_prompt(s: &mut State, msg: Msg, prompt: Prompt) {
+    let before = s.current;
+    let mut next = take(&mut s.composer);
+    s.composer.drafts = take(&mut next.drafts);
+    s.composer.show(prompt.text);
+    s.composer.files = prompt.files;
+    s.update(msg);
+    if !next.has_prompt() {
+        return;
+    }
+    if let Some(id) = before.filter(|_| s.current != before) {
+        s.composer.drafts.edit(id, |d| d.prompt = next.prompt())
+    } else {
+        next.drafts = take(&mut s.composer.drafts);
+        if s.composer.has_prompt() {
+            next.prepend_prompt(s.composer.prompt())
+        }
+        s.composer = next
+    }
+}
+
+pub(crate) fn message_history(s: &State, msg: &Msg) -> Option<u64> {
+    match msg {
+        Msg::Send
+        | Msg::Compose(Writing::History(_))
+        | Msg::Meter(MeterMsg::Continue | MeterMsg::Compact)
+        | Msg::Prompt(PromptMsg::Background)
+        | Msg::Side(SideMsg::Ask(_))
+        | Msg::Read(Read::LastReply | Read::Retry)
+        | Msg::Timeline(TimelineMsg::Prompts)
+        | Msg::Play
+        | Msg::Continue { .. } => s.current,
         Msg::Open(id)
         | Msg::Fork(id, _)
         | Msg::ForkApart(id)
-        | Msg::Search(SearchMsg::Find(id, ..)) => *id,
-        _ => return true,
+        | Msg::Search(SearchMsg::Find(id, ..)) => Some(*id),
+        _ => None,
+    }
+}
+pub fn prepare_message(s: &mut State, dir: &str, msg: &Msg) -> bool {
+    let Some(id) = message_history(s, msg) else {
+        return true;
     };
     let Some(i) = s.stage.find(id) else {
         return false;
@@ -193,7 +241,7 @@ pub fn keep(s: &mut State, dir: &str) {
             save_later(dir, &s.stage.threads[i], true)
         }
     }
-    for t in take(&mut s.stage.archives) {
+    for mut t in take(&mut s.stage.archives) {
         let id = t.id;
         let saved = !saves.contains(&id) && !s.unsaved.contains(&id) && !saving(dir, id)
             || save_thread(dir, &t, &mut s.unsaved).is_ok();
@@ -204,6 +252,7 @@ pub fn keep(s: &mut State, dir: &str) {
                 action: PutAway::Archived,
                 before: Inbox::default(),
             });
+            t.drop_entries();
             s.inbox.archived = Some(t)
         } else {
             s.notice = t!("\"{title}\" could not be archived.", title = t.title);

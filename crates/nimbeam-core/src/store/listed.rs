@@ -32,7 +32,7 @@ fn gate() -> MutexGuard<'static, ()> {
     GATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn stamp(meta: &fs::Metadata) -> io::Result<(u64, u64)> {
+pub(super) fn stamp(meta: &fs::Metadata) -> io::Result<(u64, u64)> {
     let changed = meta.modified()?.duration_since(UNIX_EPOCH);
     Ok((meta.len(), changed.map_or(0, |at| at.as_nanos() as u64)))
 }

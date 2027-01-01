@@ -63,20 +63,54 @@ fn pinning_a_closed_thread_preserves_its_history_and_refuses_damaged_or_misplace
         ),
         1
     );
+    let mut reading = threads[0].clone();
+    threads[0].inbox.place = Place::Settled(1);
+    t.inbox = threads[0].inbox;
+    save(dir, &threads[0])?;
+    let mut rename = threads[0].clone();
+    reading.read_entries(dir)?;
     threads[0].pinned = true;
     t.pinned = true;
     save(dir, &threads[0])?;
     assert!(threads[0].away.is_some());
     assert_eq!(fs::read_to_string(&path)?, serde_json::to_string(&t)?);
+    assert!(threads[0].install_entries(reading));
+    rename.pinned = true;
+    rename.title = "Renamed".into();
+    save(dir, &rename)?;
+    threads[0].title.clone_from(&rename.title);
+    threads[0].push(EntryKind::Prompt, Agent::Claude, "Next");
+    save(dir, &threads[0])?;
+    t = threads[0].clone();
+    assert_eq!(fs::read(&path)?, serde_json::to_vec(&t)?);
+    threads[0].drop_entries();
+    t.entries[2].text = "Replaced".into();
+    fs::write(&path, serde_json::to_vec(&t)?)?;
+    threads[0].read_entries(dir)?;
+    assert_eq!(threads[0].entries[2].text, "Replaced");
+    threads[0].queue.push(Queued::default());
+    save(dir, &threads[0])?;
+    let mut queued = load(dir).remove(0);
+    assert!(queued.away.is_none());
+    let changed = fs::read_to_string(&path)?.replace("Replaced", "External");
+    write_whole(&path, &changed)?;
+    queued.pinned = false;
+    assert!(save(dir, &queued).is_err());
+    assert_eq!(fs::read_to_string(&path)?, changed);
+    threads[0].drop_entries();
+    let mut array = serde_json::to_value(&t)?;
+    array["entries"][2] = serde_json::json!(["Reply", "Claude", "Replaced"]);
     let mut other = t.clone();
     other.id = 8;
     t.entries.clear();
     for damaged in [
         "{".to_owned(),
+        array.to_string(),
         serde_json::to_string(&other)?,
         serde_json::to_string(&t)?,
     ] {
         fs::write(&path, &damaged)?;
+        assert!(threads[0].read_entries(dir).is_err());
         assert!(save(dir, &threads[0]).is_err());
         assert_eq!(fs::read_to_string(&path)?, damaged);
     }

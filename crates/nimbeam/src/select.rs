@@ -1,14 +1,18 @@
 use crate::Shelf;
 use crate::view::{
     inline::{Run, spans},
-    markdown::{DiagramView, Kind, Text},
+    markdown::{Kind, Text},
     palettes::{ACCENT, WAIT},
     theme::Look,
     widgets::{icon_button, panel},
 };
 use cpui::{Color, Font, FontSystem, Key, Rect, Response, Sizing, TextDirection, Ui};
 use nimbeam_locale::t;
-use std::{ops::Range, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    time::Duration,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -150,11 +154,14 @@ pub struct Pick {
     pub outside: bool,
     pub copy: bool,
     pub hits: Vec<(Node, Range<usize>)>,
+    /// The hit and end byte of a match continuing at the start of a section.
+    continued: HashMap<usize, (usize, usize)>,
     pub current: usize,
     pub current_line: Option<Rect>,
     pub(crate) export: Option<crate::Export>,
     pub(crate) hovered_code: Option<(u64, usize)>,
     pub(crate) next_code: Option<(u64, usize)>,
+    pub(crate) sources: HashSet<(u64, usize)>,
     nearest: Option<((f32, f32), Place)>,
     formula: Option<(Node, Range<usize>)>,
     /// The first and the last text drawn, with the top of one and the bottom of the other.
@@ -325,7 +332,8 @@ impl Pick {
             self.to = Some(here)
         } else if self.from.is_none() {
             let block = &entries[here.node.entry].reply().blocks[here.node.row];
-            let drawing = matches!(&block.kind, Kind::Diagram(DiagramView {plain,..}) | Kind::Formula(plain) if !plain.get());
+            let drawing = matches!(block.kind, Kind::Diagram(_) | Kind::Formula)
+                && !self.sources.contains(&(here.node.id, here.node.row));
             let range =
                 if let Some((_, range)) = self.formula.take().filter(|(n, _)| *n == here.node) {
                     range
@@ -381,7 +389,9 @@ impl Pick {
                 break;
             }
             if let Some(part) = self.part(node, text) {
-                if let Some(prev) = above {
+                if let Some(prev) = above
+                    && !entries[node.entry].continuation()
+                {
                     out.push(if prev.entry == node.entry && prev.row == node.row {
                         ' '
                     } else {
@@ -428,26 +438,28 @@ impl Pick {
     }
     pub fn marks(&self, ui: &mut Ui<'_>, look: &Look, t: &Drawn<'_>, height: f32) {
         let selected = self.part(t.node, t.text);
+        if selected.is_none() && self.hits.is_empty() {
+            return;
+        }
         let original = t.node.original();
         let start = self.hits.partition_point(|(node, part)| {
             *node < original || *node == original && part.end <= t.range.start
         });
+        let continued = self
+            .continued
+            .get(&original.entry)
+            .map(|&(i, end)| (i, 0..end));
         let hits = self.hits[start..]
             .iter()
-            .take_while(|(node, part)| *node == original && part.start < t.range.end);
-        if selected.is_none() && self.hits.get(start).is_none_or(|(n, _)| *n != original) {
-            return;
-        }
+            .take_while(|(node, part)| *node == original && part.start < t.range.end)
+            .enumerate()
+            .map(|(i, (_, part))| (start + i, part.clone()));
         let mut boxes = Vec::new();
-        for (i, (_, part)) in hits.enumerate() {
-            let c = look.color(WAIT).alpha(if start + i == self.current {
-                0.56
-            } else {
-                0.24
-            });
-            t.boxes(ui.font_system(), part.clone(), height, |r| {
-                boxes.push((r, c))
-            });
+        for (i, part) in continued.into_iter().chain(hits) {
+            let c = look
+                .color(WAIT)
+                .alpha(if i == self.current { 0.56 } else { 0.24 });
+            t.boxes(ui.font_system(), part, height, |r| boxes.push((r, c)));
         }
         if let Some(part) = selected {
             let c = look.color(ACCENT);
@@ -514,8 +526,12 @@ impl Pick {
         if self.held {
             let view = ui.scroll_viewport(area).unwrap_or_else(|| area.rect());
             let margin = if self.clicks == 1 { 8. } else { 0. };
+            // The vertical scrollbar occupies a 14 point gutter at its widest.
+            let on_bar = self.x >= view.right() - 14.
+                && ui.scroll_metrics(area).is_some_and(|m| m.max_offset() > 0.);
             if ui.input().pressed
                 && (!view.contains(self.x, self.y)
+                    || on_bar
                     || self
                         .nearest
                         .is_none_or(|((dy, dx), _)| dy > margin || self.clicks > 1 && dx > 0.))
@@ -600,18 +616,46 @@ fn drawn<'a>(
             })
         })
 }
-pub fn matches(entries: &[Text<'_>], query: &str) -> Vec<(Node, Range<usize>)> {
-    let mut hits = Vec::new();
-    if query.is_empty() {
-        return hits;
-    }
-    let needle = query.to_ascii_lowercase();
-    for (node, text) in drawn(entries, 0, false) {
-        for (at, _) in text.to_ascii_lowercase().match_indices(&needle) {
-            hits.push((node, at..at + needle.len()))
+impl Pick {
+    /// Search across plain sections while keeping a single hit for navigation.
+    pub fn find(&mut self, entries: &[Text<'_>], query: &str) {
+        self.hits = Vec::new();
+        self.continued = HashMap::new();
+        if query.is_empty() {
+            return;
+        }
+        let needle = query.to_ascii_lowercase();
+        let mut cells = drawn(entries, 0, false).peekable();
+        let mut body = String::new();
+        let mut parts = Vec::new();
+        while let Some((node, text)) = cells.next() {
+            body.clear();
+            body.push_str(text);
+            parts.clear();
+            parts.push((node, 0));
+            while let Some((next, text)) = cells.next_if(|(n, _)| entries[n.entry].continuation()) {
+                parts.push((next, body.len()));
+                body.push_str(text);
+            }
+            body.make_ascii_lowercase();
+            let mut part = 0;
+            for (at, _) in body.match_indices(&needle) {
+                while part + 1 < parts.len() && parts[part + 1].1 <= at {
+                    part += 1
+                }
+                let (node, from) = parts[part];
+                let end = at + needle.len();
+                self.hits.push((node, at - from..end - from));
+                for &(next, start) in &parts[part + 1..] {
+                    if start >= end {
+                        break;
+                    }
+                    self.continued
+                        .insert(next.entry, (self.hits.len() - 1, end - start));
+                }
+            }
         }
     }
-    hits
 }
 
 #[test]

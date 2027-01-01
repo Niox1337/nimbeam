@@ -29,8 +29,7 @@ fn next_question_cycles_by_arrival_and_return_never_answers_the_focused_card() {
     s.update(Msg::Timeline(TimelineMsg::Search));
     s.update(Msg::Search(SearchMsg::Query("Next question".into())));
     s.update(Msg::Search(SearchMsg::Visit));
-    let msg = s.next().expect("action");
-    s.update(msg);
+    s.settle();
     for (k, id) in [9, 8, 10, 9].into_iter().enumerate() {
         if k > 0 {
             s.update(Msg::Timeline(TimelineMsg::Question))

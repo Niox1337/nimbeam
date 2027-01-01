@@ -181,7 +181,6 @@ pub(super) enum Marker {
 }
 
 pub struct DiagramView {
-    pub plain: Cell<bool>,
     pub(super) chart: Option<Box<XYChart>>,
 }
 
@@ -204,9 +203,7 @@ pub enum Kind {
     Code {
         first: usize,
     },
-    /// A formula with its source in the cell, and whether that source is shown.
-    Formula(Cell<bool>),
-    /// A Mermaid diagram with its source in the cell, and whether that source is shown.
+    Formula,
     Diagram(DiagramView),
     /// A picture, a video or a sound with its link. The cell holds the name.
     Media(Media, String),
@@ -329,20 +326,22 @@ fn inline(from: &md::Inline, files: &Files, tone: Tone, strong: bool) -> Inline 
 fn open_fence(source: &str) -> bool {
     let mut fence = None;
     for line in source.lines() {
-        let line = line.trim_start_matches(|c: char| " \t>-*+.)".contains(c) || c.is_ascii_digit());
-        let Some(c @ ('`' | '~')) = line.chars().next() else {
-            continue;
-        };
-        let len = line.bytes().take_while(|&b| b == c as u8).count();
-        match fence {
-            None if len >= 3 => fence = Some((c, len)),
-            Some((mark, n)) if mark == c && len >= n && line[len..].trim().is_empty() => {
-                fence = None
-            }
-            _ => {}
-        }
+        fence_line(&mut fence, line)
     }
     fence.is_some()
+}
+
+pub(super) fn fence_line(fence: &mut Option<(char, usize)>, line: &str) {
+    let line = line.trim_start_matches(|c: char| " \t>-*+.)".contains(c) || c.is_ascii_digit());
+    let Some(c @ ('`' | '~')) = line.chars().next() else {
+        return;
+    };
+    let len = line.bytes().take_while(|&b| b == c as u8).count();
+    match *fence {
+        None if len >= 3 => *fence = Some((c, len)),
+        Some((mark, n)) if mark == c && len >= n && line[len..].trim().is_empty() => *fence = None,
+        _ => {}
+    }
 }
 
 /// Where the rows of nested blocks go.
@@ -437,10 +436,7 @@ impl Rows<'_> {
         if known {
             self.add(
                 at,
-                Kind::Diagram(DiagramView {
-                    plain: Cell::default(),
-                    chart,
-                }),
+                Kind::Diagram(DiagramView { chart }),
                 vec![Inline::plain(text)],
             )
         }
@@ -484,7 +480,7 @@ impl Rows<'_> {
             }
             md::Block::Math(text, _) => {
                 let body = Inline::plain(&format!("$$\n{}\n$$", text.trim()));
-                self.add(at, Kind::Formula(Cell::default()), vec![body])
+                self.add(at, Kind::Formula, vec![body])
             }
             md::Block::Rule(_) => self.add(at, Kind::Rule, vec![]),
             md::Block::Quote(alert, blocks) => {
@@ -660,6 +656,7 @@ pub struct Shown {
     width: Cell<Option<(Measure, f32)>>,
     /// The last pass that used the rows.
     used: Cell<u64>,
+    indexed: Cell<bool>,
 }
 /// The width, the size of the text and the revision of the look that lines were counted for.
 pub(super) type Measure = (f32, f32, u64);
@@ -680,15 +677,23 @@ impl Long {
     }
 }
 impl Shown {
-    pub fn new(reply: Reply) -> Self {
-        let mut shown = Self {
-            id: reply.id,
+    pub(super) fn invalidate(&mut self) {
+        *self = Self::deferred(self.id)
+    }
+    pub(super) fn deferred(id: u64) -> Self {
+        Self {
+            id,
             count: 0,
-            reply: OnceCell::from(reply),
+            reply: OnceCell::new(),
             long: None,
             width: Cell::default(),
             used: Cell::new(0),
-        };
+            indexed: Cell::new(false),
+        }
+    }
+    pub fn new(reply: Reply) -> Self {
+        let mut shown = Self::deferred(reply.id);
+        let _ = shown.reply.set(reply);
         shown.note();
         shown
     }
@@ -698,12 +703,9 @@ impl Shown {
         let lines = text.split('\n').enumerate();
         let long = lines.filter(|(_, line)| split && line.len() >= LONG);
         Self {
-            id,
             count: text.split('\n').count(),
-            reply: OnceCell::new(),
             long: Long::of(long.map(|(row, _)| row).collect()),
-            width: Cell::default(),
-            used: Cell::new(0),
+            ..Self::deferred(id)
         }
     }
     /// Takes over what stays known without the rows.
@@ -748,6 +750,26 @@ impl<'a> Text<'a> {
         self.shown.used.set(self.pass);
         let read = || self.source.read(self.shown.id);
         self.shown.reply.get_or_init(read)
+    }
+    pub(crate) fn continuation(self) -> bool {
+        self.id() >= super::feed::SECTION && matches!(self.source, Source::Lines(..))
+    }
+    pub(super) fn index(self, names: &mut std::collections::HashSet<String>) {
+        if self.shown.indexed.replace(true) {
+            return;
+        }
+        let (text, md) = match self.source {
+            Source::Markdown(text, _) => (text, true),
+            Source::Lines(text, ..) => (text, false),
+            Source::Kept => return,
+        };
+        let text = text.replace("**", "").replace('`', "");
+        for a in addresses(&text, md) {
+            let name = super::inline::address_name(&text, a);
+            if !name.contains("://") {
+                names.insert(name.into_owned());
+            }
+        }
     }
     /// The width that `measure` finds for the rows, kept until `at` changes.
     pub(super) fn width(self, at: Measure, measure: impl FnOnce(&Reply) -> f32) -> f32 {
@@ -1002,6 +1024,7 @@ impl MarkdownCache {
                         (Some(growth), Some(reply)) if let Some(delta) = delta(growth) => {
                             growth.append(reply, delta, files, renew);
                             entry.shown.note();
+                            entry.shown.indexed.set(false);
                             entry.revision = revision;
                             entry.generation = files.generation
                         }
@@ -1018,6 +1041,9 @@ impl MarkdownCache {
     }
     pub fn get(&self, id: u64) -> Option<&Shown> {
         self.entries.get(&id).map(|e| &e.shown)
+    }
+    pub(super) fn remove(&mut self, id: u64) {
+        self.entries.remove(&id);
     }
     /// Lets go of what only a growing text needs, and of rows that were never used.
     pub fn settle(&mut self, id: u64) {

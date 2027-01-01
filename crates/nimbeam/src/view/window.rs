@@ -324,6 +324,7 @@ fn page(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
         return;
     }
     let Some(i) = s.at() else {
+        scene.feed = Feed::default();
         let look = &scene.look;
         top_bar(ui, s, look, column_pad(look, 0., 0., 0.)).children(|ui| {
             bar_title(ui, look, t!("New thread"), &[]);

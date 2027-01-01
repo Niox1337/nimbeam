@@ -227,7 +227,15 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
         _ => FAINT,
     };
     let height = (look.font(12., Face::Mono, false).size + look.spacing(14.)).max(26.);
-    let step = sheet.steps.get(&e);
+    let mut title_step = ui.local_mut(
+        ("step", &item.text),
+        super::feed::console::Step::default,
+        std::mem::take,
+    );
+    let step = sheet.steps.get(&e).unwrap_or_else(|| {
+        title_step.read(item, call);
+        &title_step
+    });
     let words = step_words(&item.text);
     let row = ui.row().w_fill().pl(18. * depth.min(5) as f32);
     row.children(|ui| {
@@ -246,7 +254,7 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
                     symbol(ui, look, step_mark(&item.text), 12., tone)
                 }
             });
-            let edits = step.and_then(|step| step.edits);
+            let edits = step.edits;
             if let Some(entry) = title {
                 let reply = sheet.texts[entry].reply();
                 let node = Node {
@@ -274,7 +282,7 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
                     SOFT,
                 )
                 .w_fill();
-            } else if let Some(title) = step.and_then(|step| step.title.as_ref()) {
+            } else if let Some(title) = step.title.as_ref() {
                 super::code::command(ui, look, title, true);
             } else {
                 caption(ui, look, &words, 12., Face::Mono, tone).w_fill();
@@ -297,7 +305,7 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
             }
             // An open command shows both in its status line.
             let told = open && call.is_some() && item.exit_code.is_some();
-            if !told && let Some(tests) = step.and_then(|step| step.tests) {
+            if !told && let Some(tests) = step.tests {
                 tests.draw(ui, look, false)
             }
             if !told && !state.is_empty() {
@@ -319,7 +327,12 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
                 Msg::Activity(ActivityMsg::Fold(fold_id(t.id, e, false)))
             })
         })
-    })
+    });
+    ui.local_mut(
+        ("step", &item.text),
+        super::feed::console::Step::default,
+        |step| *step = title_step,
+    );
 }
 
 pub fn fold(ui: &mut Ui<'_>, look: &Look, open: bool) {

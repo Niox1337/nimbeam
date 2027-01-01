@@ -1,7 +1,7 @@
 use super::test_helper::*;
 use super::*;
 #[test]
-fn context_actions_keep_the_composer_still_and_continue_without_the_old_session() {
+fn context_actions_keep_the_composer_still_and_continue_without_the_old_session() -> Result {
     let mut s = sample();
     s.now_ms = 8;
     s.stage.threads[0].remember(Agent::Claude, "session", 0);
@@ -33,7 +33,13 @@ fn context_actions_keep_the_composer_still_and_continue_without_the_old_session(
     assert!(s.meters.open.is_none());
     s.update(Msg::Meter(MeterMsg::Open(Meter::Context)));
     assert_eq!(s.meters.open, Some(Meter::Context));
-    s.update(Msg::Meter(MeterMsg::Continue));
+    let temp = TempDir::new()?;
+    let dir = &temp.timeline();
+    save(dir, &s.stage.threads[0])?;
+    s.stage.threads[0].drop_entries();
+    let msg = Msg::Meter(MeterMsg::Continue);
+    assert!(prepare_message(&mut s, dir, &msg));
+    s.update(msg);
     assert_eq!(s.current, Some(8));
     assert_eq!(s.window_usage().size, 0);
     assert!(s.stage.threads[0].session(Agent::Claude, 0).is_empty());
@@ -43,6 +49,7 @@ fn context_actions_keep_the_composer_still_and_continue_without_the_old_session(
             .contains(TEXT)
     );
     assert_eq!(s.stage.threads[1].session(Agent::Claude, 0), "session");
+    Ok(())
 }
 #[test]
 fn antigravity_ring_follows_the_thread_model_then_the_session_model_then_the_tightest_group() {

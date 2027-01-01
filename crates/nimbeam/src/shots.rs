@@ -530,6 +530,18 @@ fn a_result_of_the_search_opens_at_its_entry() {
         let name = format!("line {wanted} of the talk");
         assert!(h.find(cpui_test::Role::Label, &name).is_some(), "{text}");
     }
+
+    let mut s = sample();
+    let i = s.at().unwrap();
+    let code = format!("```\nfirst\n{}last\n```", "x\n".repeat(2998));
+    s.stage.threads[i].push(EntryKind::Reply, Agent::Claude, code);
+    let mut h = window_of(s, 1000., 500.);
+    h.settle();
+    assert!(h.find(cpui_test::Role::Label, "last").is_some());
+    assert!(h.find(cpui_test::Role::Label, "first").is_none());
+    h.scroll_at((600., 200.), 0., -90_000.);
+    h.settle();
+    assert!(h.find(cpui_test::Role::Label, "last").is_none());
 }
 
 #[test]

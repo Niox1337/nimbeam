@@ -2,12 +2,16 @@ use crate::*;
 use list::history_count;
 pub(crate) use list::read_listed;
 pub(crate) use listed::forget_listed;
+use listed::stamp;
 use std::{
     collections::{BTreeSet, HashSet},
     env, fs,
     io::{self, Read, Write},
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 mod index;
@@ -230,15 +234,17 @@ fn invalid(path: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, path.to_owned())
 }
 
-fn read_thread(path: &str) -> io::Result<Thread> {
-    let bytes = fs::read(path)?;
-    let mut t: Thread = serde_json::from_slice(&bytes).map_err(|_| invalid(path))?;
-    history_count(&bytes, t.id).map_err(|_| invalid(path))?;
-    t.away = None;
-    t.source.clear();
-    t.close_reply();
-    Ok(t)
+/// Readers and saves share the digest of the last published history.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HistoryStamp(Arc<Mutex<Option<blake3::Hash>>>);
+
+// The file stamp is not part of the conversation.
+impl PartialEq for HistoryStamp {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
+impl Eq for HistoryStamp {}
 
 impl Thread {
     fn history_path(&self, dir: &str) -> io::Result<String> {
@@ -259,14 +265,34 @@ impl Thread {
         if self.away.is_none() {
             return Ok(());
         }
+        let mut version = self.history_stamp.0.lock().unwrap();
         let path = self.history_path(dir)?;
-        let saved = read_thread(&path)?;
-        if saved.id != self.id || (saved.entries.len() as u64) < self.entry_count() {
+        let bytes = stored(&path)?;
+        let digest = blake3::hash(&bytes);
+        if version.is_some_and(|old| old != digest) {
             return Err(invalid(&path));
         }
-        self.entries = saved.entries;
+        self.entries =
+            list::entries(&bytes, self.id, self.entry_count()).map_err(|_| invalid(&path))?;
+        *version = Some(digest);
+        drop(version);
         self.away = None;
+        self.close_reply();
         Ok(())
+    }
+
+    pub fn install_entries(&mut self, loaded: Thread) -> bool {
+        if self.away.is_none()
+            || loaded.id != self.id
+            || loaded.away.is_some()
+            || loaded.entry_count() < self.entry_count()
+        {
+            return false;
+        }
+        self.entries = loaded.entries;
+        self.history_stamp = loaded.history_stamp;
+        self.away = None;
+        true
     }
 }
 
@@ -287,11 +313,21 @@ fn save_rewound_entries(dir: &str, full: &Thread, short: &Thread) -> io::Result<
 fn save_entries(dir: &str, t: &Thread, fewer: bool) -> io::Result<()> {
     let path = format!("{dir}/{}.json", t.id);
     fs::create_dir_all(dir)?;
+    let mut version = t.history_stamp.0.lock().unwrap();
     let source = t.history_path(dir)?;
     let previous = match fs::symlink_metadata(&source) {
-        Ok(meta) if meta.is_file() => Some(fs::read(&source)?),
+        Ok(meta) if meta.is_file() => {
+            let bytes = stored(&source)?;
+            if version.is_some_and(|old| old != blake3::hash(&bytes)) {
+                return Err(invalid(&source));
+            }
+            Some(bytes)
+        }
         Err(e)
-            if e.kind() == io::ErrorKind::NotFound && t.away.is_none() && t.source.is_empty() =>
+            if e.kind() == io::ErrorKind::NotFound
+                && version.is_none()
+                && t.away.is_none()
+                && t.source.is_empty() =>
         {
             None
         }
@@ -359,6 +395,9 @@ fn save_entries(dir: &str, t: &Thread, fewer: bool) -> io::Result<()> {
     )?;
     if !replaced {
         return Err(invalid(&path));
+    }
+    if version.is_some() {
+        *version = Some(blake3::hash(&bytes))
     }
     Ok(())
 }
@@ -576,6 +615,12 @@ pub(crate) fn read_stored(path: &Path, bytes: &mut Vec<u8>) -> io::Result<()> {
     if path.extension().is_some_and(|end| end == "zst") {
         zstd::stream::copy_decode(file, bytes)
     } else {
-        file.read_to_end(bytes).map(drop)
+        let version = stamp(&file.metadata()?)?;
+        bytes.reserve(version.0 as usize);
+        file.read_to_end(bytes)?;
+        if stamp(&file.metadata()?)? != version {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
     }
 }

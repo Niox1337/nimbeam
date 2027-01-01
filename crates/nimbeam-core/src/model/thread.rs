@@ -107,6 +107,8 @@ pub struct Thread<E = Vec<Entry>> {
     pub away: Option<EntrySummary>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) source: String,
+    #[serde(skip)]
+    pub(crate) history_stamp: HistoryStamp,
     pub score: Vec<Part>,
     /// How the models of the score were chosen.
     #[serde(default, skip_serializing_if = "Policy::is_default")]
@@ -427,6 +429,7 @@ impl Thread {
             summary.record(&e);
         }
         self.away = Some(summary);
+        self.history_stamp = HistoryStamp::default();
     }
 }
 

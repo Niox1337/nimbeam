@@ -7,7 +7,7 @@ use super::{
     theme::{AppearanceExt, Look},
     widgets::icon_button,
 };
-use crate::select::{Pick, matches};
+use crate::select::Pick;
 use cpui::{App, Key, Ui};
 #[cfg(target_os = "macos")]
 use cpui::{FontSystem, TextDirection};
@@ -157,6 +157,20 @@ fn words_are_chosen_with_the_mouse_and_copied_with_the_keyboard() {
 }
 
 #[test]
+fn dragging_the_scrollbar_scrolls_without_selecting_text() {
+    let mut h = transcript(vec![markdown(7, &"line\n".repeat(80), &Files::default())]);
+    let thumb = (755., 14.);
+    h.move_to(thumb);
+    h.settle();
+    h.press_at(thumb);
+    assert!(!h.app.pick.held);
+    h.move_to((680., 180.));
+    h.release_at((680., 180.));
+    assert!(h.app.offset > 0.);
+    assert!(h.app.pick.from.is_none());
+}
+
+#[test]
 fn find_crosses_colours_and_dragging_a_link_selects_without_opening() {
     let mut cache = MarkdownCache::default();
     let files = Files::default();
@@ -165,10 +179,11 @@ fn find_crosses_colours_and_dragging_a_link_selects_without_opening() {
     let rest = format!("mple](https://example.org) now\n{middle}```python\nprint('example')\n```");
     let reply = cache.update(7, 2, &format!("Visit [exa{rest}"), &files);
     let reply = reply.text(Source::Kept, 1);
-    assert_eq!(matches(&[reply], "visit example").len(), 1);
     let mut h = transcript(vec![markdown(7, &format!("Visit [exa{rest}"), &files)]);
+    h.app.pick.find(&[reply], "visit example");
+    assert_eq!(h.app.pick.hits.len(), 1);
     h.resize(760, 460);
-    h.app.pick.hits = matches(&[reply], "example");
+    h.app.pick.find(&[reply], "example");
     h.app.reveal = true;
     h.settle();
     let r = h.get(Role::Link, "example").rect();
@@ -383,7 +398,7 @@ fn a_reply_written_in_pieces_has_the_rows_of_the_whole_text() {
             });
             let kind = match b.kind {
                 super::markdown::Kind::Code { first } => first,
-                super::markdown::Kind::Formula(_) => 1000,
+                super::markdown::Kind::Formula => 1000,
                 super::markdown::Kind::Diagram(_) => 1001,
                 _ => 0,
             };

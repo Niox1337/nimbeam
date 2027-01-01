@@ -14,6 +14,7 @@ pub(crate) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         let mut open: Thread = serde_json::from_slice(bytes)?;
         open.source.clear();
         open.away = None;
+        *open.history_stamp.0.lock().unwrap() = Some(blake3::hash(bytes));
         open.close_reply();
         return Ok(open);
     }
@@ -41,6 +42,7 @@ pub(crate) fn read_listed(path: &Path, archive: bool, bytes: &mut Vec<u8>) -> io
         entries: vec![],
         away: Some(t.entries.0),
         source: String::new(),
+        history_stamp: HistoryStamp::default(),
         score: t.score,
         policy: t.policy,
         workflow: t.workflow,
@@ -119,6 +121,15 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 pub(super) fn summary(bytes: &[u8]) -> io::Result<Thread<Closed>> {
     let text = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
     Ok(serde_json::from_str::<Object<Thread<Closed>>>(text)?.0)
+}
+
+pub(super) fn entries(bytes: &[u8], id: u64, count: u64) -> io::Result<Vec<Entry>> {
+    let text = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+    let Object(t) = serde_json::from_str::<Object<Thread<Vec<Object<Entry>>>>>(text)?;
+    if t.id != id || (t.entries.len() as u64) < count {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(t.entries.into_iter().map(|Object(e)| e).collect())
 }
 
 pub(super) fn history_count(bytes: &[u8], id: u64) -> io::Result<u64> {
