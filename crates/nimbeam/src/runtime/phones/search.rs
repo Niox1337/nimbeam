@@ -67,7 +67,8 @@ impl Search {
                     if t.read_entries(&dir).is_err() {
                         continue;
                     }
-                    let Some(hit) = crate::scan_entries(&t, &project, &query, cancelled) else {
+                    let Some(hit) = crate::scan_entries(&t, &project, &query, cancelled).next()
+                    else {
                         continue;
                     };
                     hit.excerpt

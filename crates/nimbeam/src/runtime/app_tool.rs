@@ -421,7 +421,7 @@ fn list(s: &State, dir: &str, seat: Seat, query: String, everywhere: bool, call:
             if match_at(&t.title, &query).is_some() {
                 rows.push(row)
             } else if t.read_entries(&dir).is_ok()
-                && let Some(hit) = scan_entries(&t, &project, &query, || call.gone())
+                && let Some(hit) = scan_entries(&t, &project, &query, || call.gone()).next()
             {
                 rows.push(format!("{row}\n  {}", hit.excerpt.trim()))
             }

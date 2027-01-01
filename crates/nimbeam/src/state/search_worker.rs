@@ -88,11 +88,9 @@ pub fn scan_files(
                 hits = scan_prompts(&t, &query, cancelled);
                 break;
             }
-            if let Some(h) = scan_entries(&t, &folder, &query, cancelled) {
-                hits.push(h);
-                if hits.len() == room {
-                    break;
-                }
+            hits.extend(scan_entries(&t, &folder, &query, cancelled).take(room - hits.len()));
+            if hits.len() == room {
+                break;
             }
         }
         if !cancelled() && tx.send(hits).is_ok() {
@@ -113,12 +111,51 @@ pub fn scan_files(
     hit_status(s);
     Ok(())
 }
+fn file_hits(t: &Thread, folder: &str, query: &str) -> Vec<Hit> {
+    let mut files = Vec::<Hit>::new();
+    for (entry, e) in t.entries.iter().enumerate().rev() {
+        for output in &e.outputs {
+            let name = folder_name(&output.path);
+            let Some(mut found) = title_match(name, query) else {
+                continue;
+            };
+            if files.iter().any(|h| h.excerpt == output.path) {
+                continue;
+            }
+            let offset = output.path.len() - name.len();
+            found.start += offset;
+            found.end += offset;
+            top(
+                &mut files,
+                Hit {
+                    entry,
+                    excerpt: output.path.clone(),
+                    file: true,
+                    ..thread_hit(t, folder, found)
+                },
+                5,
+            );
+        }
+    }
+    files
+}
 pub fn scan_entries(
     t: &Thread,
     folder: &str,
     query: &str,
     cancelled: impl Fn() -> bool,
-) -> Option<Hit> {
+) -> impl Iterator<Item = Hit> {
+    let mut files = file_hits(t, folder, query);
+    let rest = files.split_off(files.partition_point(|h| h.found.rank == 0));
+    let message = std::iter::once_with(move || {
+        if title_match(&t.title, query).is_some() {
+            return None;
+        }
+        message_hit(t, folder, query, cancelled)
+    });
+    files.into_iter().chain(message.flatten()).chain(rest)
+}
+fn message_hit(t: &Thread, folder: &str, query: &str, cancelled: impl Fn() -> bool) -> Option<Hit> {
     for (entry, e) in t.entries.iter().enumerate() {
         if cancelled() {
             return None;

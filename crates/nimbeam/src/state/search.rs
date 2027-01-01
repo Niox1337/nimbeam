@@ -21,6 +21,8 @@ pub struct Hit {
     pub news: Option<News>,
     pub excerpt: String,
     pub entry: usize,
+    /// The excerpt is the path of a file listed below the entry.
+    pub file: bool,
 }
 pub fn visit(h: &Hit) -> Msg {
     let range = h.found.start..h.found.end;
@@ -31,6 +33,9 @@ pub fn visit(h: &Hit) -> Msg {
             h.title.trim()
         };
         return Msg::Search(SearchMsg::Find(id, h.id as usize, text.into()));
+    }
+    if h.file {
+        return Msg::Search(SearchMsg::Find(h.id, h.entry, String::new()));
     }
     if !h.excerpt.is_empty() {
         return Msg::Search(SearchMsg::Find(
@@ -131,15 +136,17 @@ pub fn update_search(s: &mut State, msg: SearchMsg) {
                 ..Default::default()
             };
             s.timeline.search.locate = Some(entry);
-            s.update(Msg::Read(Read::Find))
+            if !s.reading.search.field.is_empty() {
+                s.update(Msg::Read(Read::Find))
+            }
         }
     }
 }
-fn top(items: &mut Vec<Hit>, hit: Hit) {
+pub(super) fn top(items: &mut Vec<Hit>, hit: Hit, limit: usize) {
     let at = items.partition_point(|h| h.found.rank <= hit.found.rank);
-    if at < 50 {
+    if at < limit {
         items.insert(at, hit);
-        items.truncate(50)
+        items.truncate(limit)
     }
 }
 pub fn begin_search(s: &mut State) {
@@ -221,6 +228,7 @@ pub fn begin_search(s: &mut State) {
                     target: s.current,
                     ..Default::default()
                 },
+                50,
             )
         }
     }
@@ -237,6 +245,7 @@ pub fn begin_search(s: &mut State) {
             top(
                 &mut q.next,
                 thread_hit(t, &project_name(&s.settings, t.home()), found),
+                50,
             );
             if q.next.len() == 50 && q.next[49].found.rank == 0 {
                 break;
@@ -250,17 +259,11 @@ pub fn begin_search(s: &mut State) {
                     ..Default::default()
                 },
             );
-            top(&mut q.next, h)
+            top(&mut q.next, h, 50)
         }
     }
     if !q.query.is_empty() && q.next.len() + q.actions.len() < 50 {
-        let seen: HashSet<_> = q.next.iter().map(|h| h.id).collect();
-        q.remaining = threads
-            .iter()
-            .filter(included)
-            .filter(|t| !seen.contains(&t.id))
-            .map(|t| t.id)
-            .collect()
+        q.remaining = threads.iter().filter(included).map(|t| t.id).collect()
     }
     q.order();
     q.pending = !q.remaining.is_empty();
@@ -366,7 +369,7 @@ fn place_match(settings: &Settings, t: &Thread, query: &str) -> Option<String> {
     let branch = &t.worktree.as_ref()?.branch;
     match_at(branch, query).map(|_| branch.clone())
 }
-fn title_match(text: &str, query: &str) -> Option<Match> {
+pub(super) fn title_match(text: &str, query: &str) -> Option<Match> {
     if query.is_empty() {
         return Some(Match::default());
     }

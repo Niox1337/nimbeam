@@ -332,9 +332,15 @@ fn search_row(
                 ui.row()
                     .w_fill()
                     .h(18)
-                    .pl(28)
+                    .pl(if hit.file { 0 } else { 28 })
                     .items_center()
                     .children(|ui| {
+                        if hit.file {
+                            ui.row()
+                                .w(28)
+                                .pl(4)
+                                .children(|ui| symbol(ui, look, "doc", 11., SOFT));
+                        }
                         search_text(
                             ui,
                             look,

@@ -22,6 +22,41 @@ fn search_ranks_prefixes_before_words_and_substrings_newest_first_on_ties() -> R
             .collect::<Vec<_>>(),
         [4, 3, 6, 8]
     );
+    let mut t = Thread::new(9, "Narwhal", s.setup.clone());
+    t.push(EntryKind::Reply, Agent::Claude, "Draw a blue narwhal");
+    let output = |path: &str| nimbeam_core::Output {
+        path: path.into(),
+        ..Default::default()
+    };
+    t.entries[0].outputs.push(output("blue narwhal.png"));
+    t.push(EntryKind::Reply, Agent::Claude, "Saved");
+    t.entries[1].outputs = vec![output("图/blue narwhal.png"), output("blue narwhal.png")];
+    for i in 1..=4 {
+        t.entries[1]
+            .outputs
+            .push(output(&format!("{i}/dark blue.png")));
+    }
+    s.stage.restore(t);
+    search(&mut s, "", "narwhal")?;
+    let hits = &s.timeline.search.hits;
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].title, "Narwhal");
+    assert_eq!(hits[1].excerpt, "图/blue narwhal.png");
+    assert_eq!(hits[2].excerpt, "blue narwhal.png");
+    for h in &hits[1..] {
+        assert!(h.file && h.entry == 1);
+        assert_eq!(&h.excerpt[h.found.start..h.found.end], "narwhal");
+    }
+    search(&mut s, "", "blue")?;
+    let hits = &s.timeline.search.hits;
+    assert_eq!(hits.len(), 6);
+    assert!(hits[0].file && hits[1].file);
+    assert_eq!(hits[2].excerpt, "Draw a blue narwhal");
+    assert!(
+        hits[3..]
+            .iter()
+            .all(|h| h.file && h.excerpt.ends_with("dark blue.png"))
+    );
     Ok(())
 }
 #[test]
