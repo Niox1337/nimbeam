@@ -46,7 +46,12 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         if keyed(a).is_some() || s.settings.uses(a) || s.settings.several(a) {
             agent_row(ui, s, look, a, false);
         } else {
-            names.push(a.label());
+            let (name, program) = (a.label(), a.command());
+            names.push(if name.eq_ignore_ascii_case(program) {
+                name.into()
+            } else {
+                format!("{name} ({program})")
+            });
         }
     }
     if !names.is_empty() {
@@ -129,6 +134,8 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                     }
                 } else if here {
                     sign_state(ui, look, signed);
+                } else {
+                    caption(ui, look, a.command(), 12., Face::Regular, FAINT);
                 }
                 if more {
                     symbol(ui, look, "chevron.down", 10., FAINT);

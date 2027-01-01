@@ -20,6 +20,8 @@ pub mod orchestra;
 mod payload;
 pub mod pictures;
 pub mod project;
+#[cfg(windows)]
+mod registry;
 pub mod remote;
 pub mod runtime;
 pub mod services;

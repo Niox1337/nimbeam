@@ -49,8 +49,6 @@ pub(crate) use claude::*;
 pub(crate) use codex::*;
 pub use commands::*;
 pub use custom::*;
-#[cfg(windows)]
-pub(crate) use deepseek::*;
 pub use event::*;
 pub(crate) use forms::*;
 pub use models::*;

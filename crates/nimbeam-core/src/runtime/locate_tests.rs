@@ -41,16 +41,28 @@ fn only_absolute_path_entries_between_the_login_markers_are_searched() {
 fn programs_are_searched_in_the_folders_of_a_windows_user() {
     assert_eq!(
         windows_dirs(
-            r"C:\Windows;.;C:\Git\cmd",
+            &[
+                r#"C:\Windows;.;"C:\Git;1\cmd""#,
+                r"c:\windows;C:\Users\Ann Lee\AppData\Local\pnpm"
+            ],
             Some(r"C:\Users\Ann Lee"),
-            Some(r"C:\Users\Ann Lee\AppData\Roaming")
+            Some(r"C:\Users\Ann Lee\AppData\Roaming"),
+            Some(r"C:\Users\Ann Lee\AppData\Local")
         ),
         [
             r"C:\Windows",
-            r"C:\Git\cmd",
+            r"C:\Git;1\cmd",
+            r"C:\Users\Ann Lee\AppData\Local\pnpm",
             r"C:\Users\Ann Lee\.local\bin",
             r"C:\Users\Ann Lee\.bun\bin",
-            r"C:\Users\Ann Lee\AppData\Roaming\npm"
+            r"C:\Users\Ann Lee\.fnm\aliases\default",
+            r"C:\Users\Ann Lee\AppData\Roaming\npm",
+            r"C:\Users\Ann Lee\AppData\Roaming\fnm\aliases\default",
+            r"C:\Users\Ann Lee\AppData\Local\agy\bin",
+            r"C:\Users\Ann Lee\AppData\Local\Volta\bin",
+            r"C:\Users\Ann Lee\AppData\Local\pnpm",
+            r"C:\Users\Ann Lee\AppData\Local\pnpm\bin",
+            r"C:\Users\Ann Lee\AppData\Local\mise\shims"
         ]
         .map(PathBuf::from)
     );

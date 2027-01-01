@@ -58,15 +58,28 @@ pub(crate) fn search_dirs(path: Option<&str>) -> Vec<PathBuf> {
     let home = home_dir();
     #[cfg(windows)]
     {
-        windows_dirs(
-            path.unwrap_or_default(),
+        use crate::registry::{MACHINE, USER, text};
+        // A program started before an installation still has the PATH from before it.
+        const SYSTEM: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+        let machine = text(MACHINE, SYSTEM, "Path").unwrap_or_default();
+        let user = text(USER, "Environment", "Path").unwrap_or_default();
+        let local = env::var("LOCALAPPDATA").ok();
+        let mut dirs = windows_dirs(
+            &[path.unwrap_or_default(), &machine, &user],
             home.as_deref(),
             env::var("APPDATA").ok().as_deref(),
-        )
+            local.as_deref(),
+        );
+        dirs.extend(super::app_dirs::app_dirs(local.as_deref()));
+        dirs
     }
     #[cfg(not(windows))]
     {
-        posix_dirs(path, home.as_deref())
+        #[allow(unused_mut)]
+        let mut dirs = posix_dirs(path, home.as_deref());
+        #[cfg(target_os = "macos")]
+        dirs.extend(super::app_dirs::app_dirs(home.as_deref()));
+        dirs
     }
 }
 
@@ -100,24 +113,25 @@ pub(super) fn posix_dirs(path: Option<&str>, home: Option<&str>) -> Vec<PathBuf>
 }
 
 #[cfg(any(windows, test))]
-pub(super) fn windows_dirs(path: &str, home: Option<&str>, data: Option<&str>) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut quoted = false;
-    let mut dir = String::new();
-    for ch in path.chars() {
-        match ch {
-            '"' => quoted = !quoted,
-            ';' if !quoted => {
-                if fully_qualified(&dir) {
-                    dirs.push(PathBuf::from(&dir))
-                }
-                dir.clear();
+pub(super) fn windows_dirs(
+    paths: &[&str],
+    home: Option<&str>,
+    data: Option<&str>,
+    local: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let mut quoted = false;
+        let parts = path.split(|ch| {
+            quoted ^= ch == '"';
+            ch == ';' && !quoted
+        });
+        for dir in parts.map(|part| part.replace('"', "")) {
+            let known = |d: &PathBuf| d.as_os_str().eq_ignore_ascii_case(&dir);
+            if fully_qualified(&dir) && !dirs.iter().any(known) {
+                dirs.push(dir.into())
             }
-            _ => dir.push(ch),
         }
-    }
-    if fully_qualified(&dir) {
-        dirs.push(PathBuf::from(dir))
     }
     let join = |base: &str, tail: &str| {
         PathBuf::from(format!("{}\\{tail}", base.trim_end_matches(['\\', '/'])))
@@ -125,9 +139,16 @@ pub(super) fn windows_dirs(path: &str, home: Option<&str>, data: Option<&str>) -
     if let Some(home) = home {
         dirs.push(join(home, r".local\bin"));
         dirs.push(join(home, r".bun\bin"));
+        dirs.push(join(home, r".fnm\aliases\default"));
     }
     if let Some(data) = data.filter(|s| !s.is_empty()) {
-        dirs.push(join(data, "npm"))
+        dirs.push(join(data, "npm"));
+        dirs.push(join(data, r"fnm\aliases\default"))
+    }
+    if let Some(local) = local.filter(|s| !s.is_empty()) {
+        for dir in [r"agy\bin", r"Volta\bin", "pnpm", r"pnpm\bin", r"mise\shims"] {
+            dirs.push(join(local, dir))
+        }
     }
     dirs
 }
@@ -215,7 +236,7 @@ pub(crate) fn command(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     #[cfg(windows)]
-    let mut cmd = windows_command(&path, args, direct)?;
+    let mut cmd = windows_command(&path, args)?;
     #[cfg(not(windows))]
     let mut cmd = {
         let mut cmd = Command::new(path);
@@ -299,15 +320,12 @@ pub(super) fn windows_shell() -> PathBuf {
 }
 
 #[cfg(windows)]
-fn windows_command(path: &str, args: Vec<String>, direct: bool) -> io::Result<Command> {
+fn windows_command(path: &str, args: Vec<String>) -> io::Result<Command> {
     use std::os::windows::process::CommandExt;
     if !is_batch(path) {
         let mut cmd = Command::new(path);
         cmd.args(args);
         return Ok(cmd);
-    }
-    if direct {
-        return crate::deepseek_node(path, args);
     }
     let mut cmd = Command::new(windows_shell());
     cmd.raw_arg(format!("/d /s /c \"{}\"", batch_line(path, &args)?));
