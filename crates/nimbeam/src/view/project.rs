@@ -298,9 +298,11 @@ pub fn command_button(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize) {
         }
         match s.command_result(&t.folder, &c.command) {
             None => ("", SOFT),
-            Some((r, true)) if r.code == 0 => (t!("Passed before the last changes"), SOFT),
-            Some((_, true)) => (t!("Failed before the last changes"), SOFT),
-            Some((r, false)) if r.code == 0 => (t!("Passed"), DONE),
+            Some((r, Some(true))) if r.code == 0 => (t!("Passed before the last changes"), SOFT),
+            Some((_, Some(true))) => (t!("Failed before the last changes"), SOFT),
+            Some((r, Some(false))) if r.code == 0 => (t!("Passed"), DONE),
+            Some((r, None)) if r.code == 0 => (t!("Passed, later changes unknown"), SOFT),
+            Some((_, None)) => (t!("Failed, later changes unknown"), SOFT),
             Some(_) => (t!("Failed"), FAULT),
         }
     };
@@ -323,6 +325,7 @@ pub fn command_button(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize) {
         Msg::Project(ProjectMsg::Menu(ProjectMenu::Commands))
     });
     if open {
+        ui.request_repaint_after(RESULT_AGE);
         let at = r.rect();
         let at = cpui::Rect::new(super::window::bar_menu(s, at, MENU_W), at.y, MENU_W, at.h);
         menu_at(ui, s, look, at, MENU_W, |ui| {
@@ -332,10 +335,24 @@ pub fn command_button(ui: &mut Ui<'_>, s: &State, look: &Look, i: usize) {
                     menu_row(ui, look, false).children(|ui| {
                         menu_mark(ui, look, "play.fill", tone);
                         menu_text(ui, look, command_name(c), INK, Face::Regular);
-                        if !hint.is_empty() {
-                            caption(ui, look, hint, 12., Face::Regular, FAINT);
+                        // The name has priority over when the result was true.
+                        let short = match s.command_result(&t.folder, &c.command) {
+                            Some((r, Some(true) | None)) if !running(&c.command) && r.code == 0 => {
+                                t!("Passed earlier")
+                            }
+                            Some((_, Some(true) | None)) if !running(&c.command) => {
+                                t!("Failed earlier")
+                            }
+                            _ => hint,
+                        };
+                        if !short.is_empty() {
+                            caption(ui, look, short, 12., Face::Regular, FAINT);
                         }
-                        action(ui, command_name(c), false, MENU_H)
+                        let r = action(ui, command_name(c), false, MENU_H);
+                        if short != hint {
+                            hint_label(ui, look, &r, hint, "");
+                        }
+                        r
                     })
                 });
                 on(s, r, || run(c))

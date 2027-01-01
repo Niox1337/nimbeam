@@ -1,6 +1,9 @@
 use super::*;
 use nimbeam_core::{CommandResult, FolderState, Output, find_outputs, output_names};
 
+/// How old the state of the files can be while the results are on screen.
+pub const RESULT_AGE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// What is known of the files of the open thread, which tells whether results are still right.
 #[derive(Default)]
 pub struct Results {
@@ -17,6 +20,8 @@ pub struct ResultReads {
     outputs: Vec<(u64, usize, Worker<Vec<Output>>)>,
     state: Option<(String, Worker<FolderState>)>,
     front: bool,
+    /// When the state was last asked for.
+    asked: Option<std::time::Instant>,
 }
 
 /// The state of the files of a folder, which is empty when Git does not know it.
@@ -72,8 +77,14 @@ impl CommandRun {
         };
         if let Some(mut result) = self.ended.take() {
             // New files are what the command has written. Others can have changed after it read them.
-            let own = !self.shared && read.known == self.start.known;
-            result.files.clone_from(&self.start.now);
+            let same = read.known == self.start.known;
+            let added: HashSet<_> = read.added.iter().collect();
+            let kept = self.start.added.iter().all(|file| added.contains(file));
+            let own = !self.shared && same && kept;
+            // A new file that has changed is an output of the command or an edit of the user.
+            if !same || kept {
+                result.files.clone_from(&self.start.now)
+            }
             s.note_result(thread, result);
             if own {
                 // What held for the files at the start also holds with the new ones.
@@ -108,16 +119,22 @@ impl CommandRun {
 }
 
 impl State {
-    /// How the last run of a command in a folder has ended, and whether files have changed since.
-    pub fn command_result(&self, folder: &str, command: &str) -> Option<(&CommandResult, bool)> {
+    /// How the last run of a command in a folder has ended, and whether files have changed since if
+    /// that is known.
+    pub fn command_result(
+        &self,
+        folder: &str,
+        command: &str,
+    ) -> Option<(&CommandResult, Option<bool>)> {
         let here = self.stage.threads.iter().filter(|t| t.folder == folder);
         let results = here.flat_map(|t| &t.results);
         let last = results
             .filter(|r| r.command == command)
             .max_by_key(|r| r.at_ms)?;
         let (known, files) = &self.results.now;
-        let changed = known == folder && !files.is_empty() && !last.files.is_empty();
-        Some((last, changed && *files != last.files))
+        let comparable =
+            known == folder && !files.is_empty() && !last.files.is_empty() && !is_cut_off(folder);
+        Some((last, comparable.then(|| *files != last.files)))
     }
 
     /// Notes how a command of the user has ended.
@@ -188,7 +205,10 @@ pub fn result_work(s: &mut State, reads: &mut ResultReads, notify: &Notify) {
     };
     let idle = !s.stage.busy(t.id);
     let unknown = s.results.now.0 != t.folder;
-    let due = take(&mut s.results.wanted) || idle && (unknown || returns || s.reading.refresh);
+    let stale = reads.asked.is_none_or(|at| at.elapsed() >= RESULT_AGE);
+    let shown = s.project.menu == Some(ProjectMenu::Commands) && stale;
+    let due =
+        take(&mut s.results.wanted) || shown || idle && (unknown || returns || s.reading.refresh);
     let commands = s.settings.project(t.home()).map(|p| &p.commands);
     let known = |c: &ProjectCommand| s.command_result(&t.folder, &c.command).is_some();
     if !due || is_cut_off(&t.folder) || !commands.is_some_and(|all| all.iter().any(known)) {
@@ -196,6 +216,7 @@ pub fn result_work(s: &mut State, reads: &mut ResultReads, notify: &Notify) {
     }
     let (folder, read) = (t.folder.clone(), t.folder.clone());
     let worker = Worker::start(notify, move || files_now(&read)).ok();
+    reads.asked = Some(std::time::Instant::now());
     reads.state = worker.map(|worker| (folder, worker))
 }
 
@@ -245,9 +266,14 @@ mod tests {
         let changed = |s: &State, command| s.command_result(folder, command).unwrap().1;
         run(&mut s, "test", &[]);
         run(&mut s, "lint", &[("new.log", "x")]);
-        assert!(!changed(&s, "test") && !changed(&s, "lint"));
+        assert!(changed(&s, "test") == Some(false) && changed(&s, "lint") == Some(false));
         run(&mut s, "build", &[("a.txt", "two")]);
-        assert!(changed(&s, "test") && changed(&s, "build"));
+        assert!(changed(&s, "test") == Some(true) && changed(&s, "build") == Some(true));
+        fs::write(format!("{folder}/new.log"), "y")?;
+        run(&mut s, "slow", &[("new.log", "z")]);
+        assert_eq!(changed(&s, "slow"), None);
+        s.results.now.1.clear();
+        assert_eq!(changed(&s, "build"), None);
         Ok(())
     }
 }

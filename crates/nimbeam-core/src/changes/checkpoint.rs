@@ -75,6 +75,9 @@ pub struct FolderState {
     /// What has happened to the files of the last commit, without files that are new.
     #[serde(default)]
     pub known: String,
+    /// A number for each new file and what is in it.
+    #[serde(default)]
+    pub added: Vec<u64>,
 }
 
 /// Reads the state of a folder, and the one at the end of the run with this checkpoint.
@@ -335,6 +338,7 @@ impl Repository {
         Ok(FolderState {
             now: all(|s| &s.now),
             known: all(|s| &s.known),
+            added: states.iter().flat_map(|(_, s)| &s.added).copied().collect(),
             ended: if known {
                 all(|s| &s.ended)
             } else {
@@ -357,20 +361,30 @@ impl Repository {
             let name = format!("{of}:{prefix}");
             repo.run(&["rev-parse", "-q", "--verify", &name], "")
         };
+        // Omitting the revision uses the empty tree before the first commit.
         let known = [
-            "diff-index",
+            "diff",
             "--cached",
+            "--raw",
+            "--no-abbrev",
             "--no-renames",
-            "--diff-filter=a",
-            "HEAD",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
             "--",
             ".",
         ];
-        let mut hash = DefaultHasher::new();
-        let changes = staged.run(&known, &temp.path).unwrap_or_default();
-        changes.hash(&mut hash);
+        let changes = staged.run(&known, &temp.path)?;
+        let is_new = |line: &&str| line.split('\t').next().is_some_and(|l| l.ends_with(" A"));
+        let (new, old): (Vec<_>, Vec<_>) = changes.lines().partition(is_new);
+        let mark = |lines: &[&str]| {
+            let mut hash = DefaultHasher::new();
+            (&self.cwd, lines).hash(&mut hash);
+            hash.finish()
+        };
         Ok(FolderState {
-            known: format!("{:x}", hash.finish()),
+            known: format!("{:x}", mark(&old)),
+            added: new.iter().map(|line| mark(&[line])).collect(),
             now: tree(&staged, &snapshot.tree)?,
             ended: tree(self, &end_ref(thread, &self.space, number)).unwrap_or_default(),
         })
