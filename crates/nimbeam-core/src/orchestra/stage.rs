@@ -1,5 +1,5 @@
 use crate::*;
-use nimbeam_locale::{mark, t, tr};
+use nimbeam_locale::{t, tr};
 use std::collections::{HashMap, HashSet};
 
 /// Every thread and running agent, without anything the interface adds.
@@ -36,6 +36,12 @@ pub struct Stage {
     pub parted: HashSet<u64>,
     /// When the run of each busy thread began.
     pub began_ns: HashMap<u64, u64>,
+    /// How long work that nobody watches may start something new. Zero is no limit.
+    pub time_limit_ns: u64,
+    /// When the scores and the cued turns of the threads began.
+    pub(crate) limited_ns: HashMap<u64, u64>,
+    /// The calls that agents have repeated in this turn without a new result, by thread.
+    pub repeats: HashMap<u64, String>,
     pub waits: HashMap<u64, TurnWait>,
     pub jobs: Vec<Job>,
     pub stops: Vec<u64>,
@@ -88,6 +94,21 @@ pub struct Stage {
 impl Stage {
     pub fn find(&self, id: u64) -> Option<usize> {
         self.threads.iter().position(|t| t.id == id)
+    }
+
+    /// When the work of a thread reaches the time limit.
+    pub(crate) fn limit_ns(&self, thread: u64) -> Option<u64> {
+        let began = self.limited_ns.get(&thread)?;
+        (self.time_limit_ns > 0).then(|| began.saturating_add(self.time_limit_ns))
+    }
+
+    /// Notes that a thread has stopped at the time limit.
+    pub(crate) fn pause(&mut self, i: usize) {
+        let t = &mut self.threads[i];
+        t.push(EntryKind::Step, t.conductor, TIME_LIMIT);
+        let id = t.id;
+        self.news.push((id, News::Limit));
+        self.saves.push(id)
     }
 
     pub fn busy(&self, thread: u64) -> bool {
@@ -594,6 +615,9 @@ impl Stage {
         self.prompts.held.remove(&id);
         let handed = self.handed.remove(&seat) || done;
         self.usage.note(seat.agent, u64::from(handed), 0);
+        if seat.part.is_none() {
+            self.repeats.remove(&id);
+        }
         if !self.busy(id) {
             self.began_ns.remove(&id);
             self.heard_ns.remove(&id);
@@ -645,7 +669,9 @@ impl Stage {
                 return outcome;
             }
             if outcome == Outcome::Failed && !solving && self.retry_part(i, p) {
-                super::score::advance(self, i);
+                if super::score::advance(self, i) {
+                    return Outcome::Stopped;
+                }
                 if self.busy(id) {
                     return Outcome::Done;
                 }
@@ -653,7 +679,9 @@ impl Stage {
             if done {
                 super::workflow::hand_over(&mut self.threads[i].score, p);
                 super::workflow::end_round(&mut self.threads[i].score, p);
-                super::score::advance(self, i);
+                if super::score::advance(self, i) {
+                    return Outcome::Stopped;
+                }
                 if self.threads[i].workflow_done() && !self.busy(id) {
                     self.end_workflow(i);
                     if !self.send_next(i) {
@@ -675,7 +703,7 @@ impl Stage {
             self.usage.compacting.retain(|&s| s != seat);
             if done && (seat.agent != Agent::OpenCode || wait.is_some_and(|w| w.compacted)) {
                 let t = &mut self.threads[i];
-                t.push(EntryKind::Step, seat.agent, mark!("Context compacted"));
+                t.push(EntryKind::Step, seat.agent, COMPACTED);
                 // The summary of an ACP agent may have lost the instructions of the first request.
                 if !matches!(seat.agent, Agent::Claude | Agent::Codex) {
                     let session = t.session(seat.agent, seat.account).to_owned();

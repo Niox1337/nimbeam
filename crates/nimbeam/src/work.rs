@@ -283,6 +283,7 @@ impl Work {
         }
         output_work(s, &mut self.results, &self.notify);
         note_limits(s);
+        note_quiet(s);
         let open = &mut self.links;
         let probed = with_path(path, || {
             poll_meters(
@@ -331,6 +332,9 @@ impl Work {
         }
         check_cues(s, &mut self.cue_reads, &self.notify);
         resume_limited(s, &self.dir, now);
+        if !s.finding {
+            compact_quiet(s, &self.dir, now)
+        }
         inbox_work(s, &self.dir, now);
         for id in clicked_notices() {
             if id == REFUSED {
@@ -798,7 +802,7 @@ impl Work {
             }
             let prefs = &s.settings.prefs;
             let wanted = match news {
-                News::Asks => prefs.notify_asks,
+                News::Asks | News::Repeats => prefs.notify_asks,
                 _ => prefs.notify_ends,
             };
             if !wanted {
@@ -815,6 +819,8 @@ impl Work {
                     }
                     None => t!("An agent waits for you").into(),
                 },
+                News::Repeats => t!("The same step keeps giving the same result").into(),
+                News::Limit => t!("Stopped at the time limit").into(),
                 News::Ready => t!("The score is ready to play").into(),
                 News::Finished => t!("Finished").into(),
                 News::Failed => t!("Stopped with an error").into(),

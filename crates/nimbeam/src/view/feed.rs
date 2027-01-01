@@ -1302,6 +1302,9 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
                     let time = run_time(s.meters.elapsed);
                     digits(ui, look, &time, 12., Face::Regular, FAINT);
                 }
+                if at_work && let Some(step) = s.stage.repeats.get(&t.id) {
+                    repeating(ui, look, step)
+                }
                 if cut_off {
                     parted(ui, s, look, &t.folder)
                 } else if at_work && s.meters.thread == Some(t.id) && s.meters.quiet > 0 {

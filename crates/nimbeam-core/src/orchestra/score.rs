@@ -412,13 +412,21 @@ impl Stage {
         prompted(self, i, false);
         self.saves.push(thread);
         self.threads[i].phase = Phase::Playing;
+        self.limited_ns.remove(&thread);
         advance(self, i);
     }
 }
 
-pub(super) fn advance(g: &mut Stage, i: usize) {
+/// Starts the parts that are due. Returns whether the time limit has ended the run instead.
+pub(super) fn advance(g: &mut Stage, i: usize) -> bool {
     let id = g.threads[i].id;
+    let over = g.limit_ns(id).is_some_and(|at| g.now_ns >= at);
+    let mut held = false;
     for p in cued(&g.threads[i].score) {
+        if over {
+            held = true;
+            break;
+        }
         let t = &g.threads[i];
         let playing = |part: &Part| part.status == PartStatus::Playing;
         if t.lanes.single && t.score.iter().any(playing) {
@@ -451,14 +459,20 @@ pub(super) fn advance(g: &mut Stage, i: usize) {
         if !g.can_run(lead, g.threads[i].home()) {
             g.threads[i].phase = Phase::Idle;
             g.threads[i].push(EntryKind::Fault, lead.agent, score_fault(lead));
-            return;
+            return false;
         }
         g.threads[i].phase = Phase::Finale;
         let text = finale_prompt(&g.threads[i].score);
         queue(g, i, &text);
     } else if !g.busy(id) {
-        g.threads[i].phase = Phase::Idle
+        g.threads[i].phase = Phase::Idle;
+        if held {
+            g.pause(i);
+            crate::cue::finish_cues(g, id, Outcome::Stopped);
+            return true;
+        }
     }
+    false
 }
 
 /// Starts a part whose folder is ready.

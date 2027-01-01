@@ -3,6 +3,24 @@ use crate::*;
 use nimbeam_locale::{mark, t};
 use std::path::Path;
 
+/// How long a cued turn at the time limit may wait for the end of its tools.
+const LIMIT_GRACE_NS: u64 = 300_000_000_000;
+
+impl Stage {
+    /// Whether a cued turn has reached the time limit and can end.
+    fn is_spent(&self, seat: Seat, now_ns: u64) -> bool {
+        let Some(at) = self.limit_ns(seat.thread).filter(|&at| now_ns >= at) else {
+            return false;
+        };
+        let idle = self.find(seat.thread).map(|i| self.threads[i].phase) == Some(Phase::Idle);
+        let tools = self.tools.get(&seat.thread);
+        seat.part.is_none()
+            && idle
+            && self.question(seat.thread).is_none()
+            && (tools.is_none_or(ToolLog::is_idle) || now_ns >= at.saturating_add(LIMIT_GRACE_NS))
+    }
+}
+
 /// Drain ready output and return the next absolute deadline in nanoseconds.
 pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wake) -> Option<u64> {
     g.now_ns = now_ns;
@@ -19,6 +37,12 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
         if stops.contains(&seat.thread) {
             quit(players.remove(i));
             g.ended(seat, Outcome::Stopped);
+        } else if p.job.from_cue && g.is_spent(seat, now_ns) {
+            quit(players.remove(i));
+            g.ended(seat, Outcome::Stopped);
+            if let Some(i) = g.find(seat.thread) {
+                g.pause(i)
+            }
         } else if seat.part.is_some() && !g.can_run(seat.member(), &p.job.folder) {
             quit(players.remove(i));
             g.hear(seat, Event::Fault(score_fault(seat.member())));
@@ -35,7 +59,15 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
 
     let dir = timeline_dir();
     g.hear_saves(&dir);
-    let mut due = players.iter().filter_map(Player::next_due).min();
+    let limits = players.iter().filter(|p| p.job.from_cue);
+    let limits = limits.filter_map(|p| g.limit_ns(p.seat.thread));
+    let limits = limits.flat_map(|at| [at, at.saturating_add(LIMIT_GRACE_NS)]);
+    let limits = limits.filter(|&at| at > now_ns);
+    let mut due = players
+        .iter()
+        .filter_map(Player::next_due)
+        .chain(limits)
+        .min();
     for (index, mut job) in std::mem::take(&mut g.jobs).into_iter().enumerate() {
         job.mode = job.mode.allowed(g.allow_bypass);
         let seat = job.seat;
@@ -77,6 +109,11 @@ pub fn conduct(g: &mut Stage, players: &mut Vec<Player>, now_ns: u64, wake: &Wak
             continue;
         };
         let phase = g.threads[i].phase;
+        if seat.part.is_some() {
+            g.limited_ns.entry(seat.thread).or_insert(now_ns);
+        } else if job.from_cue {
+            g.limited_ns.insert(seat.thread, now_ns);
+        }
         if (seat.part.is_some() || phase == Phase::Finale)
             && (!g.can_run(seat.member(), &job.folder) || !remote::finds(&job.folder, seat.agent))
         {

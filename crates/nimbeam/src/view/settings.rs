@@ -23,7 +23,8 @@ use super::{
 use crate::*;
 use cpui::{Sizing, Ui, accesskit::Role};
 use menu::{
-    days_label, mode_label, network_hosts, network_label, setting_label, setting_menu, theme_label,
+    days_label, minutes_label, mode_label, network_hosts, network_label, setting_label,
+    setting_menu, theme_label,
 };
 use nimbeam_locale::{t, tr};
 
@@ -265,13 +266,20 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
     }
 }
 
-fn setting_value_row(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Setting, value: &str) {
+fn setting_value_row(
+    ui: &mut Ui<'_>,
+    s: &State,
+    look: &Look,
+    setting: Setting,
+    value: &str,
+) -> cpui::Response {
     let open = s.page.menu == Some(setting);
     let r = value_row(ui, look, setting_label(setting), value, open);
     on(s, r, || Msg::Preference(Preference::Menu(setting)));
     if open {
         setting_menu(ui, s, look, setting, r.rect());
     }
+    r
 }
 
 fn setting_switch(
@@ -404,6 +412,13 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if r.changed() {
         s.send(Msg::Preference(Preference::ResumeAfterLimit))
     }
+    let after = minutes_label(p.compact_after, t!("Never"));
+    let r = setting_value_row(ui, s, look, Setting::CompactAfter, &after);
+    hint_label(ui, look, &r, t!("Once it is at least half full"), "");
+    let limit = minutes_label(p.time_limit, t!("No limit"));
+    let r = setting_value_row(ui, s, look, Setting::TimeLimit, &limit);
+    let hint = t!("Workflows, scores and routines start nothing new after it");
+    hint_label(ui, look, &r, hint, "");
     let r = switch_row(ui, look, t!("Stay awake while agents work"), p.keep_awake);
     hint_label(ui, look, &r, t!("Only while plugged in"), "");
     if r.changed() {

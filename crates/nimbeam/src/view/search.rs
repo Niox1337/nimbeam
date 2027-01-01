@@ -435,7 +435,8 @@ pub(super) fn search_news(news: Option<News>) -> (Tone, &'static str) {
         Some(News::Failed) => (FAULT, t!("Failed")),
         Some(News::Finished) => (DONE, t!("Finished")),
         Some(News::Ready) => (DONE, t!("Score ready")),
-        Some(News::Unread) => (ACCENT, t!("Unread")),
+        Some(News::Limit) => (WAIT, t!("Stopped at the time limit")),
+        Some(News::Unread | News::Repeats) => (ACCENT, t!("Unread")),
         None => (SOFT, ""),
     }
 }

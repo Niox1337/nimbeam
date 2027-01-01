@@ -84,6 +84,7 @@ impl State {
         self.stage.choices.clone_from(&self.settings.choices);
         self.stage.policy = self.settings.prefs.orchestra;
         self.stage.auto_play = self.settings.prefs.orchestra_auto;
+        self.stage.time_limit_ns = limit_ns(self.settings.prefs.time_limit);
         nimbeam_core::end_with_connection(self.settings.prefs.end_with_connection);
         nimbeam_core::share_proxy(&self.settings.prefs.proxy_hosts);
         self.brief();
@@ -274,6 +275,7 @@ pub struct State {
     pub told: Vec<u64>,
     pub inbox: InboxState,
     pub cleanup: Cleanup,
+    pub quiet: Quiet,
     pub results: Results,
     pub timeline: Timeline,
     pub held: Option<HeldTimeline>,
@@ -367,6 +369,7 @@ impl Default for State {
             told: Default::default(),
             inbox: Default::default(),
             cleanup: Default::default(),
+            quiet: Default::default(),
             results: Default::default(),
             timeline: Default::default(),
             held: Default::default(),

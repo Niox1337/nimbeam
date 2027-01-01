@@ -159,3 +159,45 @@ fn codex_keeps_command_tails_and_child_sessions_separate_across_interleaved_even
     assert!(child.done && child.result.is_empty());
     Ok(())
 }
+
+#[test]
+fn the_user_hears_once_of_a_call_that_only_repeats_itself() {
+    let mut g = Stage {
+        threads: vec![Thread {
+            id: 7,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut call = |id: usize, label: &str, output: &str| {
+        let call = Tool {
+            id: id.to_string(),
+            label: label.into(),
+            output: output.into(),
+            done: true,
+            ..Default::default()
+        };
+        record_tool(
+            &mut g,
+            0,
+            Seat {
+                thread: 7,
+                ..Default::default()
+            },
+            call,
+        );
+        g.news.len()
+    };
+    for id in 0..4 {
+        assert_eq!(call(id, "Read  a.rs", "one"), 0);
+        assert_eq!(call(id + 100, "Read  a.rs", &id.to_string()), 0)
+    }
+    assert_eq!(call(10, "Edit  a.rs", "done"), 0);
+    for id in 20..24 {
+        assert_eq!(call(id, "Read  a.rs", "one"), 0)
+    }
+    assert_eq!(call(24, "Read  a.rs", "one"), 1);
+    for id in 30..40 {
+        assert_eq!(call(id, "Read  a.rs", "one"), 1)
+    }
+}

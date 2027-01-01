@@ -127,6 +127,8 @@ impl Section {
                 "Send with",
                 "Suggest the next prompt",
                 "Continue when the limit resets",
+                "Compact the context when idle",
+                "Time limit for unattended work",
                 "Stay awake while agents work",
                 "Permissions",
                 "Default mode",
@@ -192,6 +194,8 @@ pub enum Setting {
     Folder,
     Mode,
     Send,
+    CompactAfter,
+    TimeLimit,
     Editor,
     Language,
     Proxy,
@@ -347,6 +351,8 @@ pub enum Preference {
     Store(String),
     RevealStore,
     ArchiveAfter(u64),
+    CompactAfter(u64),
+    TimeLimit(u64),
     DeleteAfter(u64),
     Restore(u64),
     Ask(Confirmation),
@@ -544,6 +550,11 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::Suggest => prefs.suggest = !prefs.suggest,
         Preference::ResumeAfterLimit => prefs.resume_after_limit = !prefs.resume_after_limit,
+        Preference::CompactAfter(minutes) => prefs.compact_after = minutes,
+        Preference::TimeLimit(minutes) => {
+            prefs.time_limit = minutes;
+            s.stage.time_limit_ns = limit_ns(minutes)
+        }
         Preference::KeepAwake => prefs.keep_awake = !prefs.keep_awake,
         Preference::Updates => prefs.updates = !prefs.updates,
         Preference::EndWithConnection => {

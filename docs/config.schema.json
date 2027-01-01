@@ -162,6 +162,18 @@
           "default": false,
           "description": "Continue a turn that a usage limit stopped when the limit resets, once for each turn."
         },
+        "compact_after": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Minutes of silence until a context that is at least half full is compacted. 0 turns it off."
+        },
+        "time_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Minutes after which workflows, scores and scheduled turns start nothing new. 0 turns it off."
+        },
         "keep_awake": {
           "type": "boolean",
           "default": false,

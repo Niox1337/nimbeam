@@ -84,6 +84,10 @@ pub struct Prefs {
     pub suggest: bool,
     /// Whether a run that met a usage limit goes on by itself once the limit resets.
     pub resume_after_limit: bool,
+    /// Minutes of silence until the context of a thread is compacted. Zero turns it off.
+    pub compact_after: u64,
+    /// Minutes after which workflows, scores and cued turns start nothing new. Zero turns it off.
+    pub time_limit: u64,
     /// Whether the computer stays awake while agents run and it has mains power.
     pub keep_awake: bool,
     /// Whether Nimbeam looks for a new version of itself once an hour.
@@ -140,6 +144,8 @@ impl Default for Prefs {
             send_with_cmd: Default::default(),
             suggest: true,
             resume_after_limit: false,
+            compact_after: 0,
+            time_limit: 0,
             keep_awake: false,
             updates: true,
             editor: Default::default(),

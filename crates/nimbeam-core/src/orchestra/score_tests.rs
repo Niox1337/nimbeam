@@ -212,3 +212,33 @@ fn a_score_starts_by_itself_only_when_the_user_allows_it() {
         assert_eq!(g.threads[0].score.len(), 1);
     }
 }
+
+#[test]
+fn a_score_starts_nothing_new_after_the_time_limit_until_it_is_played_again() {
+    let m = Member::default();
+    let part = |cue| Part {
+        prompt: "a".into(),
+        cue,
+        ..Default::default()
+    };
+    let mut g = Stage {
+        available: vec![m],
+        time_limit_ns: 10,
+        threads: vec![Thread {
+            id: 7,
+            folder: "/work".into(),
+            score: vec![part(vec![]), part(vec![0])],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    g.play(7);
+    let first = g.jobs.remove(0).seat;
+    g.limited_ns.insert(7, 5);
+    g.now_ns = 15;
+    g.ended(first, Outcome::Done);
+    assert!(!g.busy(7) && g.threads[0].phase == Phase::Idle);
+    assert_eq!(g.news, [(7, News::Limit)]);
+    g.play(7);
+    assert_eq!(g.jobs[0].seat.part, Some(1));
+}

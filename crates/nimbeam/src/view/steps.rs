@@ -8,7 +8,7 @@ use crate::{
     *,
 };
 use cpui::Ui;
-use nimbeam_core::{STEP_TEXTS, STEP_VERBS, score_title};
+use nimbeam_core::{STEP_TEXTS, STEP_VERBS, TIME_LIMIT, score_title};
 use nimbeam_locale::{t, tr};
 use std::borrow::Cow;
 
@@ -21,6 +21,7 @@ pub fn step_mark(text: &str) -> &'static str {
         "Search" | "Grep" | "grep" | "find" | "Glob" | "WebSearch" => "magnifyingglass",
         "Fetch" | "WebFetch" => "arrow.up.right",
         "Agent" | "Task" => "person.crop.circle",
+        _ if text == TIME_LIMIT => "clock",
         _ => "bolt",
     }
 }

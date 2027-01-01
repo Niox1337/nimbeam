@@ -45,6 +45,10 @@ pub enum News {
     Finished,
     Failed,
     Unread,
+    /// The agent keeps getting the same result.
+    Repeats,
+    /// The work has stopped at the time limit.
+    Limit,
 }
 
 /// An answer the engine has yet to deliver. `line` is what the agent reads.

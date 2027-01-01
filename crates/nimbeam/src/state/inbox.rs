@@ -214,7 +214,9 @@ pub fn receive_news(s: &mut State, i: usize, news: News) -> bool {
     };
     let visible = s.front && !s.in_settings && s.current == Some(t.id);
     let place = t.inbox.place;
-    if matches!(place, Place::Snoozed(_)) && matches!(news, News::Finished | News::Ready) {
+    if matches!(place, Place::Snoozed(_))
+        && matches!(news, News::Finished | News::Ready | News::Limit)
+    {
         s.note(i, Some(news));
         return false;
     }
@@ -224,7 +226,7 @@ pub fn receive_news(s: &mut State, i: usize, news: News) -> bool {
     }
     if news == News::Unread || woke {
         s.remind(i, news)
-    } else if !visible {
+    } else if !visible && news != News::Repeats {
         s.note(i, Some(news))
     }
     !visible && news != News::Unread

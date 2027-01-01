@@ -549,6 +549,7 @@ impl Stage {
             self.renew(i, p)
         }
         self.threads[i].phase = Phase::Playing;
+        self.limited_ns.remove(&id);
         super::score::advance(self, i);
         if !self.busy(id) {
             self.news.push((id, News::Failed))

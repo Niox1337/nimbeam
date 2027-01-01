@@ -32,6 +32,8 @@ confirm_delete, confirm_quit: ask first
 notify_asks, notify_ends: notify when an agent asks or ends
 notify_pulls: watch the pull requests of threads for failed checks and new comments
 resume_after_limit: go on once by itself when the limit that stopped a turn resets
+compact_after: compact a context that is at least half full after so many minutes of silence, 0 for never
+time_limit: workflows, scores and scheduled turns start nothing new after so many minutes, 0 for no limit
 keep_awake: no sleep while agents work and the computer is plugged in
 updates: look for a new version of Nimbeam every hour
 badge: unread count on the app icon

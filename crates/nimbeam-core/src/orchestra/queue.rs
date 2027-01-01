@@ -69,6 +69,9 @@ impl Stage {
             return Some(id);
         }
         let id = self.request(thread, &text, &setup, now_ms, cue)?;
+        for job in self.jobs.iter_mut().filter(|j| j.seat.thread == id) {
+            job.from_cue = cue
+        }
         self.sign(id, prompt.from);
         self.attach(id, prompt);
         Some(id)

@@ -400,7 +400,8 @@ impl Stage {
                 let Some(p) = work.part else {
                     t.lanes = Lanes::default();
                     if t.workflow.is_empty() && !work.halted {
-                        return advance(self, i);
+                        advance(self, i);
+                        return;
                     }
                     return self.close_workflow(i, work.halted);
                 };
@@ -441,7 +442,7 @@ impl Stage {
                 if work.halted {
                     self.rest(i, Outcome::Stopped)
                 } else {
-                    advance(self, i)
+                    advance(self, i);
                 }
             }
             MergeResult::Unfit(text) | MergeResult::Failed(text) => {
@@ -589,7 +590,7 @@ impl Stage {
     /// Ends the run in which part `p` resolved the conflicts of its copy.
     pub(super) fn resolved(&mut self, i: usize, p: usize) {
         hand_over(&mut self.threads[i].score, p);
-        advance(self, i)
+        advance(self, i);
     }
 
     /// Lets a part try again to resolve the conflicts of its copy. Returns whether it has some.

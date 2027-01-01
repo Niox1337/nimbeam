@@ -20,6 +20,8 @@ pub(super) fn setting_label(setting: Setting) -> &'static str {
         Setting::Host(_) => t!("Hosts"),
         Setting::Relay => t!("Relay"),
         Setting::Store => t!("Location"),
+        Setting::CompactAfter => t!("Compact the context when idle"),
+        Setting::TimeLimit => t!("Time limit for unattended work"),
         Setting::ArchiveAfter => t!("Archive inactive threads"),
         Setting::DeleteAfter => t!("Delete archived threads"),
         Setting::Theme => t!("Theme"),
@@ -73,6 +75,16 @@ pub(super) fn days_label(days: u64) -> String {
         t!("Never").into()
     } else {
         t!("After {days} days", days)
+    }
+}
+
+/// A time in minutes, or `none` for zero.
+pub(super) fn minutes_label(minutes: u64, none: &str) -> String {
+    match minutes {
+        0 => none.into(),
+        60 => t!("1 hour").into(),
+        _ if minutes.is_multiple_of(60) => t!("{hours} hours", hours = minutes / 60),
+        _ => t!("{minutes} minutes", minutes),
     }
 }
 
@@ -262,6 +274,27 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
                     });
                     let choose = option_row(ui, look, t!("Choose folder…"), false);
                     on(s, choose, || Msg::Preference(Preference::ChooseStore));
+                }
+                Setting::CompactAfter | Setting::TimeLimit => {
+                    let limit = setting == Setting::TimeLimit;
+                    let (chosen, choices, none) = if limit {
+                        (p.time_limit, LIMIT_CHOICES, t!("No limit"))
+                    } else {
+                        (p.compact_after, QUIET_CHOICES, t!("Never"))
+                    };
+                    for minutes in std::iter::once(0).chain(choices) {
+                        let label = minutes_label(minutes, none);
+                        let r = ui.key(minutes, |ui| {
+                            option_row(ui, look, &label, minutes == chosen)
+                        });
+                        on(s, r, || {
+                            Msg::Preference(if limit {
+                                Preference::TimeLimit(minutes)
+                            } else {
+                                Preference::CompactAfter(minutes)
+                            })
+                        });
+                    }
                 }
                 Setting::ArchiveAfter | Setting::DeleteAfter => {
                     let delete = setting == Setting::DeleteAfter;

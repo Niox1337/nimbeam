@@ -1,7 +1,13 @@
 use crate::*;
 use nimbeam_locale::mark;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
+
+/// How often a call may have the same result before the user hears of it.
+pub const REPEATS: u32 = 5;
 
 /// The words before the two spaces of a step that are translated where it is shown.
 pub const STEP_VERBS: &[&str] = &[
@@ -29,14 +35,17 @@ pub const STEP_VERBS: &[&str] = &[
 pub const STEP_TEXTS: &[&str] = &[
     mark!("Unsupported form declined."),
     mark!("Bypass mode was refused. Approving individual requests."),
-    mark!("Context compacted"),
+    COMPACTED,
     mark!("Files restored"),
     mark!("Setting up the copy"),
     mark!("Copying the project"),
     mark!("Merging the changes"),
     mark!("Continued after interruption"),
     mark!("The prompt stayed in the queue."),
+    TIME_LIMIT,
 ];
+pub const COMPACTED: &str = mark!("Context compacted");
+pub const TIME_LIMIT: &str = mark!("Stopped at the time limit");
 
 /// A call and the updates that follow it share the agent's id.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -107,6 +116,9 @@ impl ToolDiff {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ToolLog {
     pub(crate) calls: HashMap<String, usize>,
+    /// How often calls of this turn had the same result since the last edit.
+    results: HashMap<u64, u32>,
+    repeated: bool,
     pub details: HashMap<usize, Tool>,
 }
 
@@ -218,9 +230,36 @@ impl ToolLog {
         };
         self.details.values().map(call).sum()
     }
-    fn record(&mut self, t: &mut Thread, agent: Agent, mut call: Tool) {
+    /// Whether every call of this turn has ended.
+    pub(crate) fn is_idle(&self) -> bool {
+        let mut calls = self.calls.values().filter_map(|e| self.details.get(e));
+        calls.all(|call| call.done)
+    }
+
+    /// Counts the result of a call that has ended. Returns whether the user should hear of it,
+    /// which happens once in a turn.
+    fn repeats(&mut self, label: &str, call: &Tool) -> bool {
+        let verb = label.split("  ").next().unwrap_or_default();
+        if !call.diffs.is_empty() || matches!(verb, "Edit" | "Write") {
+            self.results.clear();
+            return false;
+        }
+        let reads = matches!(verb, "Read" | "Search" | "Fetch" | "Run");
+        if self.repeated || !reads || call.output.is_empty() {
+            return false;
+        }
+        let mut hash = DefaultHasher::new();
+        (label, &call.command, &call.output).hash(&mut hash);
+        let count = self.results.entry(hash.finish()).or_default();
+        *count += 1;
+        self.repeated = *count == REPEATS;
+        self.repeated
+    }
+
+    /// Takes in a call or an update of one. Returns the text of a call that only repeats itself.
+    fn record(&mut self, t: &mut Thread, agent: Agent, mut call: Tool) -> Option<String> {
         if call.id.is_empty() {
-            return;
+            return None;
         }
         call.diffs.iter_mut().for_each(ToolDiff::trim);
         let address = tool_address(agent, &call.id, &call.parent, call.child);
@@ -228,14 +267,14 @@ impl ToolLog {
             at
         } else {
             if call.label.is_empty() || call.append {
-                return;
+                return None;
             }
             let parent = self
                 .calls
                 .get(&tool_address(agent, &call.parent, "", true))
                 .copied();
             if !call.parent.is_empty() && parent.is_none() {
-                return;
+                return None;
             }
             let e = t.entries.len();
             if parent.is_none() && !call.child {
@@ -246,27 +285,23 @@ impl ToolLog {
                 agent,
                 crate::remote::inside(&t.folder, &call.label),
             );
-            let Some(entry) = t.entries.get_mut(e) else {
-                return;
-            };
+            let entry = t.entries.get_mut(e)?;
             entry.parent = parent;
             entry.child = call.child;
             self.calls.insert(address, e);
             e
         };
-        let Some(entry) = t.entries.get_mut(e) else {
-            return;
-        };
+        let entry = t.entries.get_mut(e)?;
         if let Some(old) = self.details.get_mut(&e) {
             if old.turn != call.turn {
-                return;
+                return None;
             }
             if call.append {
                 if !old.done && (call.child || !old.command.is_empty()) {
                     append_output(old, &call.output);
                     entry.rev = entry.rev.saturating_add(1);
                 }
-                return;
+                return None;
             }
             if !call.label.is_empty() && !call.label.ends_with("  ") {
                 entry.text = crate::remote::inside(&t.folder, &call.label)
@@ -302,16 +337,20 @@ impl ToolLog {
         }
         call.label = String::new();
         call.parent = String::new();
+        let ends = call.done && self.details.get(&e).is_none_or(|old| !old.done);
+        let repeats = ends && !call.child && self.repeats(&entry.text, &call);
         self.details.insert(e, call);
+        repeats.then(|| entry.text.clone())
     }
 }
 
 pub(crate) fn record_tool(g: &mut Stage, i: usize, seat: Seat, call: Tool) {
     if let Some(t) = g.threads.get_mut(i) {
-        g.tools
-            .entry(seat.thread)
-            .or_default()
-            .record(t, seat.agent, call)
+        let log = g.tools.entry(seat.thread).or_default();
+        if let Some(text) = log.record(t, seat.agent, call) {
+            g.repeats.insert(seat.thread, text);
+            g.news.push((seat.thread, News::Repeats))
+        }
     }
 }
 
@@ -338,6 +377,8 @@ pub(crate) fn finish_tools(g: &mut Stage, i: usize, failed: bool) {
         call.done = true;
     }
     log.calls.clear();
+    log.results.clear();
+    log.repeated = false;
 }
 
 pub(crate) fn claude_call(block: &Value, parent: &str, job: &mut Job) -> Event {

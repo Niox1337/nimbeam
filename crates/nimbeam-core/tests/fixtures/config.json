@@ -59,6 +59,8 @@
     "notify_ends": false,
     "notify_pulls": false,
     "resume_after_limit": true,
+    "compact_after": 30,
+    "time_limit": 60,
     "keep_awake": true,
     "updates": false,
     "badge": false,
