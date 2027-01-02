@@ -9,6 +9,10 @@ pub(crate) fn codex_profile() -> Profile {
         label: "Codex",
         program: "codex",
         install: "https://developers.openai.com/codex/cli",
+        installer: [
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\"",
+        ],
         apps: &["Codex"],
         edit_modes: &[],
         read_modes: &[],

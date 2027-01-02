@@ -5,6 +5,10 @@ pub(crate) fn qwen_profile() -> Profile {
         label: "Qwen",
         program: "qwen",
         install: "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",
+        installer: [
+            "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex\"",
+        ],
         apps: &[],
         edit_modes: &["auto-edit"],
         read_modes: &[],

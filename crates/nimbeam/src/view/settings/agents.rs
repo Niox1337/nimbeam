@@ -57,18 +57,18 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
                 })
             });
             hint_label(ui, look, &r, &install_hint(a), "");
-            on(s, r, || install_page(a))
+            on(s, r, || install(a))
         }
     });
 }
 
 fn install_hint(a: Agent) -> String {
-    t!("How to install {program}", program = a.command())
+    t!("Install {agent}", agent = a.label())
 }
 
-fn install_page(a: Agent) -> Msg {
-    let page = a.profile().install.into();
-    Msg::Read(Read::Open(Destination::Link(page)))
+/// Asks before the installer runs, or shows the one that runs already.
+fn install(a: Agent) -> Msg {
+    Msg::Preference(Preference::Ask(Confirmation::Install(a)))
 }
 
 fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
@@ -154,8 +154,8 @@ fn agent_row(ui: &mut Ui<'_>, s: &State, look: &Look, a: Agent, here: bool) {
                         .children(|_| {});
                 }
                 if !here {
-                    let r = icon_button(ui, look, "arrow.up.right", &install_hint(a));
-                    on(s, r, || install_page(a))
+                    let r = icon_button(ui, look, "square.and.arrow.down", &install_hint(a));
+                    on(s, r, || install(a))
                 }
                 if here || enabled {
                     let switch = on_off(ui, look, &t!("Use {name}", name = a.label()), enabled);

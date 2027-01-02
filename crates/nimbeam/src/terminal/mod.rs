@@ -62,6 +62,9 @@ enum Request {
 /// Thread ids occupy the low 64 bits and project consoles start above them.
 pub type Conversation = u128;
 
+/// The terminal in which agents are installed.
+pub const INSTALLERS: Conversation = 1 << 65;
+
 pub(crate) struct ConversationGroup {
     pub folder: PathBuf,
     pub tabs: Vec<TermTab>,

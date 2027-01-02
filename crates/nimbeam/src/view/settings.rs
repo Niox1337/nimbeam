@@ -140,6 +140,9 @@ pub fn settings(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
                 });
         });
     });
+    if section == Section::Agents {
+        super::projects::console(ui, s, scene)
+    }
 }
 
 /// Window-covering dialogs for shortcut recording and confirmations.
@@ -236,6 +239,11 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
     };
     let working =
         !s.stage.live.is_empty() || !s.stage.jobs.is_empty() || !s.stage.preparations.is_empty();
+    let agent = match what {
+        Confirmation::Install(a) => Some(a),
+        _ => None,
+    };
+    let installs = agent.map_or_else(String::new, |a| t!("Install {agent}?", agent = a.label()));
     let (title, accept, warning) = match what {
         Confirmation::Shortcuts => (t!("Reset all shortcuts?"), t!("Reset"), ""),
         Confirmation::Quit if working => {
@@ -273,6 +281,11 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
             t!("In Bypass mode, agents can run any command and change any file without asking."),
         ),
         Confirmation::Computer => (t!("Turn on computer use?"), t!("Turn on"), &*running),
+        Confirmation::Install(_) => (
+            &*installs,
+            t!("Install"),
+            t!("Nimbeam runs this command in a terminal:"),
+        ),
     };
     let tone = match what {
         Confirmation::Delete(_)
@@ -284,7 +297,11 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
         | Confirmation::Bypass => FAULT,
         _ => INK,
     };
-    let later = (what == Confirmation::Update).then(|| t!("When finished"));
+    let other = match what {
+        Confirmation::Update => Some(t!("When finished")),
+        Confirmation::Install(_) => Some(t!("Open guide")),
+        _ => None,
+    };
     let ready = !matches!(what, Confirmation::DeleteAfter(_)) || s.page.expired.is_some();
     if let Some(answer) = choice_popup(
         ui,
@@ -292,11 +309,18 @@ pub fn settings_overlay(ui: &mut Ui<'_>, s: &State, look: &Look) {
         title,
         ready.then_some((accept, tone)),
         warning,
-        later,
+        agent.map_or("", |a| a.install_line()),
+        other,
     ) {
         s.send(match answer {
             Answer::Accept => Msg::Preference(Preference::Confirm(what)),
-            Answer::Other => Msg::Updates(UpdateMsg::Later),
+            Answer::Other => match agent {
+                Some(a) => {
+                    let page = a.profile().install.into();
+                    Msg::Read(Read::Open(Destination::Link(page)))
+                }
+                None => Msg::Updates(UpdateMsg::Later),
+            },
             Answer::Cancel => Msg::Dismiss,
         });
     }

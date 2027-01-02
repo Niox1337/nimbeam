@@ -5,6 +5,10 @@ pub(crate) fn opencode_profile() -> Profile {
         label: "OpenCode",
         program: "opencode",
         install: "https://opencode.ai/docs",
+        installer: [
+            "curl -fsSL https://opencode.ai/v2/install | bash",
+            "winget install --id Anomaly.OpenCode --exact",
+        ],
         apps: &["OpenCode"],
         edit_modes: &["build"],
         read_modes: &["plan"],

@@ -4,7 +4,11 @@ pub(crate) fn antigravity_profile() -> Profile {
     Profile {
         label: "Antigravity",
         program: "agy",
-        install: "https://antigravity.google/docs/cli/install",
+        install: "https://antigravity.google/docs/getting-started?tab=cli",
+        installer: [
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://antigravity.google/cli/install.ps1 | iex\"",
+        ],
         apps: &["Antigravity"],
         edit_modes: &["accept-edits"],
         read_modes: &[],

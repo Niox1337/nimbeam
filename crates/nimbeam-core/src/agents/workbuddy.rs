@@ -5,6 +5,10 @@ pub(crate) fn workbuddy_profile() -> Profile {
         label: "WorkBuddy",
         program: "codebuddy",
         install: "https://www.workbuddy.ai/docs/cli/installation",
+        installer: [
+            "curl -fsSL https://www.codebuddy.cn/cli/install.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://www.codebuddy.cn/cli/install.ps1 | iex\"",
+        ],
         apps: &["WorkBuddy", "CodeBuddy"],
         edit_modes: &["acceptEdits"],
         read_modes: &[],

@@ -1,9 +1,10 @@
 use super::{checked_expiry, expired_ids};
+use crate::terminal::INSTALLERS;
 use crate::*;
 use nimbeam_core::config::Modules;
 use nimbeam_core::{
-    Appearance, Mode, PROXY_OFF, Policy, Shortcuts, Sizes, Theme, Thread, archived, choose_store,
-    delete_archived, measure_store, restore_archived, store_in,
+    Agent, Appearance, Mode, PROXY_OFF, Policy, Shortcuts, Sizes, Theme, Thread, archived,
+    choose_store, delete_archived, measure_store, restore_archived, store_in,
 };
 use nimbeam_locale::{mark, t, tr};
 use std::collections::HashSet;
@@ -249,6 +250,8 @@ pub enum Confirmation {
     DeleteAfter(u64),
     Bypass,
     Computer,
+    /// Runs the installer of an agent in a terminal.
+    Install(Agent),
     Shortcuts,
     ResetAppearance,
     /// Removes the saved prompt named in the library.
@@ -301,6 +304,10 @@ pub struct SettingsPage {
     pub launch: Option<String>,
     pub last_folder: String,
     pub badged: bool,
+    /// The agent whose installer starts next.
+    pub install: Option<Agent>,
+    /// Whether the terminal of the installers is shown.
+    pub installs: bool,
 }
 impl Default for SettingsPage {
     fn default() -> Self {
@@ -325,6 +332,8 @@ impl Default for SettingsPage {
             launch: None,
             last_folder: String::new(),
             badged: true,
+            install: None,
+            installs: false,
         }
     }
 }
@@ -387,6 +396,14 @@ pub enum Preference {
     Confirm(Confirmation),
 }
 impl State {
+    /// The run of the installer of an agent.
+    fn installing(&self, a: Agent) -> Option<u32> {
+        let mut rows = self.services.iter();
+        rows.find(|row| {
+            row.thread == INSTALLERS && row.command == a.install_line() && row.end.is_none()
+        })
+        .map(|row| row.id)
+    }
     /// The message that removes something, or the question before it.
     pub fn removal(&self, title: String, msg: Msg) -> Msg {
         if self.settings.prefs.confirm_delete {
@@ -652,8 +669,13 @@ pub fn preference(s: &mut State, action: Preference) {
             return;
         }
         Preference::Ask(what) => {
-            if let Confirmation::Delete(id) = what
-                && !prefs.confirm_delete
+            if let Confirmation::Install(a) = what
+                && let Some(id) = s.installing(a)
+            {
+                s.service_shown = Some(id);
+                s.page.installs = true
+            } else if let Confirmation::Delete(id) = what
+                && !s.settings.prefs.confirm_delete
             {
                 s.page.work = Some(SettingsWork::Delete(id))
             } else {
@@ -734,6 +756,10 @@ pub fn preference(s: &mut State, action: Preference) {
                     }
                 }
                 Confirmation::Archive(id) => archive_thread(s, id),
+                Confirmation::Install(a) => {
+                    s.page.install = Some(a);
+                    s.page.installs = true
+                }
                 Confirmation::Shortcuts => {
                     s.settings.shortcuts = Shortcuts::default();
                     s.save_settings = true

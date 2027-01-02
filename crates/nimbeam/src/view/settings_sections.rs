@@ -493,7 +493,7 @@ pub fn confirm_popup(
     accept: (&str, Tone),
     warning: &str,
 ) -> Option<bool> {
-    choice_popup(ui, look, title, Some(accept), warning, None)
+    choice_popup(ui, look, title, Some(accept), warning, "", None)
         .map(|answer| answer == Answer::Accept)
 }
 
@@ -511,6 +511,7 @@ pub fn choice_popup(
     title: &str,
     accept: Option<(&str, Tone)>,
     warning: &str,
+    code: &str,
     other: Option<&str>,
 ) -> Option<Answer> {
     let (w, h) = ui.window_size();
@@ -533,6 +534,14 @@ pub fn choice_popup(
             ui.column().w_fill().px(12).children(|ui| {
                 super::theme::ink(ui, look, warning, 13., Face::Regular, SOFT, false)
                     .w(width - 24.);
+            });
+        }
+        if !code.is_empty() {
+            ui.column().w_fill().px(12).pt(8).children(|ui| {
+                let ground = ui.row().w_fill().p(8).rounded(8).bg(look.color(MIST));
+                ground.children(|ui| {
+                    super::theme::ink(ui, look, code, 12., Face::Mono, INK, false).w(width - 40.);
+                })
             });
         }
         ui.row()

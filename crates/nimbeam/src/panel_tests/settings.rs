@@ -256,3 +256,30 @@ fn the_api_field_keeps_text_out_of_the_view_and_the_draft_and_wipes_it_on_escape
     escape(&mut s);
     assert!(s.keys.input_len() == 0 && s.popup.is_none() && s.in_settings);
 }
+#[test]
+fn an_installer_runs_once_and_only_after_the_answer() {
+    use crate::terminal::{INSTALLERS, service::ServiceRow};
+    use cpui_test::Role::Button;
+    let mut s = sample();
+    s.installed = vec![Agent::Claude];
+    s.show_section(Section::Agents);
+    let mut h = crate::shots::window_of(s, 1080., 1400.);
+    h.click(Button, "Kimi");
+    h.frame();
+    assert!(h.app.s.page.install.is_none());
+    h.click(Button, "Install");
+    h.frame();
+    assert_eq!(h.app.s.page.install.take(), Some(Agent::Kimi));
+    h.app.s.services.push(ServiceRow {
+        thread: INSTALLERS,
+        id: 1,
+        command: Agent::Kimi.install_line().into(),
+        title: Some("Install Kimi".into()),
+        end: None,
+    });
+    h.app.s.page.installs = false;
+    h.click(Button, "Kimi");
+    h.frame();
+    let page = &h.app.s.page;
+    assert!(page.confirm.is_none() && page.install.is_none() && page.installs);
+}

@@ -8,6 +8,10 @@ pub(crate) fn pi_profile() -> Profile {
         label: "Pi",
         program: "pi",
         install: "https://pi.dev",
+        installer: [
+            "curl -fsSL https://pi.dev/install.sh | sh",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://pi.dev/install.ps1 | iex\"",
+        ],
         apps: &[],
         edit_modes: &[],
         read_modes: &[],

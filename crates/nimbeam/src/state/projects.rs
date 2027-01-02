@@ -1,4 +1,5 @@
 use super::*;
+use crate::terminal::INSTALLERS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ProjectPart {
@@ -96,9 +97,11 @@ impl State {
     pub fn visible_console(&self) -> Option<u128> {
         if self.projects_open() {
             self.project.page.console
+        } else if self.in_settings {
+            (self.page.installs && self.page.section == Section::Agents).then_some(INSTALLERS)
         } else {
             self.current
-                .filter(|id| !self.in_settings && self.terminals.contains(id))
+                .filter(|id| self.terminals.contains(id))
                 .map(u128::from)
         }
     }

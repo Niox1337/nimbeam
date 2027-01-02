@@ -563,7 +563,6 @@
     "Highest scores": "评分最高的模型",
     "Home": "主目录",
     "Hosts": "主机",
-    "How to install {program}": "查看 {program} 的安装方法",
     "{hours} hours": "{hours} 小时",
     "Icon": "图标",
     "Import a conversation": "导入对话",
@@ -1655,6 +1654,10 @@
     "Start command {n}": "启动命令 {n}",
     "Already on the roadmap: {items}": "路线图里已有：{items}",
     "Only visible projects can be edited": "只能编辑没有移除的项目",
-    "For agents like Antigravity, Ask means Auto-edit. You review command requests.": "对 Antigravity 这类智能体，“询问”就是“自动编辑”，命令仍由你批准。"
+    "For agents like Antigravity, Ask means Auto-edit. You review command requests.": "对 Antigravity 这类智能体，“询问”就是“自动编辑”，命令仍由你批准。",
+    "Install {agent}": "安装 {agent}",
+    "Install {agent}?": "安装 {agent}？",
+    "Nimbeam runs this command in a terminal:": "Nimbeam 会在终端里运行这条命令：",
+    "Open guide": "查看说明"
   }
 }

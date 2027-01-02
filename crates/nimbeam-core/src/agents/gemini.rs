@@ -5,6 +5,10 @@ pub(crate) fn gemini_profile() -> Profile {
         label: "Gemini",
         program: "gemini",
         install: "https://github.com/google-gemini/gemini-cli",
+        installer: [
+            "npm install -g @google/gemini-cli",
+            "npm install -g @google/gemini-cli",
+        ],
         apps: &[],
         edit_modes: &["autoEdit", "auto_edit"],
         read_modes: &["plan"],

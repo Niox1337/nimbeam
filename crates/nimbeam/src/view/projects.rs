@@ -301,12 +301,13 @@ pub(super) fn rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
 }
 
 fn add_project(ui: &mut Ui<'_>, s: &State, look: &Look, empty: bool) {
-    ui.column().w_fill().pr(8).children(|ui| {
+    let column = ui.column().w_fill().pr(8).gap(look.spacing(12.));
+    column.children(|ui| {
         if empty {
             ui.row()
                 .w_fill()
                 .pl(INDENT + SQUARE_W)
-                .pt(8)
+                .pt(look.spacing(12.))
                 .children(|ui| {
                     super::theme::ink(
                         ui,
@@ -801,7 +802,7 @@ pub(super) fn console(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
     let Some(terminals) = &mut scene.terminals else {
         return;
     };
-    let Some(id) = s.project.page.console else {
+    let Some(id) = s.visible_console() else {
         return;
     };
     if !terminals.is_open(id) && terminals.group(id).is_some() {
@@ -809,7 +810,11 @@ pub(super) fn console(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene) {
     }
     let action = super::terminal::panel(ui, &scene.look, terminals, id, BAR_H, None);
     if !terminals.is_open(id) {
-        s.project.page.console = None;
+        if id == crate::terminal::INSTALLERS {
+            s.page.installs = false
+        } else {
+            s.project.page.console = None
+        }
         ui.request_repaint()
     }
     super::window::terminal_links(s, action)

@@ -7,6 +7,10 @@ pub(crate) fn claude_profile() -> Profile {
         label: "Claude",
         program: "claude",
         install: "https://code.claude.com/docs/en/setup",
+        installer: [
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://claude.ai/install.ps1 | iex\"",
+        ],
         apps: &["Claude"],
         edit_modes: &[],
         read_modes: &[],

@@ -724,7 +724,7 @@ impl Work {
     }
 
     fn agents(&mut self, s: &mut State, now: u64) {
-        if s.finding {
+        if s.finding || s.reread {
             self.login = poll_login(
                 self.login.take(),
                 now,
@@ -733,8 +733,9 @@ impl Work {
                 &mut s.stage.environment,
                 &self.wake,
             );
-            s.finding = self.login.is_some();
-            if !s.finding {
+            s.finding &= self.login.is_some();
+            s.reread &= self.login.is_some();
+            if self.login.is_none() {
                 let path = self.path.as_deref().unwrap_or("could not be read");
                 nimbeam_core::log(&format!("PATH of the login shell: {path}"));
                 s.find = true;

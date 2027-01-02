@@ -103,15 +103,15 @@ impl Terminals {
     }
 
     /// Runs a command in a new tab, in place of an ended run of the same command.
-    pub fn start_service(&mut self, conversation: u64, folder: PathBuf, service: Service) {
+    pub fn start_service(&mut self, conversation: Conversation, folder: PathBuf, service: Service) {
         let ended = self.services().into_iter().find(|s| {
-            s.thread == u128::from(conversation)
+            s.thread == conversation
                 && s.end.is_some()
                 && s.command == service.command
                 && s.title.is_some() == service.title.is_some()
         });
         self.want.push(PendingSpawn {
-            conversation: conversation.into(),
+            conversation,
             folder,
             replaces: None,
             service: Some(service),

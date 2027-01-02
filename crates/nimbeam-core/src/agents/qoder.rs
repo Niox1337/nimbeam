@@ -4,7 +4,11 @@ pub(crate) fn qoder_profile() -> Profile {
     Profile {
         label: "Qoder",
         program: "qodercli",
-        install: "https://docs.qoder.com/cli/quick-start",
+        install: "https://docs.qoder.com/cli/installation",
+        installer: [
+            "curl -fsSL https://qoder.com/install | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://qoder.com/install.ps1 | iex\"",
+        ],
         apps: &["Qoder"],
         edit_modes: &["accept_edits", "acceptEdits"],
         read_modes: &["plan"],

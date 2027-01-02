@@ -56,6 +56,8 @@ pub struct Profile {
     pub program: &'static str,
     /// The page that tells how to install the program.
     pub install: &'static str,
+    /// The command line that installs the program on macOS and Linux, and the one on Windows.
+    pub installer: [&'static str; 2],
     /// The names of desktop apps of the same maker, which do not replace the program.
     pub apps: &'static [&'static str],
     /// Arguments that start one turn.
@@ -141,6 +143,11 @@ impl Agent {
             Self::PiRust => "pi",
             _ => self.program(),
         }
+    }
+
+    /// The command line that installs the program on this system.
+    pub fn install_line(self) -> &'static str {
+        self.profile().installer[usize::from(cfg!(windows))]
     }
 
     pub fn parse(name: &str) -> Option<Self> {

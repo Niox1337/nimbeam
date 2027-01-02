@@ -5,6 +5,10 @@ pub(crate) fn deepseek_profile() -> Profile {
         label: "DeepSeek",
         program: "dsh",
         install: "https://github.com/deepseek-ai/deepseek-harness",
+        installer: [
+            "npm install -g @deepseek-ai/dsh",
+            "npm install -g @deepseek-ai/dsh",
+        ],
         apps: &["DeepSeek Harness"],
         edit_modes: &[],
         read_modes: &[],

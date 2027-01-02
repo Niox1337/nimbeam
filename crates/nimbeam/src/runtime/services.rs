@@ -1,6 +1,7 @@
 use super::{
     Computer, Notify, app_tool, appearance::unknown_names, change_language, config::adopt,
 };
+use crate::terminal::INSTALLERS;
 use crate::{
     CommandRun, Focus, State,
     terminal::{
@@ -179,6 +180,18 @@ impl ServiceWork {
             };
             terminals.start_project(id, folder.into(), service)
         }
+        if let Some(a) = s.page.install.take() {
+            self.started += 1;
+            let service = Service {
+                id: self.started,
+                title: Some(t!("Install {agent}", agent = a.label())),
+                command: a.install_line().into(),
+            };
+            let home = std::env::home_dir().unwrap_or_default();
+            terminals.start_service(INSTALLERS, home.clone(), service);
+            terminals.open(INSTALLERS, home);
+            terminals.take_focus = true
+        }
         if let Some(id) = s.service_shown.take() {
             terminals.select_service(id)
         }
@@ -211,6 +224,12 @@ impl ServiceWork {
             run.follow(s, notify, thread, &row.command, end)
         });
         if s.services != rows {
+            let runs = |row: &&ServiceRow| row.thread == INSTALLERS && row.end.is_none();
+            let over = |old: &ServiceRow| !rows.iter().filter(runs).any(|row| row.id == old.id);
+            if s.services.iter().filter(runs).any(over) {
+                s.find = true;
+                s.reread = cfg!(unix)
+            }
             s.services = rows;
             notify()
         }
@@ -393,7 +412,7 @@ impl ServiceWork {
         };
         let folder = s.stage.threads[at].folder.clone();
         self.runs.push(CommandRun::new(service.id, &folder, notify));
-        terminals.start_service(thread, folder.into(), service)
+        terminals.start_service(thread.into(), folder.into(), service)
     }
 
     fn launch(
@@ -419,7 +438,7 @@ impl ServiceWork {
             self.copied.push((id, thread))
         }
         terminals.start_service(
-            thread,
+            thread.into(),
             folder.into(),
             Service {
                 id,

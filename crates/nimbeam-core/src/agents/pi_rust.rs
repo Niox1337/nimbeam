@@ -8,6 +8,10 @@ pub(crate) fn pi_rust_profile() -> Profile {
         label: "Pi Rust",
         program: PI_RUST,
         install: "https://github.com/yannelli/pi-rust",
+        installer: [
+            "curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | sh",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://raw.githubusercontent.com/yannelli/pi-rust/main/install.ps1 | iex\"",
+        ],
         apps: &[],
         edit_modes: &["auto"],
         read_modes: &["auto"],

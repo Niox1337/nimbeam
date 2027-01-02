@@ -231,6 +231,8 @@ pub struct State {
     /// The agents without their program whose desktop app is here.
     pub app_only: Vec<Agent>,
     pub find: bool,
+    /// Whether the PATH of the login shell is read again, as an installer may have changed it.
+    pub reread: bool,
     pub save_settings: bool,
     pub sign_in: Option<Member>,
     pub removed: Vec<Member>,
@@ -328,6 +330,7 @@ impl Default for State {
             installed: Default::default(),
             app_only: Default::default(),
             find: Default::default(),
+            reread: false,
             save_settings: Default::default(),
             sign_in: Default::default(),
             removed: Default::default(),
