@@ -57,9 +57,9 @@ struct Print {
     eof: bool,
 }
 
-/// Whether a command of the agent prints its models.
+/// Whether the program of the agent tells its models without a session.
 pub fn prints_models(agent: Agent) -> bool {
-    matches!(agent, Agent::Codex | Agent::Antigravity)
+    matches!(agent, Agent::Claude | Agent::Codex | Agent::Antigravity)
 }
 
 pub(crate) fn named(id: &str, name: &str) -> ModelItem {
@@ -73,16 +73,47 @@ pub(crate) fn named(id: &str, name: &str) -> ModelItem {
 pub fn claude_models() -> Models {
     Models {
         agent: Agent::Claude,
-        names: CLAUDE_MODELS.map(|id| named(id, "")).into(),
+        names: CLAUDE_MODELS
+            .map(|id| ModelItem {
+                levels: CLAUDE_EFFORTS.map(String::from).into(),
+                ..named(id, "")
+            })
+            .into(),
         efforts: CLAUDE_EFFORTS.map(|id| named(id, "")).into(),
         ..Default::default()
     }
 }
 
+/// The models in the greeting of Claude, without the entry that stands for no choice.
+pub(crate) fn offered_models(list: &Value) -> Models {
+    let mut found = Models {
+        agent: Agent::Claude,
+        ..Default::default()
+    };
+    for m in rows(list) {
+        let id = text_at(m, "value");
+        if matches!(id, "" | "default") {
+            continue;
+        }
+        let mut item = named(id, text_at(m, "displayName"));
+        let levels = rows(&m["supportedEffortLevels"]).iter();
+        item.levels = levels.filter_map(Value::as_str).map(String::from).collect();
+        for level in &item.levels {
+            if !found.efforts.iter().any(|e| e.id == *level) {
+                found.efforts.push(named(level, ""))
+            }
+        }
+        found.names.push(item)
+    }
+    found
+}
+
 impl Models {
     pub fn levels(&self, model: &str) -> Vec<ModelItem> {
-        if matches!(self.agent, Agent::Codex | Agent::Pi | Agent::PiRust)
-            && let Some(item) = self.names.iter().find(|m| m.id == model)
+        if matches!(
+            self.agent,
+            Agent::Claude | Agent::Codex | Agent::Pi | Agent::PiRust
+        ) && let Some(item) = self.names.iter().find(|m| m.id == model)
         {
             return item.levels.iter().map(|id| named(id, "")).collect();
         }

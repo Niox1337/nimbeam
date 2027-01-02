@@ -1,5 +1,6 @@
 use super::*;
 use nimbeam_locale::t;
+#[derive(Default)]
 pub struct ModelMenu {
     pub open: bool,
     pub custom: String,
@@ -7,18 +8,6 @@ pub struct ModelMenu {
     pub listed: Vec<Models>,
     pub wanted: Option<Agent>,
     pub searching: bool,
-}
-impl Default for ModelMenu {
-    fn default() -> Self {
-        Self {
-            open: false,
-            custom: String::new(),
-            cached: vec![],
-            listed: vec![claude_models()],
-            wanted: None,
-            searching: false,
-        }
-    }
 }
 pub enum ModelMsg {
     Open,
@@ -50,6 +39,10 @@ pub fn models_of(s: &State, agent: Agent) -> Models {
             list.efforts.clone_from(&found.efforts)
         }
     }
+    if agent == Agent::Claude && list.names.is_empty() {
+        let usual = claude_models();
+        (list.names, list.efforts) = (usual.names, usual.efforts)
+    }
     list
 }
 /// The model and the effort that an agent uses when none is chosen, as far as they are known.
@@ -72,10 +65,15 @@ pub fn unchosen_model(s: &State, m: Member) -> (String, String) {
             return (base.into(), level.into());
         }
     }
-    if m.agent == Agent::Claude
-        && let Some(known) = list.names.iter().find(|n| list.default.contains(&n.id))
-    {
-        return (known.id.clone(), list.level);
+    if m.agent == Agent::Claude {
+        let id = list.default.split('[').next().unwrap_or_default();
+        let same = |n: &&ModelItem| {
+            let unnamed = n.name == n.id && id.contains(&n.id);
+            unnamed || n.id == id || id.strip_prefix("claude-") == Some(&agy_id(&n.name))
+        };
+        if let Some(known) = list.names.iter().find(same) {
+            return (known.id.clone(), list.level);
+        }
     }
     (list.default, list.level)
 }
@@ -97,12 +95,23 @@ pub fn unlisted(s: &State, agent: Agent) -> bool {
 /// Whether the agent has models to choose from, as far as it is known.
 pub fn has_models(s: &State) -> bool {
     let a = s.setup.conductor;
-    a == Agent::Claude || prints_models(a) || offers_models(s, a) || unlisted(s, a)
+    prints_models(a) || offers_models(s, a) || unlisted(s, a)
 }
 pub fn default_model(s: &mut State) {
     let choice = s.stage.default_choice(s.setup.conductor);
     s.setup.model = choice.model;
     s.setup.effort = choice.effort
+}
+/// The chosen model when the list does not have it.
+fn typed_model(s: &State) -> String {
+    let model = &s.setup.model;
+    let listed = model_list(s).names.iter().any(|m| m.id == *model);
+    if listed { String::new() } else { model.clone() }
+}
+fn take_typed(s: &mut State) {
+    if !s.models.custom.is_empty() {
+        s.setup.model.clone_from(&s.models.custom)
+    }
 }
 pub fn update_model(s: &mut State, msg: ModelMsg) {
     let agent = s.setup.conductor;
@@ -120,7 +129,7 @@ pub fn update_model(s: &mut State, msg: ModelMsg) {
             s.popup = None;
             s.models.open = true;
             request_rankings(s);
-            s.models.custom.clone_from(&s.setup.model);
+            s.models.custom = typed_model(s);
             if unlisted(s, agent) {
                 s.models.wanted = Some(agent)
             }
@@ -131,10 +140,10 @@ pub fn update_model(s: &mut State, msg: ModelMsg) {
             s.models.custom = change;
             return;
         }
-        ModelMsg::Apply => s.setup.model.clone_from(&s.models.custom),
+        ModelMsg::Apply => take_typed(s),
         ModelMsg::Select(id) => s.setup.model = id,
         ModelMsg::Effort(level) => {
-            s.setup.model.clone_from(&s.models.custom);
+            take_typed(s);
             s.setup.effort = level
         }
     }
@@ -164,7 +173,7 @@ pub fn update_model(s: &mut State, msg: ModelMsg) {
         s.save_settings = true
     }
     if selecting && !levels.is_empty() {
-        s.models.custom.clone_from(&s.setup.model)
+        s.models.custom.clear()
     } else {
         s.models.open = false;
         s.focus(Focus::Composer)

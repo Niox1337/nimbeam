@@ -41,3 +41,22 @@ fn acp_waits_for_the_model_before_using_its_thought_levels() -> serde_json::Resu
     assert!(send(&decode(&mut j, r#"{"id":7,"result":{}}"#)[0]).contains("session/prompt"));
     Ok(())
 }
+
+#[test]
+fn claude_tells_its_models_without_a_prompt() {
+    let mut j = job(Agent::Claude);
+    j.listing = true;
+    let opening = (Agent::Claude.profile().opening)(j.clone());
+    assert!(opening.contains("initialize") && !opening.contains("\"user\""));
+    let found = decode(
+        &mut j,
+        r#"{"type":"control_response","response":{"subtype":"success","request_id":"initialize","response":{"models":[{"value":"default","displayName":"Default"},{"value":"opus","displayName":"Opus 5.6","supportedEffortLevels":["low","high"]},{"value":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"}]}}}"#,
+    );
+    let [Event::Models(list), Event::Finished] = &found[..] else {
+        panic!("no models")
+    };
+    let names: Vec<_> = list.names.iter().map(|m| (&*m.id, &*m.name)).collect();
+    let haiku = "claude-haiku-4-5-20251001";
+    assert_eq!(names, [("opus", "Opus 5.6"), (haiku, "Haiku 4.5")]);
+    assert!(list.levels("opus").len() == 2 && list.levels(haiku).is_empty());
+}

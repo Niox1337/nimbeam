@@ -5,6 +5,10 @@ pub(crate) fn grok_profile() -> Profile {
         label: "Grok",
         program: "grok",
         install: "https://docs.x.ai/build/overview",
+        installer: [
+            "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://x.ai/cli/unified/install.ps1 | iex\"",
+        ],
         apps: &[],
         edit_modes: &[],
         read_modes: &["ask"],

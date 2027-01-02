@@ -107,6 +107,21 @@ fn the_default_names_the_model_that_an_agent_uses() {
     s.models.cached = vec![list(Agent::Claude, "claude-opus-5-6[1m]")];
     let claude = s.setup.lead();
     assert_eq!(unchosen_model(&s, claude).0, "opus");
+    let named = |id: &str, name: &str| nimbeam_core::ModelItem {
+        id: id.into(),
+        name: name.into(),
+        ..Default::default()
+    };
+    let names = [named("opus", "Opus 5.6"), named("claude-opus-5", "Opus 5")];
+    for (default, id) in [
+        ("claude-opus-5-6[1m]", "opus"),
+        ("claude-opus-5", "claude-opus-5"),
+        ("claude-opus-5-7", "claude-opus-5-7"),
+    ] {
+        s.models.cached = vec![list(Agent::Claude, default)];
+        s.models.cached[0].names = names.to_vec();
+        assert_eq!(unchosen_model(&s, claude).0, id);
+    }
     let agy = Member {
         agent: Agent::Antigravity,
         account: 0,

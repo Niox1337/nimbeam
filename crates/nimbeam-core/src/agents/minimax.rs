@@ -5,6 +5,10 @@ pub(crate) fn minimax_profile() -> Profile {
         label: "MiniMax",
         program: "mcode",
         install: "https://agent.minimax.io/docs/cli/quick-start",
+        installer: [
+            "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://filecdn.minimax.chat/public/install.ps1 | iex\"",
+        ],
         apps: &["MiniMax Code"],
         edit_modes: &[],
         read_modes: &[],

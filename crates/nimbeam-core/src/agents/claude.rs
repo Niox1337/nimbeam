@@ -50,7 +50,7 @@ pub(crate) fn claude_arguments(job: Job) -> Vec<String> {
     if !job.effort.is_empty() {
         args.extend(["--effort".into(), job.effort]);
     }
-    if job.titling {
+    if job.titling || job.listing {
         let rest = "--no-session-persistence --strict-mcp-config --tools";
         args.extend(rest.split(' ').map(String::from));
         args.extend(["", "--system-prompt", PLAIN].map(String::from));
@@ -96,6 +96,9 @@ pub(crate) fn claude_arguments(job: Job) -> Vec<String> {
 }
 
 fn claude_opening(job: Job) -> String {
+    if job.listing {
+        return claude_control("initialize");
+    }
     let init = if job.compact || job.seat.part.is_some() {
         String::new()
     } else {
@@ -343,6 +346,10 @@ pub(super) fn decode_claude_request(
                 && let Some(body) = reply.get("response")
             {
                 job.commands.details(body, out, false);
+                if job.listing {
+                    out.push(Event::Models(offered_models(&body["models"])));
+                    out.push(Event::Finished)
+                }
             } else {
                 claude_reading(&v, out)
             }

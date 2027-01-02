@@ -247,7 +247,8 @@ impl Rankings {
             .iter()
             .map(|l| {
                 let keys = |m: &ModelItem| {
-                    let newest = (l.agent == Agent::Claude).then(|| self.newest(&m.id));
+                    let unnamed = l.agent == Agent::Claude && m.name == m.id;
+                    let newest = unnamed.then(|| self.newest(&m.id));
                     let newest = newest.flatten().unwrap_or(&m.name);
                     [model_key(&m.id), model_key(newest)]
                 };

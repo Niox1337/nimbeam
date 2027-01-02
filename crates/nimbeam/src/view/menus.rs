@@ -264,7 +264,10 @@ pub fn model_label(agent: Agent, name: &str) -> &str {
 }
 /// The name of a model, or its id when the lists do not have it.
 pub fn shown_model<'a>(s: &'a State, agent: Agent, model: &'a str) -> &'a str {
-    known_model(s, agent, model).map_or(model, |m| model_label(agent, &m.name))
+    model_label(
+        agent,
+        known_model(s, agent, model).map_or(model, |m| &m.name),
+    )
 }
 pub fn effort_label(name: &str) -> &str {
     match name {
@@ -476,7 +479,7 @@ fn model_row(ui: &mut Ui<'_>, s: &State, look: &Look, id: &str, name: &str) {
     })
 }
 fn custom_model(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let changed = s.models.custom != s.setup.model;
+    let changed = !s.models.custom.is_empty() && s.models.custom != s.setup.model;
     ui.row()
         .w_fill()
         .h(MENU_H)

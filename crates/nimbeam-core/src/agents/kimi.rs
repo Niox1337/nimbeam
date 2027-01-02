@@ -5,6 +5,10 @@ pub(crate) fn kimi_profile() -> Profile {
         label: "Kimi",
         program: "kimi",
         install: "https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html",
+        installer: [
+            "curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash",
+            "powershell -ExecutionPolicy ByPass -c \"irm https://code.kimi.ai/kimi-code/install.ps1 | iex\"",
+        ],
         apps: &["Kimi"],
         edit_modes: &[],
         read_modes: &[],
