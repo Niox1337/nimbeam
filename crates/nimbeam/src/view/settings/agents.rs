@@ -23,6 +23,15 @@ pub(super) fn agents_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     on(s, add_item(ui, look, t!("Add agent")), || {
         Msg::Custom(CustomMsg::Add)
     });
+    if !s.import_agents().is_empty() {
+        let label = t!("Import conversation");
+        let r = menu_row(ui, look, false).children(|ui| {
+            menu_mark(ui, look, "square.and.arrow.down", SOFT);
+            menu_text(ui, look, label, INK, Face::Regular);
+            action(ui, label, false, MENU_H)
+        });
+        on(s, r, || Msg::Import(ImportMsg::Open))
+    }
     if let Some(edit) = &s.custom.edit {
         super::custom::custom_popup(ui, s, look, edit)
     }

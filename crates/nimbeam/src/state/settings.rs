@@ -167,6 +167,7 @@ impl Section {
             ],
             Self::Agents => &[
                 "Add agent",
+                "Import conversation",
                 "Add account",
                 "Sign in",
                 "API key",
