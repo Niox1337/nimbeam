@@ -1662,6 +1662,7 @@
     "The question stays at the top while you read its answer": "阅读回答时，提问固定在顶部",
     "Find questions in replies": "识别回复里的提问",
     "The thread goes on by itself, at most three times for each pull request": "对话自动继续，每个拉取请求最多三次",
+    "The tick marks steady use": "刻度是匀速使用的位置",
     "A reply that ends with a question waits for your answer": "以提问结尾的回复会标为等你回答",
     "Needs no answer": "不用回答",
     "Waiting for you": "等你回答",

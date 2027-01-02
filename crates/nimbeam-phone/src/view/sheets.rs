@@ -243,7 +243,7 @@ fn usage(ui: &mut Ui<'_>, l: &Look, s: &Session) {
                         words(ui, l, &v.name, CODE, INK).w_fill();
                         words(ui, l, &format!("{}%", v.used), CODE, SOFT).tabular_nums(true);
                     });
-                    meter(ui, l, v.used, ACCENT, &v.name);
+                    meter(ui, l, v.used, v.pace, ACCENT, &v.name);
                     if !v.reset.is_empty() {
                         words(ui, l, &v.reset, SUB, SOFT).w_fill();
                     }

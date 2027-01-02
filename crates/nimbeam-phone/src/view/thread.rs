@@ -587,7 +587,7 @@ fn write(
                         if let Some(pct) = o.context {
                             ui.column()
                                 .w(bar)
-                                .children(|ui| meter(ui, l, pct, SOFT, t!("Context")));
+                                .children(|ui| meter(ui, l, pct, None, SOFT, t!("Context")));
                         }
                         pressed = end(ui, l, draft, run, sending)
                     })

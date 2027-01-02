@@ -39,6 +39,9 @@ pub(super) fn meters(s: &State) -> Vec<Meter> {
                         format!("{} · {}", tr(&l.group), l.label())
                     },
                     used: l.used.min(100) as u8,
+                    pace: l
+                        .pace(s.now_ms)
+                        .map(|left| ((1. - left) * 100.).round() as u8),
                     reset: crate::reset_label(l.reset, &u.day, s.now_ms),
                 })
                 .collect();

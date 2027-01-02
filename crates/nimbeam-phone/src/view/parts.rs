@@ -400,7 +400,8 @@ pub fn ring(ui: &mut Ui<'_>, l: &Look, value: Option<u8>) {
             }
         });
 }
-pub fn meter(ui: &mut Ui<'_>, l: &Look, pct: u8, tone: Tone, label: &str) {
+pub fn meter(ui: &mut Ui<'_>, l: &Look, pct: u8, pace: Option<u8>, tone: Tone, label: &str) {
+    let room = ui.available_width();
     ui.row()
         .w_fill()
         .h(5)
@@ -413,6 +414,11 @@ pub fn meter(ui: &mut Ui<'_>, l: &Look, pct: u8, tone: Tone, label: &str) {
                 .rounded(3)
                 .bg(l.color(tone))
                 .children(|_| {});
+            if let Some(pace) = pace {
+                let x = (room - 2.) * pace.min(100) as f32 / 100.;
+                let mark = ui.row().absolute().left(x).top(-3).size(2, 11);
+                mark.rounded(1).bg(l.color(INK)).children(|_| {});
+            }
             ui.row().absolute().inset(0).children(|ui| {
                 ui.canvas(Sizing::FILL, Sizing::FILL)
                     .aria_role(Role::ProgressIndicator)

@@ -807,11 +807,13 @@ fn screens(h: &mut Harness<Remote>, tag: &str) {
                     name: "Session".into(),
                     used: 63,
                     reset: "Resets in 2 hours".into(),
+                    pace: Some(60),
                 },
                 Limit {
                     name: "Weekly".into(),
                     used: 18,
                     reset: "Resets on Friday".into(),
+                    pace: Some(40),
                 },
             ],
             ..Default::default()

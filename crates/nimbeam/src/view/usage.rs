@@ -637,6 +637,7 @@ fn usage_limits(
                 .clamp(60., 140.)
                 .min((room - amount_w - reset_w - 40. - name_w).max(16.));
             let tone = warning(l.used as f32 / 100., ACCENT);
+            let pace = l.pace(s.now_ms);
             let (_, row) = meter_row(ui, MENU_H).children_with_response(|ui| {
                 caption(ui, look, name, 13., Face::Regular, INK).w_fill();
                 ui.row()
@@ -652,6 +653,11 @@ fn usage_limits(
                                 .bg(look.color(tone))
                                 .children(|_| {});
                         }
+                        if let Some(pace) = pace {
+                            let x = pixel(ui, (bar - 2.) * pace);
+                            let mark = ui.row().absolute().left(x).top(-3).size(2, 11);
+                            mark.rounded(1).bg(look.color(INK)).children(|_| {});
+                        }
                     });
                 digits(ui, look, &amount, 12., Face::Semibold, INK).w(amount_w);
                 ui.row()
@@ -666,11 +672,13 @@ fn usage_limits(
                         }
                     });
             });
-            let hint = if reset.is_empty() {
-                name.into()
-            } else {
-                format!("{name} · {}", t!("Resets {date}", date = reset))
-            };
+            let mut hint = name.to_owned();
+            if !reset.is_empty() {
+                hint += &format!(" · {}", t!("Resets {date}", date = reset))
+            }
+            if pace.is_some() {
+                hint += &format!(" · {}", t!("The tick marks steady use"))
+            }
             hint_label(ui, look, &row, &hint, "");
         });
     }

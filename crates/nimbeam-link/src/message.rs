@@ -479,6 +479,8 @@ pub struct Limit {
     pub used: u8,
     /// When it starts again, in words.
     pub reset: String,
+    /// What steady use would have taken by now, in percent.
+    pub pace: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

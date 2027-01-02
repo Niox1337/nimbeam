@@ -140,6 +140,28 @@ impl Limit {
         }
     }
 
+    /// The length of the window in minutes, if it is known.
+    fn minutes(&self) -> Option<u64> {
+        match self.name.as_str() {
+            "5 hours" => Some(300),
+            "Week" => Some(10_080),
+            "Month" => Some(43_830),
+            name => match name.strip_suffix(" min") {
+                Some(n) => n.parse().ok(),
+                None if self.scope.is_empty() && self.model.is_empty() => None,
+                None => Some(10_080),
+            },
+        }
+    }
+
+    /// The share of the window that is still to come, which is also what steady use leaves. An
+    /// unused limit has none.
+    pub fn pace(&self, now_ms: u64) -> Option<f32> {
+        let window = self.minutes().filter(|n| *n > 0)? as f32 * 60.;
+        let left = (self.reset - (now_ms / 1000) as i64) as f32;
+        (self.used > 0 && self.reset > 0 && left > 0. && left <= window).then(|| left / window)
+    }
+
     pub(super) fn applies(&self, model: &str) -> bool {
         if !self.scope.is_empty() || !self.model.is_empty() {
             if model.is_empty() {
@@ -517,4 +539,29 @@ pub(crate) fn agy_usage(text: &str) -> Option<Reading> {
         });
     }
     (!r.limits.is_empty()).then_some(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steady_use_leaves_the_share_of_the_window_that_is_to_come() {
+        let limit = |name: &str, reset| Limit {
+            name: name.into(),
+            used: 1,
+            reset,
+            ..Limit::default()
+        };
+        assert_eq!(limit("5 hours", 10_000).pace(1_000_000), Some(0.5));
+        let unused = Limit {
+            used: 0,
+            ..limit("5 hours", 10_000)
+        };
+        assert_eq!(unused.pace(1_000_000), None);
+        assert_eq!(limit("5 hours", 20_000).pace(1_000_000), None);
+        assert_eq!(limit("5 hours", 1_000).pace(1_000_000), None);
+        assert_eq!(limit("5 hours", 0).pace(1_000_000), None);
+        assert_eq!(limit("Credits", 10_000).pace(1_000_000), None);
+    }
 }
