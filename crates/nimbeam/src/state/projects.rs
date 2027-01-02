@@ -154,8 +154,8 @@ impl State {
 
     pub fn project_chats(&self) -> Vec<(String, Vec<usize>)> {
         let threads = &self.stage.threads;
-        let (ordered, pins) = thread_order(self);
-        let folders = ordered[pins..]
+        let (ordered, heads) = thread_order(self);
+        let folders = ordered[heads.all()..]
             .iter()
             .map(|row| threads[row.i].home())
             .chain(threads.iter().map(Thread::home))

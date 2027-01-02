@@ -112,6 +112,7 @@ pub fn release_entries(s: &mut State, dir: &str) {
             || s.phones.watched.contains(&id)
             || s.unsaved.contains(&id)
             || s.stage.saves.contains(&id)
+            || s.stage.unjudged.contains(&id)
             || saving(dir, id)
             || s.stage.busy(id)
             || s.stage.question(id).is_some()

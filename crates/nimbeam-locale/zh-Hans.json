@@ -81,7 +81,6 @@
     "Always allow {scope} in this project": "在此项目中始终允许：{scope}",
     "Always deny": "始终拒绝",
     "Always: {scope}": "始终允许：{scope}",
-    "An agent waits for you": "有智能体等你处理",
     "An archived thread uses this copy.": "有已归档对话正在使用此副本。",
     "Another computer takes PNG and JPEG pictures up to 10 MB.": "另一台电脑只接收不超过 10 MB 的 PNG 和 JPEG 图片。",
     "Another program uses port {port}.": "端口 {port} 已被其他程序占用。",
@@ -1660,6 +1659,11 @@
     "Open guide": "查看说明",
     "Go to {text}": "前往 {text}",
     "Hold long replies at the start": "长回复停在开头",
-    "The question stays at the top while you read its answer": "阅读回答时，提问固定在顶部"
+    "The question stays at the top while you read its answer": "阅读回答时，提问固定在顶部",
+    "Find questions in replies": "识别回复里的提问",
+    "A reply that ends with a question waits for your answer": "以提问结尾的回复会标为等你回答",
+    "Needs no answer": "不用回答",
+    "Waiting for you": "等你回答",
+    "{agent} asks you something": "{agent} 有问题问你"
   }
 }

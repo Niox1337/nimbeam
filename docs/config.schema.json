@@ -52,7 +52,8 @@
             "projects": { "type": "boolean", "default": true },
             "workflows": { "type": "boolean", "default": true },
             "routines": { "type": "boolean", "default": true },
-            "usage": { "type": "boolean", "default": true }
+            "usage": { "type": "boolean", "default": true },
+            "waiting": { "type": "boolean", "default": true }
           }
         },
         "text_size": {
@@ -108,6 +109,11 @@
           "type": "boolean",
           "default": true,
           "description": "Let the agent suggest the next prompt after a turn."
+        },
+        "find_questions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Count a reply that ends with a question in plain words as waiting for your answer."
         },
         "hold_replies": {
           "type": "boolean",

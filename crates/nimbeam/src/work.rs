@@ -240,7 +240,9 @@ pub struct Work {
     look: Option<AppearanceWatch>,
     players: Vec<Player>,
     titles: Vec<nimbeam_core::Titling>,
-    suggesting: Option<nimbeam_core::Suggesting>,
+    suggesting: Vec<nimbeam_core::Suggesting>,
+    /// Ended threads whose notice waits until it is known whether they ask something.
+    undecided: Vec<u64>,
     sides: Vec<nimbeam_core::Siding>,
     images: (Sender<Encoded>, Receiver<Encoded>),
     probes: Vec<Probe>,
@@ -317,7 +319,8 @@ impl Work {
             design: None,
             players: vec![],
             titles: vec![],
-            suggesting: None,
+            suggesting: Vec::new(),
+            undecided: Vec::new(),
             sides: vec![],
             images: mpsc::channel(),
             probes: vec![],
@@ -407,7 +410,9 @@ impl Work {
         if !s.finding {
             let (titles, wake) = (&mut self.titles, &self.wake);
             let mut open = Vec::new();
-            if s.settings.prefs.suggest {
+            let prefs = &s.settings.prefs;
+            let (suggest, questions) = (prefs.suggest, prefs.find_questions);
+            if suggest {
                 open.extend(s.current.filter(|_| s.composer.text().is_empty()));
                 open.extend(&s.phones.watched)
             }
@@ -418,7 +423,11 @@ impl Work {
                     let suggested = nimbeam_core::suggest(
                         &mut s.stage,
                         suggesting,
-                        &open,
+                        nimbeam_core::Wanted {
+                            open: &open,
+                            suggest,
+                            questions,
+                        },
                         &s.models.cached,
                         now,
                         wake,
@@ -956,9 +965,25 @@ impl Work {
 
     /// Tells the user about threads they are not looking at.
     fn announce(&mut self, s: &mut State, now: u64) {
-        for (id, news) in take(&mut s.stage.news) {
+        let mut fresh = take(&mut s.stage.news);
+        let suggesting = &self.suggesting;
+        let undecided = |s: &State, id| {
+            s.settings.prefs.find_questions
+                && (s.stage.unjudged.contains(&id) || suggesting.iter().any(|r| r.judges(id)))
+        };
+        let decided = self.undecided.extract_if(.., |id| !undecided(s, *id));
+        let decided: Vec<_> = decided
+            .filter(|id| s.unread.get(id) == Some(&News::Finished))
+            .filter(|id| !fresh.iter().any(|(other, _)| other == id))
+            .collect();
+        fresh.extend(decided.iter().map(|&id| (id, News::Finished)));
+        for (id, news) in fresh {
             let Some(i) = s.stage.find(id) else { continue };
             if !receive_news(s, i, news) {
+                continue;
+            }
+            if news == News::Finished && undecided(s, id) {
+                self.undecided.push(id);
                 continue;
             }
             let prefs = &s.settings.prefs;
@@ -978,7 +1003,10 @@ impl Work {
                             tool = asked_tool(&q.ask)
                         )
                     }
-                    None => t!("An agent waits for you").into(),
+                    None => {
+                        let lead = s.stage.threads[i].lead();
+                        t!("{agent} asks you something", agent = s.settings.label(lead))
+                    }
                 },
                 News::Repeats => t!("The same step keeps giving the same result").into(),
                 News::Limit => t!("Stopped at the time limit").into(),
@@ -1031,7 +1059,7 @@ impl Work {
         }
         self.phones.finish(s, &self.dir);
         self.titles.clear();
-        self.suggesting = None;
+        self.suggesting.clear();
         self.sides.clear();
         s.stage.resting.clear();
         self.errands.clear();

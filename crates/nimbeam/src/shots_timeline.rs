@@ -43,7 +43,7 @@ fn rich_timeline(theme: Theme) -> State {
     let mut snoozed = Thread::new(14, "Review quarterly roadmap", setup_api.clone());
     snoozed.inbox = Inbox {
         place: Place::Snoozed(s.now_ms + 3_600_000),
-        unread: None,
+        ..Default::default()
     };
     s.inbox.labels.insert(14, "Tomorrow 9:00".into());
     s.stage.restore(snoozed);
@@ -51,7 +51,7 @@ fn rich_timeline(theme: Theme) -> State {
     let mut settled = Thread::new(15, "Clean up old feature flags", setup_api);
     settled.inbox = Inbox {
         place: Place::Settled(s.now_ms - 600_000),
-        unread: None,
+        ..Default::default()
     };
     s.stage.restore(settled);
 

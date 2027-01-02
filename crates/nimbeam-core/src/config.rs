@@ -11,6 +11,8 @@ pub struct Modules {
     pub workflows: bool,
     pub routines: bool,
     pub usage: bool,
+    /// The threads that wait for an answer.
+    pub waiting: bool,
 }
 
 impl Default for Modules {
@@ -20,6 +22,7 @@ impl Default for Modules {
             workflows: true,
             routines: true,
             usage: true,
+            waiting: true,
         }
     }
 }

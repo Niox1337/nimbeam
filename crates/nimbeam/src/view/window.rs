@@ -18,7 +18,6 @@ use super::{
 use crate::*;
 use cpui::{Color, Container, Key, KeyCode, Place, Shortcut, Side, Sizing, Ui};
 use nimbeam_locale::{mark, t, tr};
-use std::collections::HashSet;
 
 /// Draws the whole window.
 pub fn window(s: &mut State, ui: &mut Ui<'_>, scene: &mut Scene) {
@@ -496,12 +495,12 @@ pub fn escape(s: &State, ui: &mut Ui<'_>) {
 
 /// How many other threads wait for an answer.
 fn waiting_button(ui: &mut Ui<'_>, s: &State, look: &Look) {
-    let questions = s.stage.questions.iter().map(|q| q.seat.thread);
-    let others: HashSet<u64> = questions.filter(|&id| s.current != Some(id)).collect();
-    if others.is_empty() {
+    let waiting = s.waiting_threads();
+    let count = waiting.iter().filter(|&&id| s.current != Some(id)).count();
+    if count == 0 {
         return;
     }
-    let count = others.len().to_string();
+    let count = count.to_string();
     let r = menu_item(ui, look, false, 8.).h(26).gap(6).children(|ui| {
         pulse(ui, look, WAIT, 6.);
         digits(ui, look, &count, 12., Face::Medium, INK);

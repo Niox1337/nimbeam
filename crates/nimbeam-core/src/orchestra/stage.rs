@@ -65,6 +65,8 @@ pub struct Stage {
     pub untitled: Vec<u64>,
     /// Threads with a finished turn whose next prompt an agent may suggest.
     pub unsuggested: HashSet<u64>,
+    /// Threads whose last reply may ask the user something.
+    pub unjudged: Vec<u64>,
     pub suggestions: HashMap<u64, Suggestion>,
     /// Agent processes that wait for the next turn.
     pub resting: Vec<Resting>,
@@ -717,6 +719,10 @@ impl Stage {
             finish_tools(self, i, outcome == Outcome::Failed);
             let t = &mut self.threads[i];
             t.close_reply();
+            self.unjudged.retain(|other| *other != id);
+            if done && t.may_ask() {
+                self.unjudged.push(id)
+            }
             let phase = std::mem::take(&mut t.phase);
             if outcome != Outcome::Failed {
                 t.failed_at = None

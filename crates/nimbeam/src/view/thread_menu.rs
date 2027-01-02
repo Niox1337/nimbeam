@@ -158,6 +158,10 @@ fn thread_actions(ui: &mut Ui<'_>, s: &State, look: &Look, thread: &nimbeam_core
         ActionRow::new("circle", t!("Mark as unread")).disabled(s.unread.contains_key(&id)),
         || Msg::Inbox(InboxMsg::Unread(id)),
     );
+    if s.asks_in_words(id) {
+        let row = ActionRow::new(WAITING_ICON, t!("Needs no answer"));
+        thread_action(ui, s, look, row, || Msg::Inbox(InboxMsg::Answered(id)));
+    }
     let fork =
         ActionRow::new("arrow.triangle.branch", t!("Fork")).disabled(thread.entry_count() == 0);
     thread_action(ui, s, look, fork, || Msg::Fork(id, None));
@@ -396,9 +400,14 @@ fn thread_action(
     Some(r)
 }
 
+/// The news of a thread, only an open question while it runs.
+fn shown_news(s: &State, id: u64, busy: bool) -> Option<News> {
+    news_for(s, id).filter(|&news| !busy || news == News::Asks)
+}
+
 /// Names the status mark of a thread row, empty when the row has none.
 pub(super) fn mark_name(s: &State, id: u64, busy: bool, has_cues: bool) -> &'static str {
-    match news_for(s, id) {
+    match shown_news(s, id, busy) {
         None if busy => t!("Working"),
         None if has_cues => t!("Cue set"),
         news => search_news(news).1,
@@ -414,7 +423,7 @@ pub(super) fn thread_mark(
     busy: bool,
     has_cues: bool,
 ) {
-    if let Some(news) = news_for(s, id) {
+    if let Some(news) = shown_news(s, id, busy) {
         news_mark(ui, look, news);
     } else if busy {
         pulse(ui, look, ACCENT, 6.);
@@ -422,6 +431,9 @@ pub(super) fn thread_mark(
         symbol(ui, look, "clock", 10., FAINT);
     }
 }
+
+/// The icon of the threads that wait for an answer.
+pub(super) const WAITING_ICON: &str = "text.bubble";
 
 pub(super) fn news_mark(ui: &mut Ui<'_>, look: &Look, news: News) {
     let (tone, _) = search_news(Some(news));

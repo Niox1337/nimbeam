@@ -6,38 +6,25 @@ pub fn question_key(q: &Question) -> String {
         format!("ask{}.{:?}.{}", q.seat.thread, q.seat.part, q.ask.id)
     }
 }
+/// Opens the next other thread that waits for an answer, the ones with a request first.
 pub fn next_question(s: &mut State) {
-    let mut seen = HashSet::new();
-    let mut first = None;
-    let mut after = s.timeline.question.is_none() || s.timeline.question != s.current;
-    for q in &s.stage.questions {
-        let id = q.seat.thread;
-        if !seen.insert(id) {
-            continue;
-        }
-        if s.current == Some(id) {
-            after = true;
-            continue;
-        }
-        if s.stage.find(id).is_none() {
-            continue;
-        }
-        if first.is_none() || after {
-            first = Some(q)
-        }
-        if after {
-            break;
-        }
-    }
-    let Some(q) = first else {
+    let waiting = s.waiting_threads();
+    let is_open = |id: &u64| s.current == Some(*id);
+    let after = s.timeline.question.filter(|id| is_open(id));
+    let after = after.and_then(|id| waiting.iter().position(|other| *other == id));
+    let from = after.map_or(0, |at| at + 1);
+    let mut others = waiting[from..].iter().chain(&waiting[..from]);
+    let Some(&id) = others.find(|id| !is_open(id) && s.stage.find(**id).is_some()) else {
         s.timeline.close();
         s.notice = t!("No other questions waiting.").into();
         return;
     };
-    let id = q.seat.thread;
-    let card = question_key(q);
+    let card = s.stage.question(id);
+    let card = card.map(|k| question_key(&s.stage.questions[k]));
     s.update(Msg::Open(id));
     s.timeline.restore = None;
     s.timeline.question = Some(id);
-    s.focus(Focus::Question(card))
+    if let Some(card) = card {
+        s.focus(Focus::Question(card))
+    }
 }

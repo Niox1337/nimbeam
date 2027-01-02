@@ -2,7 +2,8 @@ use super::{
     search::search_box,
     theme::{Face, caption},
     thread_menu::{
-        away_group, mark_name, thread_buttons, thread_mark, thread_menu, thread_name, undo_pill,
+        WAITING_ICON, away_group, mark_name, thread_buttons, thread_mark, thread_menu, thread_name,
+        undo_pill,
     },
     widgets::*,
 };
@@ -22,6 +23,8 @@ enum SidebarItem {
     Folder(usize),
     Away(bool, usize),
     Pins,
+    /// The heading of the threads that wait for an answer.
+    Waiting,
     /// A computer that this one controls.
     Computer(usize),
     /// A thread of a computer.
@@ -31,6 +34,7 @@ enum SidebarItem {
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum SidebarKey {
     Pins,
+    Waiting,
     Folder(u64),
     Thread(u64),
     Away(bool),
@@ -50,22 +54,25 @@ struct DraggedPin(u64);
 
 impl SidebarRow {
     fn focusable(self) -> bool {
-        !matches!(self.item, SidebarItem::Pins)
+        !matches!(self.item, SidebarItem::Pins | SidebarItem::Waiting)
     }
 }
 
 fn sidebar_items(s: &State) -> Vec<SidebarRow> {
-    let (rows, pins) = thread_order(s);
+    let (rows, heads) = thread_order(s);
     let mut list = Vec::with_capacity(s.stage.threads.len() + 8);
     let mut push = |item, key, pinned| list.push(SidebarRow { item, key, pinned });
-    if pins > 0 {
-        push(SidebarItem::Pins, SidebarKey::Pins, false)
+    if heads.waiting > 0 {
+        push(SidebarItem::Waiting, SidebarKey::Waiting, false)
     }
     for (k, &row) in rows.iter().enumerate() {
         let i = row.i;
         let t = &s.stage.threads[i];
-        if k >= pins {
-            if k == pins || t.home() != s.stage.threads[rows[k - 1].i].home() {
+        if k == heads.waiting && heads.pins > 0 {
+            push(SidebarItem::Pins, SidebarKey::Pins, false)
+        }
+        if k >= heads.all() {
+            if k == heads.all() || t.home() != s.stage.threads[rows[k - 1].i].home() {
                 push(SidebarItem::Folder(i), SidebarKey::Folder(t.id), false)
             }
             if !row.shown {
@@ -75,7 +82,7 @@ fn sidebar_items(s: &State) -> Vec<SidebarRow> {
         push(
             SidebarItem::Thread(row, Guides::default()),
             SidebarKey::Thread(t.id),
-            k < pins,
+            (heads.waiting..heads.all()).contains(&k),
         )
     }
     // Trace each line back from the last child to its parent's chevron.
@@ -174,7 +181,12 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
                         .children(|ui| {
                             let out = match row.item {
                                 SidebarItem::Pins => {
-                                    pins_heading(ui, look, item_h);
+                                    heading(ui, look, "pin", t!("Pinned"), item_h);
+                                    RowOutcome::default()
+                                }
+                                SidebarItem::Waiting => {
+                                    let label = t!("Waiting for you");
+                                    heading(ui, look, WAITING_ICON, label, item_h);
                                     RowOutcome::default()
                                 }
                                 SidebarItem::Folder(i) => folder_row(
@@ -368,7 +380,8 @@ fn sidebar_footer(ui: &mut Ui<'_>, s: &State, look: &Look) {
     });
 }
 
-fn pins_heading(ui: &mut Ui<'_>, look: &Look, height: f32) {
+/// The heading of a group of threads.
+fn heading(ui: &mut Ui<'_>, look: &Look, icon: &str, label: &str, height: f32) {
     ui.row()
         .w_fill()
         .h(height)
@@ -376,8 +389,8 @@ fn pins_heading(ui: &mut Ui<'_>, look: &Look, height: f32) {
         .gap(8)
         .items_center()
         .children(|ui| {
-            lead_mark(ui, |ui| symbol(ui, look, "pin", 13., SOFT));
-            caption(ui, look, t!("Pinned"), 13., Face::Medium, SOFT)
+            lead_mark(ui, |ui| symbol(ui, look, icon, 13., SOFT));
+            caption(ui, look, label, 13., Face::Medium, SOFT)
                 .aria_role(cpui::accesskit::Role::Heading);
         });
 }

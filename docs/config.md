@@ -150,7 +150,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | Name in `prefs` | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `theme` | string | `"system"` | Follow the system or choose light or dark windows. `system`, `light`, `dark`. |
-| `modules` | object | `{"projects": true, "workflows": true, "routines": true, "usage": true}` | Show these sidebar rows on this computer. Hiding a row leaves the page available and routines running. |
+| `modules` | object | `{"projects": true, "workflows": true, "routines": true, "usage": true, "waiting": true}` | Show these sidebar rows on this computer. `waiting` lists the other threads that wait for your answer. Hiding a row leaves the page available and routines running. |
 | `text_size` | integer | `14` | Set conversation text to 12 through 18 points. |
 | `split_diff` | boolean | `false` | Show changes side by side when the review is wide enough. |
 | `folder` | string | `""` | Choose a folder for new threads. An empty string uses the last folder. |
@@ -160,6 +160,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `computer_browsers` | boolean | `false` | Let them also click and type in browsers. They can then act as you on every site you are signed in to. Turn it on in Settings → Threads. |
 | `send_with_cmd` | boolean | `false` | Send with Command Return and use Return for a new line. |
 | `suggest` | boolean | `true` | After a turn, let the agent of the open thread suggest the next prompt in the empty prompt box. Tab takes it. Each suggestion is a short request with the lowest effort of the model. |
+| `find_questions` | boolean | `true` | Count a reply that ends with a question in plain words as waiting for your answer. When a reply may end with one, the agent is asked with a short request at the lowest effort of the model. |
 | `hold_replies` | boolean | `true` | Stop the view at the start of a long reply and keep the question at the top while you read its answer. |
 | `editor` | string | `""` | Name the app for opening files and folders. An empty string uses the system default. |
 | `proxy` | string | `""` | Address of the proxy for agents and Git, such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`. An empty string follows the variables of your shell, then the system. `off` uses none. Hosts over SSH use their own network and proxy, or this one if they are in `proxy_hosts`. |

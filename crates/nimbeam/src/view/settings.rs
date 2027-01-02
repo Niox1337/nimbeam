@@ -419,6 +419,15 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
             });
         });
     }
+    ui.row().w_fill().pl(8).items_center().children(|ui| {
+        lead_mark(ui, |ui| {
+            symbol(ui, look, super::thread_menu::WAITING_ICON, 14., SOFT)
+        });
+        let label = t!("Waiting for you");
+        setting_switch(ui, s, look, label, p.modules.waiting, || {
+            Preference::Waiting
+        });
+    });
 }
 
 /// The proxy, and the hosts that programs run on.
@@ -474,6 +483,12 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     hint_label(ui, look, &r, t!("One short request after each turn"), "");
     if r.changed() {
         s.send(Msg::Preference(Preference::Suggest))
+    }
+    let r = switch_row(ui, look, t!("Find questions in replies"), p.find_questions);
+    let hint = t!("A reply that ends with a question waits for your answer");
+    hint_label(ui, look, &r, hint, "");
+    if r.changed() {
+        s.send(Msg::Preference(Preference::FindQuestions))
     }
     let r = switch_row(
         ui,

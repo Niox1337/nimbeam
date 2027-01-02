@@ -103,3 +103,30 @@ fn deletion_checks_again_for_a_run_after_confirmation_and_keeps_a_thread_on_file
     assert!(s.stage.find(7).is_none());
     Ok(())
 }
+
+#[test]
+fn other_threads_that_wait_come_first_until_the_pointer_has_left() {
+    let mut s = sample();
+    for id in 8..10 {
+        s.stage.restore(Thread::new(id, "Thread", s.setup.clone()))
+    }
+    let i = s.stage.find(8).unwrap();
+    s.stage.threads[i].inbox.asks = true;
+    let first = |s: &State| {
+        let (rows, heads) = thread_order(s);
+        (s.stage.threads[rows[0].i].id, heads.waiting)
+    };
+    assert_eq!(first(&s), (8, 1));
+    assert_eq!(news_for(&s, 8), Some(News::Asks));
+    s.update(Msg::HoldTimeline(true));
+    s.update(Msg::Open(8));
+    assert_eq!(first(&s), (8, 1));
+    s.update(Msg::HoldTimeline(false));
+    assert_eq!(first(&s).1, 0);
+    s.update(Msg::Open(9));
+    assert_eq!(first(&s), (8, 1));
+    s.update(Msg::Timeline(TimelineMsg::Question));
+    assert_eq!(s.current, Some(8));
+    s.update(Msg::Inbox(InboxMsg::Settle(8)));
+    assert!(s.waiting_threads().is_empty());
+}

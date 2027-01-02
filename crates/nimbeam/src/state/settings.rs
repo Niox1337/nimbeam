@@ -119,6 +119,7 @@ impl Section {
                 "Before deleting",
                 "Before quitting while something runs or waits",
                 "Optional modules",
+                "Waiting for you",
             ],
             Self::Network => &[
                 "Proxy",
@@ -148,6 +149,7 @@ impl Section {
                 "Default folder",
                 "Send with",
                 "Suggest the next prompt",
+                "Find questions in replies",
                 "Continue when the limit resets",
                 "Compact the context when idle",
                 "Time limit for unattended work",
@@ -373,6 +375,8 @@ pub enum Preference {
     Suggest,
     ResumeAfterLimit,
     HoldReplies,
+    FindQuestions,
+    Waiting,
     KeepAwake,
     Updates,
     EndWithConnection,
@@ -608,6 +612,8 @@ pub fn preference(s: &mut State, action: Preference) {
             s.stage.auto_play = prefs.orchestra_auto
         }
         Preference::Suggest => prefs.suggest = !prefs.suggest,
+        Preference::FindQuestions => prefs.find_questions = !prefs.find_questions,
+        Preference::Waiting => prefs.modules.waiting = !prefs.modules.waiting,
         Preference::HoldReplies => prefs.hold_replies = !prefs.hold_replies,
         Preference::ResumeAfterLimit => prefs.resume_after_limit = !prefs.resume_after_limit,
         Preference::CompactAfter(minutes) => prefs.compact_after = minutes,

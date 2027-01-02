@@ -12,7 +12,7 @@ Elsewhere the agent is called custom and its id, such as custom7. Add it to agen
 # prefs
 theme: system, light, dark
 thread_tabs: show tabs for open threads, on by default
-modules: sidebar rows only, all on by default. Set projects, workflows, routines or usage, e.g. {"modules":{"usage":false}}
+modules: sidebar rows only, all on by default. Set projects, workflows, routines, usage or waiting (threads that wait for an answer), e.g. {"modules":{"usage":false}}
 text_size: conversation text, 12 to 18
 split_diff: changes side by side
 folder: folder of new threads, empty for the last one
@@ -22,6 +22,7 @@ computer: agents may operate apps the user allows, only the user can turn it on
 computer_browsers: they may also click and type in browsers, only the user can turn it on
 send_with_cmd: Command Return sends, Return starts a new line
 suggest: the agent suggests the next prompt after a turn, Tab takes it, costs a short request
+find_questions: a reply that ends with a question in plain words counts as waiting for an answer, costs a short request when it may, on by default
 hold_replies: the view stops at the start of a long reply, and the question stays at the top while its answer is read, on by default
 editor: app for files and folders, empty for the system default
 language: id of a language of the interface: en, zh-Hans or one made under languages. Empty follows the system

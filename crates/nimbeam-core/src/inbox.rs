@@ -17,12 +17,16 @@ pub enum Place {
 pub struct Inbox {
     pub place: Place,
     pub unread: Option<News>,
+    /// Whether the last reply asks the user something in plain words.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
 }
 
 pub(crate) fn prompted(g: &mut Stage, i: usize, automatic: bool) {
     let Some(t) = g.threads.get_mut(i) else {
         return;
     };
+    t.inbox.asks = false;
     match t.inbox.place {
         Place::Active => return,
         Place::Settled(_) => {}

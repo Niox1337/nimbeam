@@ -15,6 +15,8 @@ pub enum InboxMsg {
     Snooze(Snooze),
     Wake(u64),
     Unread(u64),
+    /// The question in the last reply needs no answer.
+    Answered(u64),
     Undo,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +114,9 @@ impl State {
         };
         let id = t.id;
         let before = t.inbox;
+        if matches!(place, Place::Settled(_)) {
+            self.stage.threads[i].inbox.asks = false
+        }
         self.place(i, place);
         self.note(i, None);
         self.inbox.offer(Undo {
@@ -203,6 +208,15 @@ pub fn update_inbox(s: &mut State, action: InboxMsg) {
         InboxMsg::Unread(id) => {
             if let Some(i) = s.stage.find(id) {
                 s.remind(i, News::Unread)
+            }
+        }
+        InboxMsg::Answered(id) => {
+            if let Some(i) = s.stage.find(id) {
+                s.stage.threads[i].inbox.asks = false;
+                s.stage.saves.push(id);
+                if s.unread.get(&id) == Some(&News::Asks) {
+                    s.note(i, None)
+                }
             }
         }
         InboxMsg::Undo => s.inbox.requested = true,

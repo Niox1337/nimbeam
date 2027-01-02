@@ -152,7 +152,7 @@ fn restored_shortcuts_leave_the_file_and_other_keys_stay() -> io::Result<()> {
     local.rebind(at, &base.bindings().rows[at].defaults);
     c.sync(&base, &local, ConfigAction::Save);
     let text = fs::read_to_string(&c.path)?;
-    assert!(!text.contains("find") && text.contains("undo") && text.contains("later"));
+    assert!(!text.contains(r#""find""#) && text.contains("undo") && text.contains("later"));
     Ok(())
 }
 

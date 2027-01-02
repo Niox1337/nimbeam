@@ -88,6 +88,8 @@ pub struct Prefs {
     pub send_with_cmd: bool,
     /// Whether the agent suggests the next prompt after a turn.
     pub suggest: bool,
+    /// Whether a reply that asks the user something in plain words counts as a question.
+    pub find_questions: bool,
     /// Whether the view stops at the start of a long reply and shows the question above it.
     pub hold_replies: bool,
     /// Whether a run that met a usage limit goes on by itself once the limit resets.
@@ -153,6 +155,7 @@ impl Default for Prefs {
             computer_browsers: false,
             send_with_cmd: Default::default(),
             suggest: true,
+            find_questions: true,
             hold_replies: true,
             resume_after_limit: false,
             compact_after: 0,

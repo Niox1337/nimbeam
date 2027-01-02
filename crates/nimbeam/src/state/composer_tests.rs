@@ -109,7 +109,7 @@ fn tab_takes_the_suggested_prompt_and_sends_nothing() {
     let i = s.at().expect("thread");
     s.stage.threads[i].push(EntryKind::Prompt, Agent::Claude, "Fix it");
     s.stage.threads[i].push(EntryKind::Reply, Agent::Claude, "Done. Test it?");
-    let entries = s.stage.threads[i].entries.len();
+    let entries = s.stage.threads[i].entry_count();
     let text = "Yes, run the tests".into();
     let suggestion = nimbeam_core::Suggestion { text, entries };
     s.stage.suggestions.insert(7, suggestion);

@@ -2,7 +2,7 @@ use super::*;
 #[derive(Default)]
 pub struct HeldTimeline {
     pub ids: Vec<u64>,
-    pub pins: usize,
+    pub heads: Heads,
     /// The threads that had news.
     pub news: HashSet<u64>,
 }

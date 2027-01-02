@@ -143,7 +143,10 @@ pub(super) fn rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         (&p.folder, p.hidden).hash(&mut stamp);
         p.roadmap.len().hash(&mut sizes);
     }
-    s.held.as_ref().map(|h| (&h.ids, h.pins)).hash(&mut stamp);
+    s.held
+        .as_ref()
+        .map(|h| (&h.ids, h.heads.all()))
+        .hash(&mut stamp);
     let groups = ui.local(("project_chats", stamp.finish()), || {
         std::sync::Arc::new(s.project_chats())
     });

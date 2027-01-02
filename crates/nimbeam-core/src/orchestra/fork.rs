@@ -51,6 +51,7 @@ impl Thread {
             c.categories.clear()
         }
         self.plan.clear();
+        self.inbox.asks = false;
         for part in &mut self.score {
             part.session.clear()
         }

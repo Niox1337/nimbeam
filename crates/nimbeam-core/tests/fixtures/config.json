@@ -42,6 +42,7 @@
     "computer_browsers": true,
     "send_with_cmd": true,
     "suggest": false,
+    "find_questions": false,
     "hold_replies": false,
     "editor": "Zed",
     "proxy": "http://127.0.0.1:7890",
@@ -69,7 +70,8 @@
       "projects": true,
       "workflows": false,
       "routines": true,
-      "usage": true
+      "usage": true,
+      "waiting": false
     },
     "badge": false,
     "phones": true,

@@ -1,14 +1,52 @@
 use super::*;
 pub fn news_for(s: &State, id: u64) -> Option<News> {
-    if s.stage.question(id).is_some() {
+    if s.stage.question(id).is_some() || s.asks_in_words(id) {
         return Some(News::Asks);
     }
     s.unread
         .get(&id)
         .map(|&n| if n == News::Asks { News::Unread } else { n })
 }
+impl State {
+    /// Whether the last reply of an active thread asks the user something.
+    pub fn asks_in_words(&self, id: u64) -> bool {
+        let t = self.stage.find(id).map(|i| &self.stage.threads[i]);
+        t.is_some_and(|t| t.inbox.asks && t.inbox.place == Place::Active)
+    }
+
+    /// The threads that wait for an answer, the ones with a request of an agent first.
+    pub fn waiting_threads(&self) -> Vec<u64> {
+        let mut ids = Vec::new();
+        let questions = self.stage.questions.iter().map(|q| q.seat.thread);
+        let threads = self.stage.threads.iter();
+        let words = threads.filter(|t| t.inbox.asks && t.inbox.place == Place::Active);
+        for id in questions.chain(words.map(|t| t.id)) {
+            if !ids.contains(&id) {
+                ids.push(id)
+            }
+        }
+        ids
+    }
+}
+/// The most threads that are listed as waiting for an answer.
+const WAITING_ROWS: usize = 5;
+
+/// How many threads the first two groups of the list have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heads {
+    /// Other threads that wait for an answer.
+    pub waiting: usize,
+    pub pins: usize,
+}
+
+impl Heads {
+    pub fn all(self) -> usize {
+        self.waiting + self.pins
+    }
+}
+
 /// The order before grouping forks, also held while the pointer is over the list.
-fn flat_order(s: &State, waiting: &HashSet<u64>) -> (Vec<usize>, usize) {
+fn flat_order(s: &State, waiting: &[u64]) -> (Vec<usize>, Heads) {
     let threads = &s.stage.threads;
     let active = threads
         .iter()
@@ -17,11 +55,15 @@ fn flat_order(s: &State, waiting: &HashSet<u64>) -> (Vec<usize>, usize) {
     if let Some(held) = &s.held {
         let mut rows = vec![];
         let mut positions: HashMap<_, _> = active.map(|(i, t)| (t.id, i)).collect();
-        let mut pins = 0;
+        let mut heads = Heads::default();
         for (k, id) in held.ids.iter().enumerate() {
             if let Some(i) = positions.remove(id) {
                 rows.push(i);
-                pins += usize::from(k < held.pins)
+                if k < held.heads.waiting {
+                    heads.waiting += 1
+                } else if k < held.heads.all() {
+                    heads.pins += 1
+                }
             }
         }
         for (i, t) in threads.iter().enumerate().rev() {
@@ -32,16 +74,22 @@ fn flat_order(s: &State, waiting: &HashSet<u64>) -> (Vec<usize>, usize) {
                 rows.push(i)
             }
         }
-        return (rows, pins);
+        return (rows, heads);
     }
     let mut rows = Vec::with_capacity(threads.len());
     let mut groups = HashMap::new();
-    let mut pins = 0;
+    let mut heads = Heads::default();
+    let others = waiting.iter().filter(|&&id| s.current != Some(id));
+    let others = others.filter(|_| s.settings.prefs.modules.waiting);
+    let first: HashMap<_, _> = others.take(WAITING_ROWS).zip(0..).collect();
     for (i, t) in active {
         rows.push(i);
-        if t.pinned {
-            pins += 1;
-        } else {
+        if first.contains_key(&t.id) {
+            heads.waiting += 1;
+        } else if t.pinned {
+            heads.pins += 1;
+        }
+        if !t.pinned {
             let next = groups.len();
             groups.entry(t.home()).or_insert(next);
         }
@@ -56,8 +104,11 @@ fn flat_order(s: &State, waiting: &HashSet<u64>) -> (Vec<usize>, usize) {
         .collect();
     rows.sort_by_cached_key(|&i| {
         let t = &threads[i];
+        if let Some(&k) = first.get(&t.id) {
+            return (0, Some(k));
+        }
         if t.pinned {
-            return (0, places.get(&t.id).copied());
+            return (1, places.get(&t.id).copied());
         }
         let rank = if waiting.contains(&t.id) {
             0
@@ -66,9 +117,9 @@ fn flat_order(s: &State, waiting: &HashSet<u64>) -> (Vec<usize>, usize) {
         } else {
             2
         };
-        (1 + groups[t.home()], Some(rank))
+        (2 + groups[t.home()], Some(rank))
     });
-    (rows, pins)
+    (rows, heads)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -171,20 +222,20 @@ fn families(s: &State, rows: &mut [ThreadRow], order: &[usize], out: &mut Vec<Th
     }
 }
 
-pub fn thread_order(s: &State) -> (Vec<ThreadRow>, usize) {
+pub fn thread_order(s: &State) -> (Vec<ThreadRow>, Heads) {
     let threads = &s.stage.threads;
-    let waiting: HashSet<_> = s.stage.questions.iter().map(|q| q.seat.thread).collect();
-    let (order, pins) = flat_order(s, &waiting);
+    let waiting = s.waiting_threads();
+    let (order, heads) = flat_order(s, &waiting);
     let folded: HashSet<_> = s.settings.prefs.folded.iter().map(String::as_str).collect();
     let mut rows = vec![ThreadRow::default(); threads.len()];
     let mut out = Vec::with_capacity(order.len());
     let open_family = s
         .current
         .filter(|&id| threads.iter().any(|t| t.origin == Some(id)));
-    for &i in &order[..pins] {
+    for &i in &order[..heads.all()] {
         out.push(ThreadRow::plain(i));
     }
-    let rest = &order[pins..];
+    let rest = &order[heads.all()..];
     let mut forks = false;
     for &i in rest {
         let t = &threads[i];
@@ -205,7 +256,7 @@ pub fn thread_order(s: &State) -> (Vec<ThreadRow>, usize) {
     } else {
         out.extend(rest.iter().map(|&i| rows[i]));
     }
-    (out, pins)
+    (out, heads)
 }
 fn pin_place(s: &State, id: u64) -> Option<usize> {
     s.settings.prefs.pins.iter().position(|&p| p == id)
@@ -231,8 +282,8 @@ fn arrange_pin(s: &mut State, id: u64, beside: u64, after: bool) {
     s.save_settings = true
 }
 pub fn hold_timeline(s: &State) -> HeldTimeline {
-    let waiting: HashSet<_> = s.stage.questions.iter().map(|q| q.seat.thread).collect();
-    let (rows, pins) = thread_order(s);
+    let waiting = s.waiting_threads();
+    let (rows, heads) = thread_order(s);
     let ids: Vec<_> = rows.into_iter().map(|r| s.stage.threads[r.i].id).collect();
     let news = ids
         .iter()
@@ -241,7 +292,7 @@ pub fn hold_timeline(s: &State) -> HeldTimeline {
     HeldTimeline {
         news: news.collect(),
         ids,
-        pins,
+        heads,
     }
 }
 pub fn timeline(s: &State) -> Vec<usize> {

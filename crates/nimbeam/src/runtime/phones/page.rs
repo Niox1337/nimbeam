@@ -337,7 +337,7 @@ pub(super) fn logo(agent: nimbeam_core::Agent) -> String {
 }
 
 fn status(s: &State, t: &Thread) -> Status {
-    if s.stage.question(t.id).is_some() {
+    if s.stage.question(t.id).is_some() || s.asks_in_words(t.id) {
         Status::Asks
     } else if s.stage.busy(t.id) || s.project.preparing(t.id) {
         Status::Working
