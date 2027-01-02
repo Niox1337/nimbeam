@@ -12,7 +12,7 @@ body:
   - type: input
     attributes:
       label: Version and system
-      placeholder: Nimbeam 0.0.11, macOS 27
+      placeholder: Nimbeam 0.0.12, macOS 27
     validations:
       required: true
   - type: input
