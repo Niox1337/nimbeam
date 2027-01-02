@@ -475,6 +475,17 @@ fn thread_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
     if r.changed() {
         s.send(Msg::Preference(Preference::Suggest))
     }
+    let r = switch_row(
+        ui,
+        look,
+        t!("Hold long replies at the start"),
+        p.hold_replies,
+    );
+    let hint = t!("The question stays at the top while you read its answer");
+    hint_label(ui, look, &r, hint, "");
+    if r.changed() {
+        s.send(Msg::Preference(Preference::HoldReplies))
+    }
     let label = t!("Continue when the limit resets");
     let r = switch_row(ui, look, label, p.resume_after_limit);
     hint_label(ui, look, &r, t!("Once for each interrupted turn"), "");

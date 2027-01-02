@@ -54,6 +54,8 @@ pub struct Tool {
     pub label: String,
     pub parent: String,
     pub command: String,
+    /// What the command does, in the words of the agent.
+    pub about: String,
     pub output: String,
     pub code: Option<i64>,
     pub failed: bool,
@@ -288,6 +290,7 @@ impl ToolLog {
             let entry = t.entries.get_mut(e)?;
             entry.parent = parent;
             entry.child = call.child;
+            entry.about.clone_from(&call.about);
             self.calls.insert(address, e);
             e
         };
@@ -308,6 +311,9 @@ impl ToolLog {
             }
             if call.command.is_empty() {
                 call.command = std::mem::take(&mut old.command)
+            }
+            if !call.about.is_empty() {
+                entry.about.clone_from(&call.about)
             }
             if !call.replace_output && call.output.is_empty() {
                 call.output = std::mem::take(&mut old.output)
@@ -381,6 +387,16 @@ pub(crate) fn finish_tools(g: &mut Stage, i: usize, failed: bool) {
     log.repeated = false;
 }
 
+/// What an agent says a command does.
+fn about(input: &Value) -> String {
+    if acp_words(input).is_empty() {
+        return String::new();
+    }
+    let words = ["description", "toolAction", "toolSummary"].map(|field| text_at(input, field));
+    let words = words.into_iter().find(|words| !words.trim().is_empty());
+    headline(words.unwrap_or_default(), 120)
+}
+
 pub(crate) fn claude_call(block: &Value, parent: &str, job: &mut Job) -> Event {
     let input = &block["input"];
     let mut call = Tool {
@@ -389,6 +405,7 @@ pub(crate) fn claude_call(block: &Value, parent: &str, job: &mut Job) -> Event {
         label: claude_step(block),
         child: matches!(text_at(block, "name"), "Agent" | "Task"),
         command: text_at(input, "command").into(),
+        about: about(input),
         diffs: claude_diff(text_at(block, "name"), input)
             .into_iter()
             .collect(),
@@ -601,6 +618,7 @@ pub(crate) fn acp_activity(call: &Value, parent: &str) -> Event {
         failed: status == "failed",
         done: matches!(status, "completed" | "failed"),
         command: acp_words(&call["rawInput"]).into_owned(),
+        about: about(&call["rawInput"]),
         output: tool_text(content),
         ..Default::default()
     };

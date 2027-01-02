@@ -8,7 +8,7 @@ use crate::{
     *,
 };
 use cpui::Ui;
-use nimbeam_core::{STEP_TEXTS, STEP_VERBS, TIME_LIMIT, score_title};
+use nimbeam_core::{Entry, STEP_TEXTS, STEP_VERBS, TIME_LIMIT, score_title};
 use nimbeam_locale::{t, tr};
 use std::borrow::Cow;
 
@@ -22,7 +22,7 @@ pub fn step_mark(text: &str) -> &'static str {
         "Fetch" | "WebFetch" => "arrow.up.right",
         "Agent" | "Task" => "person.crop.circle",
         _ if text == TIME_LIMIT => "clock",
-        _ => "bolt",
+        _ => "wrench",
     }
 }
 /// The text of a step, which is kept in English, with its verb as the user reads it.
@@ -56,11 +56,17 @@ pub fn command_title<'a>(
     Some(plain_console(command))
 }
 
-pub fn heading<'a>(text: &'a str, call: Option<&'a nimbeam_core::Tool>) -> Cow<'a, str> {
+/// The title of a step in a search. Without its details it also holds the command.
+pub fn heading<'a>(item: &'a Entry, call: Option<&'a nimbeam_core::Tool>) -> Cow<'a, str> {
     if let Some(diff) = call.and_then(|c| c.diffs.first()) {
         return folder_name(&diff.path).into();
     }
-    command_title(text, call).unwrap_or_else(|| step_words(text))
+    let title = command_title(&item.text, call);
+    match (item.about.as_str(), call) {
+        ("", _) => title.unwrap_or_else(|| step_words(&item.text)),
+        (about, Some(_)) => about.into(),
+        (about, None) => format!("{about}  {}", title.unwrap_or_default()).into(),
+    }
 }
 
 pub fn fold_mark(open: bool) -> &'static str {
@@ -78,42 +84,19 @@ fn fold_label(open: bool, label: &str) -> String {
     }
 }
 
-/// How many steps have succeeded and how many have failed.
-pub fn step_counts(ui: &mut Ui<'_>, look: &Look, done: usize, failed: usize) {
-    for (count, mark, tone, label) in [
-        (
-            done,
-            "checkmark",
-            DONE,
-            t!("{count} succeeded", count = done),
-        ),
-        (failed, "xmark", FAULT, t!("{count} failed", count = failed)),
-    ] {
-        if count > 0 {
-            let (_, r) = ui
-                .row()
-                .h(20)
-                .gap(3)
-                .items_center()
-                .children_with_response(|ui| {
-                    symbol(ui, look, mark, 11., tone);
-                    digits(ui, look, &count.to_string(), 12., Face::Medium, tone);
-                });
-            hint_label(ui, look, &r, &label, "");
-        }
+/// How many steps there are and how many of them have failed.
+pub fn step_counts(ui: &mut Ui<'_>, look: &Look, count: usize, failed: usize) {
+    let all = t!("{count} steps", count);
+    caption(ui, look, &all, 12., Face::Medium, SOFT);
+    if failed > 0 {
+        let failed = t!("{count} failed", count = failed);
+        caption(ui, look, &failed, 12., Face::Regular, FAULT);
     }
 }
 
 /// The line that opens and closes a run of steps.
 pub fn group_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, batch: &[usize], open: bool) {
     let (s, look, t) = (sheet.s, sheet.look, sheet.t);
-    let mut marks: Vec<&str> = vec![];
-    for &e in batch {
-        let mark = step_mark(&t.entries[e].text);
-        if !marks.contains(&mark) {
-            marks.push(mark)
-        }
-    }
     let n = batch.len();
     let failed = batch.iter().filter(|&&e| t.entries[e].failed).count();
     let ended = |e: &&usize| sheet.log.details.get(e).is_none_or(|c| c.done);
@@ -124,21 +107,9 @@ pub fn group_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, batch: &[usize], open: 
         .gap(6)
         .pr(8)
         .children(|ui| {
-            lead_mark(ui, |ui| symbol(ui, look, "bolt", 12., SOFT));
-            caption(
-                ui,
-                look,
-                &t!("{count} steps", count = n),
-                12.,
-                Face::Medium,
-                SOFT,
-            );
-            step_counts(ui, look, done, failed);
-            for mark in marks {
-                symbol(ui, look, mark, 12., FAINT)
-            }
+            lead_mark(ui, |ui| fold(ui, look, open));
+            step_counts(ui, look, n, failed);
             ui.spacer();
-            fold(ui, look, open);
             action(
                 ui,
                 &fold_label(
@@ -236,7 +207,10 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
         title_step.read(item, call);
         &title_step
     });
-    let words = step_words(&item.text);
+    let words = match item.about.as_str() {
+        "" => step_words(&item.text),
+        about => about.into(),
+    };
     let row = ui.row().w_fill().pl(18. * depth.min(5) as f32);
     row.children(|ui| {
         let line = if more {
@@ -282,6 +256,8 @@ pub fn step_row(ui: &mut Ui<'_>, sheet: &Sheet<'_, '_>, pick: &mut Pick, row: &R
                     SOFT,
                 )
                 .w_fill();
+            } else if !item.about.is_empty() {
+                caption(ui, look, &words, 12., Face::Regular, SOFT).w_fill();
             } else if let Some(title) = step.title.as_ref() {
                 super::code::command(ui, look, title, true);
             } else {

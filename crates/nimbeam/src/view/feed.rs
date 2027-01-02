@@ -44,6 +44,16 @@ pub struct Feed {
     /// The height of the question that lies over the transcript.
     pub question: f32,
     pub asked: Asked,
+    /// The reply whose start stopped the view, or that was there when the thread was opened.
+    held: Option<usize>,
+    /// Whether the view still settles at the start of that reply.
+    holding: bool,
+    /// Whether the last pass moved the view, so that the places of the rows are out of date.
+    moved: bool,
+    /// The upper edge of the view in the window.
+    top: f32,
+    /// The prompt above the view, whose answer fills it.
+    answered: Option<usize>,
 }
 /// The rows before the newest prompt. They stay until something they show changes.
 #[derive(Default)]
@@ -249,7 +259,7 @@ impl Feed {
                     let call = log.details.get(&e);
                     if steps.found.contains(&e) {
                         self.plain(id | HEADING, item.rev, || {
-                            let title = super::steps::heading(&item.text, call);
+                            let title = super::steps::heading(item, call);
                             let mut reply = Reply::new(id | HEADING);
                             reply.blocks.push(Block::one(
                                 Kind::Line(FAINT),
@@ -502,7 +512,7 @@ impl<'a> Plan<'a> {
             self.rows.push(Row::Gap(8.))
         }
     }
-    fn batch(&mut self, batch: &mut Vec<usize>) {
+    fn batch(&mut self, batch: &mut Vec<usize>, running: bool) {
         let batch = std::mem::take(batch);
         let Some(&first) = batch.first() else { return };
         let grouped = batch.len() > 1;
@@ -512,8 +522,11 @@ impl<'a> Plan<'a> {
         if grouped {
             self.rows.push(Row::Group(batch.as_slice().into(), open))
         }
+        // The newest step stays until the next one takes its place.
+        let kept = batch.iter().any(|e| self.steps.keep.contains(e));
+        let newest = batch.last().copied().filter(|_| running && !kept);
         for e in batch {
-            if open || self.steps.keep.contains(&e) {
+            if open || self.steps.keep.contains(&e) || newest == Some(e) {
                 self.step(e, 0)
             }
         }
@@ -544,14 +557,14 @@ impl<'a> Plan<'a> {
                     self.rows.push(Row::Gap(look.spacing(8.)))
                 }
                 if item.child {
-                    self.batch(&mut batch);
+                    self.batch(&mut batch, false);
                     self.step(e, 0)
                 } else {
                     batch.push(e)
                 }
                 continue;
             }
-            self.batch(&mut batch);
+            self.batch(&mut batch, false);
             let gap = match (e, item.kind) {
                 (0, _) => 0.,
                 (_, EntryKind::Prompt) => 16.,
@@ -617,7 +630,7 @@ impl<'a> Plan<'a> {
             }
         }
         let settled = !last || !self.s.stage.busy(t.id);
-        self.batch(&mut batch);
+        self.batch(&mut batch, !settled);
         if last && settled && t.run.is_some() {
             self.rows.push(Row::Gap(look.spacing(10.)));
             self.rows.push(Row::Resume)
@@ -636,18 +649,19 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     }
     let id = s.stage.threads[i].id;
     let shown = Some((id, s.history.cuts));
-    if feed.thread != shown {
-        *feed = Feed {
-            thread: shown,
-            shown: f32::MAX,
-            ..Feed::default()
-        }
-    }
-    let empty = ToolLog::default();
     let newest = s.stage.threads[i]
         .entries
         .iter()
         .rposition(|e| e.kind == EntryKind::Reply);
+    if feed.thread != shown {
+        *feed = Feed {
+            thread: shown,
+            shown: f32::MAX,
+            held: newest,
+            ..Feed::default()
+        }
+    }
+    let empty = ToolLog::default();
     let length = newest.map_or(0, |e| s.stage.threads[i].entries[e].reply().len());
     if feed.newest != newest {
         // Text that was there before the thread was opened does not run in.
@@ -775,12 +789,14 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         feed.estimate = (bytes as f32 / rows.len() as f32 / 90.).clamp(1., 12.);
     }
     let mut names = std::collections::HashSet::new();
+    let mut head = None;
+    let mut asked = vec![];
     let list = ui.key(("feed", id), |ui| {
         let mut list = ui
             .list(rows.len())
             .estimated_row_height((look.size * 1.3 + look.spacing(6.)) * feed.estimate)
             .fill();
-        if !s.reading.above {
+        if !s.reading.above && !feed.holding {
             list = list.stick_to_end()
         }
         list.row_key(|k| row_key(&rows[k], &texts, k))
@@ -801,12 +817,18 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                         over = at.or(over)
                     })
                 });
+                match rows[k] {
+                    Row::Head(e) if Some(e) == newest => head = Some(area.rect()),
+                    Row::Prompt(..) if area.rect().w > 0. => asked.push((k, area.rect())),
+                    _ => {}
+                }
                 if matched_row.is_none() && pick.current_line.is_some() {
                     matched_row = Some((k, area.rect()))
                 }
             })
     });
     fade_end(ui, s, look, &list, STATUS_H);
+    feed.top = ui.scroll_viewport(&list).map_or(0., |view| view.y);
     feed.hovered = over;
     if over != hovered {
         ui.request_repaint()
@@ -863,6 +885,58 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     } else {
         feed.revealing = 0
     }
+    let growing = newest.is_some_and(|e| t.entries[e].open || feed.shown < length as f32);
+    let line = question_height(look);
+    let view = ui.scroll_viewport(&list).filter(|view| view.h > 4. * line);
+    feed.answered = None;
+    let jumps = s.to_end || s.reading.jump;
+    if let Some(view) = view.filter(|_| s.settings.prefs.hold_replies && !jumps) {
+        let top = view.y + line;
+        let start = rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Head(e) if Some(*e) == newest));
+        let first = ui.top_row(&list).0;
+        let passed = match head {
+            Some(head) => head.w > 0. && head.y < top,
+            None => start.is_some_and(|start| start < first),
+        };
+        if !s.reading.above && !feed.holding && growing && passed && feed.held != newest {
+            feed.held = newest;
+            feed.holding = true
+        }
+        if feed.holding {
+            let offset = ui.scroll_offset(&list);
+            match (head, start) {
+                // A row that was just added has no place yet.
+                _ if std::mem::take(&mut feed.moved) || head.is_some_and(|head| head.w == 0.) => {}
+                (Some(head), _) if top - head.y > 0.5 && offset > 0. => {
+                    ui.set_scroll_offset(&list, (offset - top + head.y).max(0.));
+                    feed.moved = true
+                }
+                (None, Some(start)) => {
+                    ui.set_top_row(&list, start, 0);
+                    feed.moved = true
+                }
+                _ => feed.holding = !s.reading.above && growing,
+            }
+            ui.request_repaint()
+        }
+        let prompt = |row: &Row| match row {
+            Row::Prompt(e, ..) => Some(*e),
+            _ => None,
+        };
+        let covered = |&&(_, area): &&(usize, cpui::Rect)| area.y < top && area.y + area.h > top;
+        if (s.reading.above || feed.holding) && !asked.iter().any(|row| covered(&row)) {
+            let before = asked.iter().rfind(|(_, area)| area.y + area.h <= top);
+            let last = before.map_or(first, |&(k, _)| k);
+            feed.answered = rows[..rows.len().min(last + 1)]
+                .iter()
+                .rev()
+                .find_map(prompt)
+        }
+    } else {
+        feed.holding = false
+    }
     feed.rows = rows;
     pick.finish(ui, &texts, &list);
     if let Some(text) = pick.quoted(ui, look, &texts, &list) {
@@ -887,6 +961,34 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
         s.reading.search.current = found
     }
     place(ui, s, &list, count)
+}
+fn question_height(look: &Look) -> f32 {
+    look.spacing(12.) + 20.
+}
+/// The question over the transcript while its answer fills the view.
+pub fn question_line(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look, feed: &Feed, top: f32) {
+    let prompt = feed
+        .answered
+        .and_then(|e| s.stage.threads[i].entries.get(e));
+    let Some((e, prompt)) = feed.answered.zip(prompt) else {
+        return;
+    };
+    let text = nimbeam_core::headline(&prompt.text, 200);
+    let height = question_height(look);
+    let edge = paper_edge(s, look);
+    let pad = column_pad(look, 0., 0., 0.);
+    cover_top(ui, s, look, top, height, feed.top);
+    let line = ui.row().absolute().top(top).left(0).right(0).h(height);
+    let line = line.pl(pad.left - edge).pr(pad.right - edge);
+    line.children(|ui| {
+        let r = menu_item(ui, look, false, 0.).w_fill().h_fill().px(edge);
+        let r = r.gap(6).children(|ui| {
+            lead_mark(ui, |ui| symbol(ui, look, "arrow.up", 11., FAINT));
+            caption(ui, look, &text, 13., Face::Medium, SOFT).w_fill();
+            action(ui, &t!("Go to {text}", text), false, height)
+        });
+        on(s, r, || Msg::Read(Read::Entry(e)))
+    });
 }
 /// Moves the list to where the state wants it and keeps the place of the reader.
 fn place(ui: &mut Ui<'_>, s: &mut State, list: &Response, count: usize) {
@@ -1043,8 +1145,16 @@ impl<'a> Sheet<'a, '_> {
             }
             Row::Head(e) => return (None, self.head(ui, *e).then_some(*e)),
             Row::Prompt(..) => return self.prompt(ui, pick, row),
-            Row::MissingOutput(_) => {
+            Row::MissingOutput(e) => {
                 let alpha = arriving(ui);
+                let item = &self.t.entries[*e];
+                if !item.about.is_empty()
+                    && let Some(command) = super::steps::command_title(&item.text, None)
+                {
+                    ui.row().pl(24).w_fill().opacity(alpha).children(|ui| {
+                        super::code::command(ui, look, &super::code::shell(&command, None), false)
+                    });
+                }
                 ui.row()
                     .pl(24)
                     .h(24)

@@ -103,7 +103,7 @@ pub fn mode_symbol(mode: Mode) -> (&'static str, Tone) {
     match mode {
         Mode::ReadOnly => ("eye", SOFT),
         Mode::Ask => ("pencil", SOFT),
-        Mode::Auto => ("bolt", SOFT),
+        Mode::Auto => ("checkmark.shield", SOFT),
         Mode::Bypass => ("exclamationmark.shield", BYPASS),
     }
 }

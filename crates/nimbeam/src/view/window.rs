@@ -1,7 +1,7 @@
 use super::{
     diff_pick::DiffPick,
     dock::dock,
-    feed::{feed, status},
+    feed::{feed, question_line, status},
     host::host_dialog,
     import::import_dialog,
     pictures::picture_popup,
@@ -368,6 +368,12 @@ fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
             status(ui, s, i, &scene.look)
         });
         if !s.review.open {
+            let top = if s.reading.search.open {
+                find_height(&scene.look)
+            } else {
+                0.
+            };
+            question_line(ui, s, i, &scene.look, &scene.feed, top);
             find_bar(ui, s, &scene.look)
         }
         // The question lies over the transcript, so nothing moves when it comes and goes.

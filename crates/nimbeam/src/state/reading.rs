@@ -39,6 +39,8 @@ pub enum Read {
     Move(bool),
     Close,
     End,
+    /// Goes to an entry of the open thread.
+    Entry(usize),
     Menu,
     Pages,
     Path,
@@ -77,6 +79,7 @@ pub fn reading(s: &mut State, msg: Read) {
             s.focus(Focus::Composer)
         }
         Read::End => s.reading.jump = true,
+        Read::Entry(e) => s.timeline.search.locate = Some(e),
         Read::Menu => s.reading.menu = true,
         Read::Pages => s.reading.pages.open = s.reading.pages.urls.len() > 1,
         Read::Path => s.copy = Some(nimbeam_core::shown_folder(&t.folder).into_owned()),

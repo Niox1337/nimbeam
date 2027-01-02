@@ -109,6 +109,11 @@
           "default": true,
           "description": "Let the agent suggest the next prompt after a turn."
         },
+        "hold_replies": {
+          "type": "boolean",
+          "default": true,
+          "description": "Stop the view at the start of a long reply and keep the question at the top."
+        },
         "editor": {
           "type": "string",
           "default": "",

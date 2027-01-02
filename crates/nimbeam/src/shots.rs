@@ -356,6 +356,34 @@ fn a_run_shows_its_time_and_stops_on_the_second_escape() {
     assert_eq!(h.app.s.stage.stops, [5]);
 }
 #[test]
+fn a_folded_run_shows_its_newest_step_until_it_ends() {
+    use cpui_test::Role::Button;
+    let mut s = sample();
+    let i = s.at().unwrap();
+    let t = &mut s.stage.threads[i];
+    t.entries.truncate(1);
+    let id = t.id;
+    let log = s.stage.tools.entry(id).or_default();
+    for (n, text) in ["Run  first", "Run  second"].into_iter().enumerate() {
+        t.push(EntryKind::Step, Agent::Claude, text);
+        let call = log.details.entry(n + 1).or_default();
+        (call.done, call.output) = (true, "ok".into());
+    }
+    s.stage.live.push(nimbeam_core::Seat {
+        thread: id,
+        part: None,
+        agent: Agent::Claude,
+        account: 0,
+    });
+    let mut h = window_of(s, 900., 500.);
+    h.settle();
+    assert!(h.find(Button, "Expand Run  second").is_some());
+    assert!(h.find(Button, "Expand Run  first").is_none());
+    h.app.s.stage.live.clear();
+    h.settle();
+    assert!(h.find(Button, "Expand Run  second").is_none());
+}
+#[test]
 fn a_held_key_allows_only_one_request() {
     let mut s = sample();
     let seat = nimbeam_core::Seat {

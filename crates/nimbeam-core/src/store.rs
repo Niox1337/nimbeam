@@ -88,6 +88,8 @@ pub struct Prefs {
     pub send_with_cmd: bool,
     /// Whether the agent suggests the next prompt after a turn.
     pub suggest: bool,
+    /// Whether the view stops at the start of a long reply and shows the question above it.
+    pub hold_replies: bool,
     /// Whether a run that met a usage limit goes on by itself once the limit resets.
     pub resume_after_limit: bool,
     /// Minutes of silence until the context of a thread is compacted. Zero turns it off.
@@ -151,6 +153,7 @@ impl Default for Prefs {
             computer_browsers: false,
             send_with_cmd: Default::default(),
             suggest: true,
+            hold_replies: true,
             resume_after_limit: false,
             compact_after: 0,
             time_limit: 0,

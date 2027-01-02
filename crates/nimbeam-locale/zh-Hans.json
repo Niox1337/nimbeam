@@ -1506,7 +1506,6 @@
     "{at} of {n} results": "第 {at} 条，共 {n} 条结果",
     "{count} failed": "{count} 项失败",
     "{count} steps": "{count} 个步骤",
-    "{count} succeeded": "{count} 项成功",
     "{count} to {target}": "{count} 个 → {target}",
     "{days} d ago": "{days} 天前",
     "{days}d": "{days} 天",
@@ -1658,6 +1657,9 @@
     "Install {agent}": "安装 {agent}",
     "Install {agent}?": "安装 {agent}？",
     "Nimbeam runs this command in a terminal:": "Nimbeam 会在终端里运行这条命令：",
-    "Open guide": "查看说明"
+    "Open guide": "查看说明",
+    "Go to {text}": "前往 {text}",
+    "Hold long replies at the start": "长回复停在开头",
+    "The question stays at the top while you read its answer": "阅读回答时，提问固定在顶部"
   }
 }

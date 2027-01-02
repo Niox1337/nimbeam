@@ -22,6 +22,7 @@ computer: agents may operate apps the user allows, only the user can turn it on
 computer_browsers: they may also click and type in browsers, only the user can turn it on
 send_with_cmd: Command Return sends, Return starts a new line
 suggest: the agent suggests the next prompt after a turn, Tab takes it, costs a short request
+hold_replies: the view stops at the start of a long reply, and the question stays at the top while its answer is read, on by default
 editor: app for files and folders, empty for the system default
 language: id of a language of the interface: en, zh-Hans or one made under languages. Empty follows the system
 proxy: address for agents and Git such as socks5://127.0.0.1:7891, empty for the system, off for none

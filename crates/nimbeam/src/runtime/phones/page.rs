@@ -98,7 +98,12 @@ impl PhoneWork {
                             .then_some(e as u64),
                         failed: item.failed,
                     };
-                    let text = if item.text.contains("  ") {
+                    let text = if let Some((verb, _)) = item.text.split_once("  ")
+                        && !item.about.is_empty()
+                        && tool(e).is_some()
+                    {
+                        format!("{verb}  {}", item.about).into()
+                    } else if item.text.contains("  ") {
                         item.text.as_str().into()
                     } else {
                         step_words(&item.text)

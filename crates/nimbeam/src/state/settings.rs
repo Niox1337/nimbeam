@@ -372,6 +372,7 @@ pub enum Preference {
     OrchestraAuto,
     Suggest,
     ResumeAfterLimit,
+    HoldReplies,
     KeepAwake,
     Updates,
     EndWithConnection,
@@ -607,6 +608,7 @@ pub fn preference(s: &mut State, action: Preference) {
             s.stage.auto_play = prefs.orchestra_auto
         }
         Preference::Suggest => prefs.suggest = !prefs.suggest,
+        Preference::HoldReplies => prefs.hold_replies = !prefs.hold_replies,
         Preference::ResumeAfterLimit => prefs.resume_after_limit = !prefs.resume_after_limit,
         Preference::CompactAfter(minutes) => prefs.compact_after = minutes,
         Preference::TimeLimit(minutes) => {

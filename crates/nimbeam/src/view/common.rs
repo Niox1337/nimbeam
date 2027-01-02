@@ -179,6 +179,22 @@ fn ground(strip: Container<'_, '_>, s: &State, look: &Look, at: (f32, f32), cove
             .children(|ui| picture(ui, s, (place.x - at.0, place.y - at.1)))
     })
 }
+/// The bar over the top of a transcript, `top` below the edge of its parent and `y` in the window.
+pub fn cover_top(ui: &mut Ui<'_>, s: &State, look: &Look, top: f32, h: f32, y: f32) {
+    let (left, right) = paper_sides(s, look);
+    let (w, wh) = ui.window_size();
+    let x = s.shown_sheet(w, wh).x + 1. + left;
+    let strip = ui.row().absolute().top(top).left(left).right(right).h(h);
+    ground(strip, s, look, (x, y), 1.);
+    let line = ui
+        .row()
+        .absolute()
+        .top(top + h)
+        .left(left)
+        .right(right)
+        .h(1);
+    line.bg(look.color(LINE)).children(|_| {})
+}
 /// Lets a transcript fade out at its lower edge, `below` above the edge of its parent, while there
 /// is more of it.
 pub fn fade_end(ui: &mut Ui<'_>, s: &State, look: &Look, list: &Response, below: f32) {

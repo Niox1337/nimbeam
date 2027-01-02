@@ -164,21 +164,7 @@ pub fn steps(ui: &mut Ui<'_>, look: &Look, blocks: &[Block], open: bool) -> bool
     let running = has(|k| matches!(k, Kind::Step { running: true, .. }));
     let count = |wanted: fn(&Kind) -> bool| blocks.iter().filter(|b| wanted(&b.kind)).count();
     let failed = count(|k| matches!(k, Kind::Step { failed: true, .. }));
-    let ended = count(|k| matches!(k, Kind::Step { running: false, .. }));
     let count = blocks.len();
-    let label = t!("{count} steps", count);
-    let mut marks: Vec<&str> = vec![];
-    for block in blocks {
-        let mark = step_mark(
-            block
-                .cells
-                .first()
-                .map_or("", |c| c.first().map_or("", |s| &s.text)),
-        );
-        if !marks.contains(&mark) {
-            marks.push(mark)
-        }
-    }
     let line = menu_item(ui, look, false, 0.).h(26).gap(6).pr(6);
     line.children(|ui| {
         lead_mark(ui, |ui| {
@@ -188,11 +174,7 @@ pub fn steps(ui: &mut Ui<'_>, look: &Look, blocks: &[Block], open: bool) -> bool
                 symbol(ui, look, fold_mark(open), 11., FAINT)
             }
         });
-        caption(ui, look, &label, 12., Face::Regular, FAINT);
-        step_counts(ui, look, ended.saturating_sub(failed), failed);
-        for mark in marks {
-            symbol(ui, look, mark, 12., FAINT)
-        }
+        step_counts(ui, look, count, failed);
         let label = if open {
             t!("Collapse {count} steps", count)
         } else {

@@ -23,6 +23,9 @@ pub struct Entry<T = String> {
     pub kind: EntryKind,
     pub agent: Agent,
     pub text: T,
+    /// What the command of a step does, in the words of the agent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
     /// The account a prompt went to.
     #[serde(default, skip_serializing_if = "is_default")]
     pub account: u64,

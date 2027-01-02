@@ -692,3 +692,51 @@ fn spending_shots() {
         }
     }
 }
+
+#[test]
+fn the_view_stops_at_the_start_of_a_long_reply() {
+    use cpui_test::Role;
+    for hold in [true, false] {
+        let mut s = sample();
+        s.settings.prefs.hold_replies = hold;
+        let i = s.at().unwrap();
+        let t = &mut s.stage.threads[i];
+        t.push(EntryKind::Prompt, Agent::Claude, "Explain every step");
+        let mut h = window_of(s, 1000., 600.);
+        h.settle();
+        for n in 0..40 {
+            h.app.s.stage.threads[i].stream(Agent::Claude, &format!("Line {n} of it.\n\n"));
+            h.advance(std::time::Duration::from_millis(100));
+            h.frame();
+        }
+        for _ in 0..60 {
+            h.advance(std::time::Duration::from_millis(100));
+            h.frame();
+        }
+        h.settle();
+        let first = h.find(Role::Label, "Line 0 of it.");
+        assert_eq!(first.is_some(), hold);
+        let question = h.find(Role::Button, "Go to Explain every step");
+        assert_eq!(question.is_some(), hold);
+        shot(&mut h, if hold { "hold" } else { "follow" });
+        if !hold {
+            continue;
+        }
+        assert!(first.unwrap().rect().y < 160.);
+        h.scroll_at((600., 300.), 0., 400.);
+        h.settle();
+        assert!(h.find(Role::Label, "Line 0 of it.").is_none());
+        shot(&mut h, "hold-read");
+        h.click(Role::Button, "Go to Explain every step");
+        h.settle();
+        assert!(h.find(Role::Button, "Go to Explain every step").is_none());
+        h.app.s.send(Msg::Read(Read::End));
+        h.settle();
+        h.app.s.stage.threads[i].stream(Agent::Claude, "The end.");
+        for _ in 0..10 {
+            h.advance(std::time::Duration::from_millis(100));
+            h.frame();
+        }
+        assert!(h.find(Role::Label, "The end.").is_some());
+    }
+}
