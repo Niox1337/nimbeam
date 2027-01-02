@@ -494,3 +494,30 @@ fn a_chosen_font_shows_in_the_open_window() {
         before = shown
     }
 }
+
+#[test]
+fn a_long_font_menu_shows_its_options_at_every_scroll_position() {
+    use cpui::accesskit::Role;
+    let mut s = settings_sample(Section::Appearance, Theme::Light);
+    s.design.families = (0..200).map(|i| format!("Family {i:03}")).collect();
+    s.update(Msg::Preference(Preference::Menu(Setting::InterfaceFont)));
+    let mut h = window_of(s, 1080., 720.);
+    h.settle();
+    let at = h.get(Role::Button, "Family 005").rect();
+    let at = (at.x + 20., at.y + 10.);
+    h.scroll_at(at, 0., 100. * 28.);
+    h.settle();
+    shot(&mut h, "font-middle");
+    assert!(h.find(Role::Button, "Family 100").is_some());
+    h.scroll_at(at, 0., 1e5);
+    h.settle();
+    shot(&mut h, "font-end");
+    h.type_text("family 1");
+    h.settle();
+    shot(&mut h, "font-filter");
+    h.scroll_at(at, 0., 1e5);
+    h.settle();
+    h.click(Role::Button, "Family 199");
+    h.settle();
+    assert_eq!(h.app.s.settings.appearance.interface_font, "Family 199");
+}

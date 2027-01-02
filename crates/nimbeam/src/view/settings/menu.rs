@@ -111,7 +111,6 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
     let up = at.y > ui.window_size().1 / 2.;
     let edge = if up { at.y - 4. } else { at.y + at.h + 4. };
     let left = at.x + at.w - width;
-    let first = ui.local("options_first", || 0usize);
     // A click beside the menu keeps a valid address that was typed.
     let field = &s.design.field;
     let typed = match setting {
@@ -128,6 +127,7 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
         if closed {
             s.send(typed.map_or(Msg::Dismiss, Msg::Preference))
         }
+        let first = ui.local("options_first", || 0usize);
         let (_, scroll) = popup(ui, look, left, edge, width, up, |ui| {
             let p = &s.settings.prefs;
             match setting {
@@ -385,6 +385,9 @@ pub(super) fn setting_menu(ui: &mut Ui<'_>, s: &State, look: &Look, setting: Set
             }
         });
         let next = ((ui.scroll_offset(&scroll).max(0.) / MENU_H) as usize).saturating_sub(4);
-        ui.local_mut("options_first", || 0usize, |f| *f = next);
+        if next != first {
+            ui.local_mut("options_first", || 0usize, |f| *f = next);
+            ui.request_repaint()
+        }
     })
 }
