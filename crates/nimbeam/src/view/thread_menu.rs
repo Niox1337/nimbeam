@@ -193,26 +193,20 @@ pub(super) fn tab_menu(ui: &mut Ui<'_>, s: &State, look: &Look, target: TabMenu)
             };
             let Some(id) = target.thread else {
                 let first = reopen(ui);
-                let Some(&id) = s.tabs.ids.first() else {
-                    return;
-                };
-                let close = thread_action(
-                    ui,
-                    s,
-                    look,
-                    ActionRow::new("xmark", t!("Close all")),
-                    || Msg::Tab(TabMsg::Close(id, CloseTabs::All)),
-                );
-                if let Some(r) = first.or(close) {
+                let close = s.tabs.ids.first().and_then(|&id| {
+                    let row = ActionRow::new("xmark", t!("Close all"));
+                    thread_action(ui, s, look, row, || {
+                        Msg::Tab(TabMsg::Close(id, CloseTabs::All))
+                    })
+                });
+                let row = ActionRow::new("square.and.pencil", t!("New thread"));
+                let new = thread_action(ui, s, look, row, || Msg::New);
+                if let Some(r) = first.or(close).or(new) {
                     claim(ui, s, &r, Focus::Menu("tabs"));
                 }
-                thread_action(
-                    ui,
-                    s,
-                    look,
-                    ActionRow::new("square.and.pencil", t!("New thread")),
-                    || Msg::New,
-                );
+                menu_rule(ui, look);
+                let row = ActionRow::new("eye.slash", t!("Hide tabs"));
+                thread_action(ui, s, look, row, || Msg::Preference(Preference::ThreadTabs));
                 return;
             };
             let Some(i) = s.stage.find(id) else { return };

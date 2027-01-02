@@ -33,6 +33,7 @@ pub fn common_symbol(name: &str) -> Option<IconName> {
         "doc.on.doc" | "square.on.square" => Copy,
         "dollarsign" => DollarSign,
         "eye" => Eye,
+        "eye.slash" => EyeOff,
         "folder" => Folder,
         "folder.open" => FolderOpen,
         "gearshape" => Gear,
