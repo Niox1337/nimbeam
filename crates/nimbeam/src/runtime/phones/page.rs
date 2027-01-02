@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::steps::step_words;
+use nimbeam_core::without_picture;
 use std::borrow::Cow;
 
 impl PhoneWork {
@@ -310,9 +311,15 @@ fn item(from: &nimbeam_core::Enquiry) -> Item {
             .options
             .iter()
             .map(|option| Pick {
-                label: option.label.clone(),
-                description: option.description.clone(),
-                preview: option.preview.clone(),
+                label: option.name().into(),
+                description: without_picture(&option.description).into(),
+                preview: [
+                    option.picture().map_or("", crate::folder_name),
+                    &without_picture(&option.preview),
+                ]
+                .join("\n")
+                .trim()
+                .into(),
             })
             .collect(),
     }

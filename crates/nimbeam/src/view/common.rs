@@ -1,6 +1,6 @@
 use super::{logos::agent_mark, theme::Face, widgets::*};
 use crate::*;
-use cpui::{Color, Rect, Response, Ui};
+use cpui::{Color, Container, Gradient, Rect, Response, Ui};
 use nimbeam_core::{Agent, Member};
 
 /// Moves the focus to a control that the state has asked for.
@@ -136,6 +136,79 @@ pub fn paper_edge(s: &State, look: &Look) -> f32 {
         12.
     } else {
         0.
+    }
+}
+/// The distance of that paper from the left and right edge of the sheet. It fills a narrow sheet.
+fn paper_sides(s: &State, look: &Look) -> (f32, f32) {
+    let pad = column_pad(look, 0., 0., 0.);
+    let edge = paper_edge(s, look);
+    if edge == 0. || pad.right < 48. {
+        (0., 0.)
+    } else {
+        (pad.left - edge, pad.right - edge)
+    }
+}
+/// Lays that paper from `top` down to the lower edge of the sheet.
+pub fn lay_paper(ui: &mut Ui<'_>, s: &State, look: &Look, top: f32, wide: bool) {
+    let Some(paper) = picture_paper(s, look) else {
+        return;
+    };
+    let (left, right) = if wide { (0., 0.) } else { paper_sides(s, look) };
+    let area = ui
+        .row()
+        .absolute()
+        .top(top)
+        .bottom(0)
+        .left(left)
+        .right(right);
+    area.bg(paper).children(|_| {})
+}
+/// Draws the ground again over what lies on it. `at` is the place of the strip in the window and
+/// `cover` how much of the rest it hides.
+fn ground(strip: Container<'_, '_>, s: &State, look: &Look, at: (f32, f32), cover: f32) {
+    let seen = cover * picture_opacity(s).min(text_opacity(look));
+    let paper = look.color(PAPER).alpha((cover - seen) / (1. - seen));
+    strip.overflow_hidden().children(|ui| {
+        let (w, h) = ui.window_size();
+        let place = s.picture_place(w, h);
+        ui.row().absolute().inset(0).bg(paper).children(|_| {});
+        ui.row()
+            .absolute()
+            .inset(0)
+            .opacity(seen)
+            .children(|ui| picture(ui, s, (place.x - at.0, place.y - at.1)))
+    })
+}
+/// Lets a transcript fade out at its lower edge, `below` above the edge of its parent, while there
+/// is more of it.
+pub fn fade_end(ui: &mut Ui<'_>, s: &State, look: &Look, list: &Response, below: f32) {
+    const HEIGHT: f32 = 24.;
+    const STRIP: f32 = 2.;
+    let (Some(at), Some(view)) = (ui.scroll_metrics(list), ui.scroll_viewport(list)) else {
+        return;
+    };
+    let more = ((at.max_offset() - at.offset) / HEIGHT).clamp(0., 1.);
+    if more == 0. {
+        return;
+    }
+    let pad = column_pad(look, 0., 0., 0.);
+    let (left, right) = (pad.left - 12., pad.right - 12.);
+    if picture_opacity(s) == 0. {
+        let paper = look.color(PAPER);
+        let shade = Gradient::linear(180., paper.alpha(0.), paper.alpha(more));
+        let area = ui.row().absolute().bottom(below).left(left).right(right);
+        area.h(HEIGHT).bg_gradient(shade).children(|_| {});
+        return;
+    }
+    let (w, h) = ui.window_size();
+    let x = s.shown_sheet(w, h).x + 1. + left;
+    let count = (HEIGHT / STRIP) as u32;
+    for k in 0..count {
+        let up = HEIGHT - k as f32 * STRIP;
+        let strip = ui.row().absolute().bottom(below + up - STRIP);
+        let strip = strip.left(left).right(right).h(STRIP);
+        let cover = more * (k as f32 + 0.5) / count as f32;
+        ground(strip, s, look, (x, view.y + view.h - up), cover)
     }
 }
 /// The ground of the window around the content.

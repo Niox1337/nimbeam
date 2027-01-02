@@ -64,7 +64,14 @@ impl Asked {
 }
 
 /// The oldest request of the open thread that waits for an answer. Returns the height of its card.
-pub fn question(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look, asked: &mut Asked) -> f32 {
+pub fn question(
+    ui: &mut Ui<'_>,
+    s: &State,
+    thread: u64,
+    look: &Look,
+    asked: &mut Asked,
+    shelf: &mut Shelf,
+) -> f32 {
     let Some(at) = s.stage.question(thread) else {
         return 0.;
     };
@@ -89,7 +96,7 @@ pub fn question(ui: &mut Ui<'_>, s: &State, thread: u64, look: &Look, asked: &mu
             .shadow(18, 4, Color::hex(0).alpha(0.1))
             .children_with_response(|ui| {
                 if form {
-                    enquiries(ui, s, q, look)
+                    enquiries(ui, s, q, look, shelf)
                 } else {
                     approval(ui, s, q, look, asked)
                 }
@@ -346,7 +353,7 @@ fn answer_button(
     r
 }
 
-fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look) {
+fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look, shelf: &mut Shelf) {
     let room = (ui.window_size().1 - 286.).clamp(100., 300.);
     ui.scroll().w_fill().max_h(room).gap(14).children(|ui| {
         if q.ask.form {
@@ -357,7 +364,7 @@ fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look) {
                 ui.column()
                     .w_fill()
                     .gap(4)
-                    .children(|ui| enquiry(ui, s, q, i, look))
+                    .children(|ui| enquiry(ui, s, q, i, look, shelf))
             })
         }
     });
@@ -383,13 +390,15 @@ fn enquiries(ui: &mut Ui<'_>, s: &State, q: &Question, look: &Look) {
     })
 }
 
-fn enquiry(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) {
+fn enquiry(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look, shelf: &mut Shelf) {
     let item = &q.ask.questions[i];
     if !item.header.is_empty() {
         caption(ui, look, &item.header, 12., Face::Medium, FAINT);
     }
     ink(ui, look, &item.text, 13., Face::Medium, INK, false);
-    if item.options.iter().all(|option| option.preview.is_empty()) {
+    if item.options.iter().any(|option| option.picture().is_some()) {
+        cards(ui, s, q, i, look, shelf)
+    } else if item.options.iter().all(|option| option.preview.is_empty()) {
         options(ui, s, q, i, look);
     } else {
         ui.row().w_fill().gap(10).items_start().children(|ui| {
@@ -446,18 +455,121 @@ fn enquiry(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) {
         .children(|ui| field(ui, look, hint, &item.own, write));
 }
 
+/// The number of an option, or a check mark when it is chosen.
+fn option_mark(ui: &mut Ui<'_>, look: &Look, k: usize, chosen: bool, multiple: bool) {
+    let (ground, tone) = if chosen {
+        (ACCENT, PAPER)
+    } else {
+        (HOVER, SOFT)
+    };
+    let corner = if multiple { 6. } else { 10. };
+    let mark = ui.row().size(20, 20).center().rounded(look.radius(corner));
+    mark.bg(look.color(ground)).children(|ui| {
+        if chosen {
+            symbol(ui, look, "checkmark", 11., tone)
+        } else {
+            digits(ui, look, &(k + 1).to_string(), 11., Face::Medium, tone);
+        }
+    });
+}
+
+/// The options of a question side by side, each with its picture above its name.
+fn cards(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look, shelf: &mut Shelf) {
+    const GAP: f32 = 8.;
+    let item = &q.ask.questions[i];
+    let (room, count) = (ui.available_width(), item.options.len());
+    let fitting = ((room + GAP) / (150. + GAP)).floor().max(1.) as usize;
+    let columns = if count > fitting && count <= 4 && fitting > 1 {
+        2
+    } else {
+        fitting.min(count).min(4)
+    };
+    let width = ((room - GAP * (columns - 1) as f32) / columns as f32).floor();
+    let inner = width - 14.;
+    let high = (inner * 0.625).round().clamp(80., 150.);
+    for row in 0..count.div_ceil(columns) {
+        let line = ui.row().w_fill().gap(GAP).pt(4).pb(4);
+        line.items_stretch().children(|ui| {
+            for k in (row * columns..count).take(columns) {
+                let option = &item.options[k];
+                let chosen = item.selected.contains(&k);
+                let text = |text: &str| nimbeam_core::without_picture(text).into_owned();
+                let (name, description) = (option.name(), text(&option.description));
+                let preview = text(&option.preview);
+                let (known, over) = ui.local(("card", k), || (high, false));
+                let card = ui.column().w(width).p(6).gap(6).rounded(look.radius(10.));
+                let line = look.color(if chosen { ACCENT } else { LINE });
+                let card = card.border(1, line).bg(look.color(PAPER));
+                let hover = look.color(HOVER);
+                let (r, area) = card.hover(|s| s.bg(hover)).children_with_response(|ui| {
+                    let stage = ui.row().w_fill().h(high).center().overflow_hidden();
+                    let stage = stage.rounded(look.radius(6.)).bg(look.color(MIST));
+                    let shown = stage.children(|ui| {
+                        let link = option.picture()?;
+                        let spot = (q.ask.id.as_str(), i);
+                        match shelf.option(spot, k, link, inner, ui.scale_factor()) {
+                            Sight::Picture(bitmap, (w, h)) => {
+                                let part = (inner / w).min(high / h).min(1.);
+                                let (w, h) = ((w * part).round(), (h * part).round());
+                                ui.image(&bitmap).w(w).h(h).alt(&name);
+                                Some(link)
+                            }
+                            _ => {
+                                symbol(ui, look, "photo", 18., FAINT);
+                                None
+                            }
+                        }
+                    });
+                    ui.row().w_fill().gap(8).items_start().children(|ui| {
+                        option_mark(ui, look, k, chosen, item.multiple);
+                        ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                            ink(ui, look, &name, 13., Face::Regular, INK, false);
+                            for more in [&description, &preview] {
+                                if !more.is_empty() {
+                                    ink(ui, look, more, 12., Face::Regular, SOFT, false);
+                                }
+                            }
+                        });
+                    });
+                    let label = format!("{name} {description}");
+                    let label = if item.multiple {
+                        t!("Toggle {text}", text = label.trim_end())
+                    } else {
+                        t!("Choose {text}", text = label.trim_end())
+                    };
+                    let r = action(ui, &label, chosen, known);
+                    if let Some(link) = shown.filter(|_| over) {
+                        let open = ui.row().absolute().right(10).top(10);
+                        let open = open.rounded(look.radius(8.)).bg(look.color(PAPER));
+                        let r = open.children(|ui| {
+                            let label = t!("Open {name}", name);
+                            icon_button(ui, look, "arrow.up.right", &label)
+                        });
+                        on(s, r, || {
+                            Msg::Read(Read::Open(Destination::Link(link.into())))
+                        })
+                    }
+                    r
+                });
+                let now = (area.rect().h, area.hovered() || r.focused());
+                if now != (known, over) {
+                    ui.local_mut(("card", k), || (high, false), |kept| *kept = now);
+                    ui.request_repaint()
+                }
+                on(s, r, || {
+                    Msg::Activity(ActivityMsg::Choose(q.seat, q.ask.id.clone(), i, k))
+                })
+            }
+        });
+    }
+}
+
 /// The options of a question. Returns the one under the pointer.
 fn options(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) -> Option<usize> {
     let item = &q.ask.questions[i];
     let mut over = None;
     for (k, option) in item.options.iter().enumerate() {
         let chosen = item.selected.contains(&k);
-        let (ground, tone) = if chosen {
-            (ACCENT, PAPER)
-        } else {
-            (HOVER, SOFT)
-        };
-        let corner = if item.multiple { 6. } else { 10. };
         let height = if option.description.is_empty() {
             28.
         } else {
@@ -473,14 +585,7 @@ fn options(ui: &mut Ui<'_>, s: &State, q: &Question, i: usize, look: &Look) -> O
                     t!("Choose {text}", text)
                 };
                 let r = action(ui, label.trim_end(), chosen, height);
-                let mark = ui.row().size(20, 20).center().rounded(look.radius(corner));
-                mark.bg(look.color(ground)).children(|ui| {
-                    if chosen {
-                        symbol(ui, look, "checkmark", 11., tone)
-                    } else {
-                        digits(ui, look, &(k + 1).to_string(), 11., Face::Medium, tone);
-                    }
-                });
+                option_mark(ui, look, k, chosen, item.multiple);
                 ui.column().w(Sizing::FILL).gap(2).children(|ui| {
                     ink(ui, look, &option.label, 13., Face::Regular, INK, false);
                     if !option.description.is_empty() {

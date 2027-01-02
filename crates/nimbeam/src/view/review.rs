@@ -26,10 +26,7 @@ pub(super) fn review_height(s: &State) -> f32 {
 
 /// Draws the changed files view and diff viewer for the active thread.
 pub fn review(ui: &mut Ui<'_>, s: &mut State, i: usize, look: &Look, pick: &mut DiffPick) {
-    let mut surface = ui.column().fill().min_h(review_height(s));
-    if let Some(paper) = picture_paper(s, look) {
-        surface = surface.bg(paper);
-    }
+    let surface = ui.column().fill().min_h(review_height(s));
     surface.children(|ui| {
         let copy_all = review_scope(ui, s, i, look);
         let alpha = arriving(ui);

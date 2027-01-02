@@ -44,6 +44,7 @@ pub fn page(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     scene.feed.pick.next_code = None;
     super::common::sheet(ui, s, scene, |ui, s, scene| {
         let look = &scene.look;
+        lay_paper(ui, s, look, 0., false);
         ui.stack().fill().children(|ui| {
             let changed = session.open.as_ref().is_some_and(|o| o.changes.is_some());
             if changed {
@@ -292,6 +293,7 @@ fn conversation(
         ui.set_top_row(&list, row + open.added, offset);
         open.added = 0
     }
+    fade_end(ui, s, look, &list, 0.);
     if !ui.is_scrolled_to_end(&list) {
         let place = ui.row().absolute().left(0).right(0).bottom(below - 16.);
         let r = place.justify_center().children(|ui| {

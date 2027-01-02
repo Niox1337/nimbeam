@@ -1,13 +1,19 @@
 use crate::*;
 use cpui::{Bitmap, Ui};
 use nimbeam_core::{Media, is_remote, media, media_file, media_path, read_media};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
+};
 use winc_preview::{image, svg};
 
 /// The most a picture takes of a conversation, in points.
 const HEIGHT: f32 = 360.;
 /// The bytes of decoded pictures that stay while they are out of sight.
 const KEPT: usize = 12 << 20;
+/// The room for a picture whose size is not known yet.
+const UNKNOWN: (f32, f32) = (160., 120.);
 
 /// The thread, the text and the row of a picture.
 pub type Spot = (u64, u64, usize);
@@ -30,7 +36,8 @@ pub struct Shelf {
     thread: u64,
     folder: String,
     items: HashMap<Spot, Item>,
-    wanted: Option<(Spot, String, u32)>,
+    /// The place, the folder, the link and the width in pixels of the next one to decode.
+    wanted: Option<(Spot, String, String, u32)>,
     pass: u64,
     generation: u64,
 }
@@ -67,17 +74,53 @@ impl Shelf {
     }
 
     pub fn look(&mut self, id: u64, row: usize, link: &str, width: f32, scale: f32) -> Sight {
-        let spot = (self.thread, id, row);
+        let folder = self.folder.clone();
+        self.find((self.thread, id, row), folder, link, width, scale)
+    }
+
+    /// The picture of an option of a question of the open thread.
+    pub fn option(
+        &mut self,
+        question: (&str, usize),
+        row: usize,
+        link: &str,
+        width: f32,
+        scale: f32,
+    ) -> Sight {
+        let mut id = DefaultHasher::new();
+        question.hash(&mut id);
+        self.look(id.finish(), row, link, width, scale)
+    }
+
+    /// A file of this computer, whatever thread is open.
+    pub fn local(&mut self, path: &str, width: f32, scale: f32) -> Sight {
+        let mut id = DefaultHasher::new();
+        path.hash(&mut id);
+        self.find((0, id.finish(), 0), String::new(), path, width, scale)
+    }
+
+    /// The size of a picture that is not missing.
+    pub fn size(&self, id: u64, row: usize, width: f32) -> Option<(f32, f32)> {
+        match self.items.get(&(self.thread, id, row)) {
+            Some(item) if item.missing => None,
+            item => {
+                let size = item.and_then(|item| item.size);
+                Some(size.map_or(UNKNOWN, |size| fitted(size, width)))
+            }
+        }
+    }
+
+    fn find(&mut self, spot: Spot, folder: String, link: &str, width: f32, scale: f32) -> Sight {
         let item = self.items.entry(spot).or_default();
         item.seen = self.pass;
         if item.missing {
             return Sight::Missing;
         }
-        let room = item.size.map_or((160., 120.), |size| fitted(size, width));
+        let room = item.size.map_or(UNKNOWN, |size| fitted(size, width));
         let pixels = (room.0 * scale).ceil() as u32;
         let sharp = item.bitmap.is_some() && item.made + 2 >= pixels;
         if self.wanted.is_none() && !sharp {
-            self.wanted = Some((spot, link.into(), (width * scale).ceil() as u32))
+            self.wanted = Some((spot, folder, link.into(), (width * scale).ceil() as u32))
         }
         match &item.bitmap {
             Some(bitmap) => Sight::Picture(bitmap.clone(), room),
@@ -238,10 +281,10 @@ pub fn media_work(
         }
         *job = None
     }
-    let Some((spot, link, width)) = shelf.wanted.take() else {
+    let Some((spot, folder, link, width)) = shelf.wanted.take() else {
         return;
     };
-    let (folder, scale) = (shelf.folder.clone(), ui.scale_factor());
+    let scale = ui.scale_factor();
     let task = move || Decoded {
         spot,
         picture: decode(&folder, &link, width, scale),

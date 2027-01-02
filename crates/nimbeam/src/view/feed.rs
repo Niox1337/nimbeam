@@ -180,6 +180,8 @@ impl Sections {
 /// The most room for the text of a prompt, and the room beside it.
 const BUBBLE: f32 = 532.;
 const BESIDE: f32 = 90. + 28.;
+/// The most width for a picture in a prompt.
+const PICTURE: f32 = 280.;
 
 /// The identifier of a step or a group of steps that can be opened.
 pub fn fold_id(thread: u64, first: usize, group: bool) -> u64 {
@@ -754,7 +756,6 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     pick.begin(ui);
     let generation = s.reading.files.generation;
     pick.media.enter(id, &t.folder, generation);
-    let paper = picture_paper(s, look);
     let hovered = feed.hovered.take();
     let sheet_of = Sheet {
         s,
@@ -794,19 +795,18 @@ pub fn feed(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                 let row = ui.row().w_fill().pl(pad.left - edge).pr(pad.right - edge);
                 let (_, area) = row.children_with_response(|ui| {
                     let sheet = ui.column().w_fill().px(edge);
-                    sheet
-                        .when_some(paper, |c, paper| c.bg(paper))
-                        .children(|ui| {
-                            let (link, at) = sheet_of.draw(ui, pick, &rows[k]);
-                            opened = link.or(opened);
-                            over = at.or(over)
-                        })
+                    sheet.children(|ui| {
+                        let (link, at) = sheet_of.draw(ui, pick, &rows[k]);
+                        opened = link.or(opened);
+                        over = at.or(over)
+                    })
                 });
                 if matched_row.is_none() && pick.current_line.is_some() {
                     matched_row = Some((k, area.rect()))
                 }
             })
     });
+    fade_end(ui, s, look, &list, STATUS_H);
     feed.hovered = over;
     if over != hovered {
         ui.request_repaint()
@@ -1138,7 +1138,9 @@ impl<'a> Sheet<'a, '_> {
         let known = (BUBBLE, font.size, look.revision);
         let mut width = self.texts[at].width(known, |reply| {
             let mut width = 8.0_f32;
-            for body in reply.blocks.iter().filter_map(|b| b.cells.first()) {
+            let words = reply.blocks.iter();
+            let words = words.filter(|b| !matches!(b.kind, Kind::Media(..)));
+            for body in words.filter_map(|b| b.cells.first()) {
                 // A line this long fills the bubble at every text size.
                 width = if body.text.len() > 400 {
                     BUBBLE
@@ -1151,7 +1153,21 @@ impl<'a> Sheet<'a, '_> {
             }
             width
         });
-        let from = self.t.entries[e].from.map(|id| (id, s.sender(id)));
+        for (row, block) in reply.blocks.iter().enumerate() {
+            if let Kind::Media(kind, _) = block.kind {
+                let size = pick.media.size(reply.id, row, PICTURE);
+                let size = size.filter(|_| kind != nimbeam_core::Media::Audio);
+                width = width.max(match size {
+                    Some((w, _)) => w,
+                    None => {
+                        let font = look.font(13., Face::Regular, false);
+                        let name = ui.font_system().measure(font, &block.cells[0].text);
+                        (name.ceil() + 45.).min(PICTURE)
+                    }
+                })
+            }
+        }
+        let from = self.t.entries[e].from.map(|id| (id, s.sender(self.t, id)));
         if let Some((_, name)) = from {
             let font = look.font(12., Face::Medium, false);
             width = width.max(ui.font_system().measure(font, name).ceil() + 22.)
@@ -1221,8 +1237,12 @@ impl<'a> Sheet<'a, '_> {
                             on(s, r, || Msg::Open(id))
                         }
                         for row in lines.clone() {
-                            let link =
-                                ui.key(row, |ui| render_row(ui, look, pick, at, reply, row, part));
+                            let picture = matches!(reply.blocks[row].kind, Kind::Media(..));
+                            let line = ui.column().w_fill();
+                            let line = line.when(picture, |r| r.max_w(PICTURE).py(4));
+                            let link = line.children(|ui| {
+                                ui.key(row, |ui| render_row(ui, look, pick, at, reply, row, part))
+                            });
                             opened = link.or(opened)
                         }
                     })
@@ -1448,6 +1468,8 @@ fn parted(ui: &mut Ui<'_>, s: &State, look: &Look, folder: &str) {
     hint_label(ui, look, &r, &hint, "");
     on(s, r, || Msg::Host(HostMsg::Again))
 }
+/// The height of the line below the transcript.
+const STATUS_H: f32 = 30.;
 /// A line below the transcript that shows whether agents are at work. It keeps its place while it is empty.
 pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let t = &s.stage.threads[i];
@@ -1455,71 +1477,67 @@ pub fn status(ui: &mut Ui<'_>, s: &State, i: usize, look: &Look) {
     let at_work = busy && s.stage.question(t.id).is_none();
     let preparing = s.project.preparing(t.id);
     let cut_off = s.stage.parted.contains(&t.id);
-    let shown = !t.plan.is_empty() || at_work || preparing || s.review.open || cut_off;
     let edge = paper_edge(s, look);
     let pad = column_pad(look, 0., 0., 0.);
-    let paper = picture_paper(s, look).filter(|_| shown);
     let line = ui
         .row()
         .w_fill()
-        .h(30)
+        .h(STATUS_H)
         .pl(pad.left - edge)
         .pr(pad.right - edge);
     line.children(|ui| {
         let sheet = ui.row().fill().items_center().px(edge);
-        sheet
-            .when_some(paper, |c, paper| c.bg(paper).rounded(look.radius(8.)))
-            .children(|ui| {
-                if at_work && !retry_button(ui, s, look, t.id) {
-                    let name = t.conductor.label();
-                    let text = match t.phase {
-                        Phase::Planning => t!("{name} is writing the score", name),
-                        Phase::Playing => t!("The ensemble is playing").into(),
-                        Phase::Finale => t!("{name} is checking the result", name),
-                        Phase::Idle => t!("{name} is working", name),
-                    };
-                    working(ui, look, &text)
-                }
-                if at_work && s.meters.thread == Some(t.id) && s.meters.elapsed > 0 {
-                    let time = run_time(s.meters.elapsed);
-                    digits(ui, look, &time, 12., Face::Regular, FAINT);
-                }
-                if at_work && let Some(step) = s.stage.repeats.get(&t.id) {
-                    repeating(ui, look, step)
-                }
-                if cut_off {
-                    parted(ui, s, look, &t.folder)
-                } else if at_work && s.meters.thread == Some(t.id) && s.meters.quiet > 0 {
-                    quiet_time(ui, look, s.meters.quiet)
-                }
-                if preparing {
-                    let text = t!("Setting up the copy");
-                    working(ui, look, text);
-                    caption(ui, look, text, 12., Face::Regular, SOFT);
-                    ui.row().size(8, 1).children(|_| {});
-                    let r = chip(ui, look, t!("Stop"), |_| {});
-                    on(s, r, || Msg::Project(ProjectMsg::Stop(t.id)))
-                }
-                ui.spacer();
-                if s.review.open {
-                    collect_comments(ui, s, t.id, look)
-                }
-                if !t.plan.is_empty() {
-                    ui.row()
-                        .pr(look.spacing(2.))
-                        .items_center()
-                        .focus_within(|r| r.ring(1, look.color(ACCENT)))
-                        .children(|ui| plan_button(ui, s, look, &t.plan))
-                }
-                if !s.review.open {
-                    let alpha = slide(ui, "jump", s.reading.above);
-                    ui.row().size(28, 28).opacity(alpha).children(|ui| {
-                        if alpha > 0. {
-                            let r = icon_button(ui, look, "arrow.down", t!("Jump to end"));
-                            on(s, r, || Msg::Read(Read::End))
-                        }
-                    })
-                }
-            })
+        sheet.children(|ui| {
+            if at_work && !retry_button(ui, s, look, t.id) {
+                let name = t.conductor.label();
+                let text = match t.phase {
+                    Phase::Planning => t!("{name} is writing the score", name),
+                    Phase::Playing => t!("The ensemble is playing").into(),
+                    Phase::Finale => t!("{name} is checking the result", name),
+                    Phase::Idle => t!("{name} is working", name),
+                };
+                working(ui, look, &text)
+            }
+            if at_work && s.meters.thread == Some(t.id) && s.meters.elapsed > 0 {
+                let time = run_time(s.meters.elapsed);
+                digits(ui, look, &time, 12., Face::Regular, FAINT);
+            }
+            if at_work && let Some(step) = s.stage.repeats.get(&t.id) {
+                repeating(ui, look, step)
+            }
+            if cut_off {
+                parted(ui, s, look, &t.folder)
+            } else if at_work && s.meters.thread == Some(t.id) && s.meters.quiet > 0 {
+                quiet_time(ui, look, s.meters.quiet)
+            }
+            if preparing {
+                let text = t!("Setting up the copy");
+                working(ui, look, text);
+                caption(ui, look, text, 12., Face::Regular, SOFT);
+                ui.row().size(8, 1).children(|_| {});
+                let r = chip(ui, look, t!("Stop"), |_| {});
+                on(s, r, || Msg::Project(ProjectMsg::Stop(t.id)))
+            }
+            ui.spacer();
+            if s.review.open {
+                collect_comments(ui, s, t.id, look)
+            }
+            if !t.plan.is_empty() {
+                ui.row()
+                    .pr(look.spacing(2.))
+                    .items_center()
+                    .focus_within(|r| r.ring(1, look.color(ACCENT)))
+                    .children(|ui| plan_button(ui, s, look, &t.plan))
+            }
+            if !s.review.open {
+                let alpha = slide(ui, "jump", s.reading.above);
+                ui.row().size(28, 28).opacity(alpha).children(|ui| {
+                    if alpha > 0. {
+                        let r = icon_button(ui, look, "arrow.down", t!("Jump to end"));
+                        on(s, r, || Msg::Read(Read::End))
+                    }
+                })
+            }
+        })
     })
 }

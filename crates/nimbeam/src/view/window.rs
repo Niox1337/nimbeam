@@ -348,6 +348,8 @@ pub(super) const ABOVE_DOCK: f32 = BAR_H + SHEET_GAP + 2. + 30.;
 
 fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
     let above = ABOVE_DOCK + super::tabs::strip(ui, s, &scene.look);
+    let strip = above - ABOVE_DOCK;
+    lay_paper(ui, s, &scene.look, strip, s.review.open);
     let changes = slide(ui, "changes", s.review.open);
     let distance = f32::from(s.review.open) - changes;
     let shift = pixel(ui, scene.look.spacing(5.) * distance);
@@ -379,7 +381,7 @@ fn conversation(ui: &mut Ui<'_>, s: &mut State, i: usize, scene: &mut Scene) {
                 .items_center()
                 .children(|ui| {
                     let (look, feed) = (&scene.look, &mut scene.feed);
-                    feed.question = question(ui, s, id, look, &mut feed.asked)
+                    feed.question = question(ui, s, id, look, &mut feed.asked, &mut feed.pick.media)
                 })
         } else if !s.review.open && s.project.failed(id) {
             ui.column()

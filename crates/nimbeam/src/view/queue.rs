@@ -5,7 +5,7 @@ use super::{
 };
 use crate::*;
 use cpui::{Key, Shortcut, Sizing, Ui};
-use nimbeam_core::headline;
+use nimbeam_core::{Media, headline, media};
 use nimbeam_locale::t;
 
 /// Prompts that wait for the running turn, and timed ones. They can be dragged into another order.
@@ -191,7 +191,9 @@ fn reorder(
     s.send(Msg::Prompt(PromptMsg::Move(thread, ticket, before)))
 }
 
-pub fn attachments(ui: &mut Ui<'_>, s: &State, look: &Look) {
+/// The files that go with the next prompt. Pictures and videos are shown small.
+pub fn attachments(ui: &mut Ui<'_>, s: &State, look: &Look, shelf: &mut Shelf) {
+    const THUMB: (f32, f32) = (64., 36.);
     let files = &s.composer.files;
     if files.is_empty() {
         return;
@@ -199,17 +201,43 @@ pub fn attachments(ui: &mut Ui<'_>, s: &State, look: &Look) {
     ui.scroll().w_fill().max_h(50).children(|ui| {
         ui.flow().w_fill().gap(4).children(|ui| {
             for path in files {
+                let seen = matches!(media(path), Some(Media::Picture | Media::Video));
+                let sight = if seen {
+                    shelf.local(path, THUMB.0, ui.scale_factor())
+                } else {
+                    Sight::Missing
+                };
+                let (height, pad) = match sight {
+                    Sight::Missing => (24., 8.),
+                    _ => (THUMB.1 + 8., 4.),
+                };
                 ui.key(path, |ui| {
                     let (_, chip) = ui
                         .row()
                         .max_w(150)
-                        .h(24)
-                        .pl(8)
+                        .h(height)
+                        .pl(pad)
                         .items_center()
                         .rounded(look.radius(7.))
                         .bg(look.color(MIST))
                         .children_with_response(|ui| {
-                            caption(ui, look, folder_name(path), 12., Face::Regular, SOFT);
+                            match sight {
+                                Sight::Picture(bitmap, (w, h)) => {
+                                    let k = (THUMB.1 / h).min(1.);
+                                    let frame = ui.row().size(w * k, h * k).overflow_hidden();
+                                    frame.rounded(look.radius(5.)).children(|ui| {
+                                        let image = ui.image(&bitmap).w(w * k).h(h * k);
+                                        image.alt(folder_name(path));
+                                    });
+                                }
+                                Sight::Loading(_) => {
+                                    let room = ui.row().size(THUMB.0, THUMB.1).center();
+                                    room.children(|ui| symbol(ui, look, "photo", 15., FAINT));
+                                }
+                                Sight::Missing => {
+                                    caption(ui, look, folder_name(path), 12., Face::Regular, SOFT);
+                                }
+                            }
                             let r = ui
                                 .row()
                                 .size(22, 24)

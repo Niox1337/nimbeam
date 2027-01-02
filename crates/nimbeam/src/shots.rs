@@ -932,13 +932,14 @@ fn load_media(h: &mut Harness<Nimbeam>) {
         }
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut worker = Harness::new(Load(
+    let load = Load(
         Shelf::default(),
         None,
         std::sync::Arc::new(move || {
             let _ = tx.send(());
         }),
-    ));
+    );
+    let mut worker = Harness::with(Setup::new().scale(2.), load);
     for _ in 0..2 {
         worker.app.0 = std::mem::take(&mut h.app.scene.feed.pick.media);
         worker.frame();
@@ -1333,4 +1334,26 @@ fn motion_shots() {
             h.settle();
         }
     }
+}
+
+#[test]
+fn a_click_on_the_picture_of_an_option_chooses_it() {
+    use nimbeam_core::{Enquiry, OptionRow, Question};
+    let mut s = sample();
+    let i = s.at().expect("thread");
+    s.stage.threads[i].folder = format!("{}/assets", env!("CARGO_MANIFEST_DIR"));
+    let mut item = Enquiry::default();
+    item.options = vec![OptionRow::default(); 2];
+    item.options[1].label = "phone.png".into();
+    let mut question = Question::default();
+    question.seat.thread = s.stage.threads[i].id;
+    question.ask.tool = "AskUserQuestion".into();
+    question.ask.questions = vec![item];
+    s.stage.questions.push(question);
+    let mut h = window_of(s, 1080., 720.);
+    h.settle();
+    load_media(&mut h);
+    let r = h.get(cpui_test::Role::Image, "phone.png").rect();
+    h.click_at((r.x + r.w / 2., r.y + r.h / 2.));
+    assert_eq!(h.app.s.stage.questions[0].ask.questions[0].selected, [1]);
 }

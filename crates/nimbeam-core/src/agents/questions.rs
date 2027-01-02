@@ -1,6 +1,7 @@
 use crate::pi::pi_cancelled;
 use crate::*;
 use serde_json::Value;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct OptionRow {
@@ -9,6 +10,73 @@ pub struct OptionRow {
     pub description: String,
     /// What the option would lead to, as plain text.
     pub preview: String,
+}
+
+/// The place of a picture in a text and its link. Only Markdown, a whole path and a text that is
+/// nothing but a file name count.
+fn picture_in(text: &str) -> Option<(std::ops::Range<usize>, &str)> {
+    let is_picture = |link: &str| media(link) == Some(Media::Picture);
+    for (start, _) in text.match_indices("![") {
+        let rest = &text[start..];
+        if let Some(open) = rest.find("](")
+            && let Some(close) = rest[open..].find(')')
+        {
+            let link = rest[open + 2..open + close].trim_matches(['<', '>', ' ']);
+            if is_picture(link) {
+                return Some((start..start + open + close + 1, link));
+            }
+        }
+    }
+    let full = |path: &str| {
+        let drive =
+            matches!(path.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+        let starts = ["/", "./", "../", "file:///"];
+        drive || starts.iter().any(|start| path.starts_with(start))
+    };
+    let whole = text.trim().trim_matches('`');
+    let one = !whole.contains(char::is_whitespace);
+    let spaced = full(whole) && !whole.contains('\n') && !whole.contains(" /");
+    if is_picture(whole) && (one || spaced) {
+        return Some((0..text.len(), whole));
+    }
+    let around = |c: char| c.is_whitespace() || "`()\"'<>,，。（）：".contains(c);
+    text.split(around).find_map(|word| {
+        let at = word.as_ptr() as usize - text.as_ptr() as usize;
+        (full(word) && is_picture(word)).then_some((at..at + word.len(), word))
+    })
+}
+
+impl OptionRow {
+    /// The link of the picture that the option names.
+    pub fn picture(&self) -> Option<&str> {
+        let texts = [&self.preview, &self.description, &self.label];
+        texts.into_iter().find_map(|t| Some(picture_in(t)?.1))
+    }
+
+    /// The label without the link of a picture, or the name of the file when nothing else is left.
+    pub fn name(&self) -> Cow<'_, str> {
+        let name = without_picture(&self.label);
+        match picture_in(&self.label) {
+            Some((_, link)) if name.is_empty() => {
+                link.rsplit(['/', '\\']).next().unwrap_or(link).into()
+            }
+            _ => name,
+        }
+    }
+}
+
+/// A text of an option without the link of its picture.
+pub fn without_picture(text: &str) -> Cow<'_, str> {
+    let Some((place, _)) = picture_in(text) else {
+        return text.into();
+    };
+    let (before, after) = (&text[..place.start], &text[place.end..]);
+    let edge = |c: char| c.is_whitespace() || "`()（）:：".contains(c);
+    let parts = [
+        before.trim_end_matches(edge),
+        after.trim_start_matches(edge),
+    ];
+    parts.join(" ").trim().to_owned().into()
 }
 
 /// The draft belongs to the request until it is answered or withdrawn.
@@ -284,5 +352,36 @@ impl Stage {
         self.deliveries.push(Delivery { seat, line });
         self.questions.remove(k);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_option_names_its_picture() {
+        let option = |label: &str, description: &str, preview: &str| OptionRow {
+            label: label.into(),
+            description: description.into(),
+            preview: preview.into(),
+            ..Default::default()
+        };
+        let row = option("A", "Flat ![A](<out/a 1.png>) look", "");
+        assert_eq!(row.picture(), Some("out/a 1.png"));
+        assert_eq!(without_picture(&row.description), "Flat look");
+        let row = option("深色（/tmp/a.png）", "", "");
+        assert_eq!(row.picture(), Some("/tmp/a.png"));
+        assert_eq!(without_picture(&row.label), "深色");
+        assert_eq!(
+            option("A", "", "shots/b.webp").picture(),
+            Some("shots/b.webp")
+        );
+        assert_eq!(
+            option("Update logo.svg", "See a.b/c.png", "x = 1").picture(),
+            None
+        );
+        assert_eq!(option("/tmp/a b.png", "", "").name(), "a b.png");
+        assert_eq!(without_picture("Keep it"), "Keep it");
     }
 }

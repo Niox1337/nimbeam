@@ -54,7 +54,9 @@ pub(super) fn folder_choice(ui: &mut Ui<'_>, look: &Look, name: &str) -> Respons
 
 /// Draws the prompt box and returns the height it takes.
 pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene, fixed: f32) -> f32 {
-    let Scene { look, prompt, .. } = scene;
+    let Scene {
+        look, prompt, feed, ..
+    } = scene;
     let look = &*look;
     let pad = column_pad(look, 0., 20., 0.);
     let mut side = 0.;
@@ -74,7 +76,7 @@ pub fn dock(ui: &mut Ui<'_>, s: &mut State, scene: &mut Scene, fixed: f32) -> f3
                 super::pull::pull_news(ui, s, look);
                 board(ui, s, look);
                 pending_prompts(ui, s, look);
-                attachments(ui, s, look);
+                attachments(ui, s, look, &mut feed.pick.media);
                 let room = room - side.min(super::side::SIDE_BUTTONS);
                 ui.key("prompt", |ui| prompt_field(ui, s, look, prompt, room));
                 ui.row()

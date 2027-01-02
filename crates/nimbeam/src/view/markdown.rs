@@ -620,13 +620,24 @@ impl Reply {
     }
 }
 
+/// The row for a line that is only the whole path of a picture, a video or a sound.
+fn attached(line: &str) -> Option<Block> {
+    let path = nimbeam_core::plain(line);
+    let drive = matches!(path.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+    let whole = (path.starts_with('/') || drive) && path.len() < LONG;
+    let kind = whole.then(|| media(&path)).flatten()?;
+    Some(media_row(kind, &path, ""))
+}
+
 /// Each line of a prompt or a fault as a row.
 fn lines(id: u64, text: &str, files: &Files, tone: Tone) -> Reply {
     let mut reply = Reply::new(id);
-    reply.blocks.extend(
-        text.split('\n')
-            .map(|line| Block::one(Kind::Line(tone), inline_text(line, files, tone))),
-    );
+    let plain = |line| Block::one(Kind::Line(tone), inline_text(line, files, tone));
+    let row = |line| (tone == INK).then(|| attached(line)).flatten();
+    let rows = text.split('\n');
+    reply
+        .blocks
+        .extend(rows.map(|line| row(line).unwrap_or_else(|| plain(line))));
     reply
 }
 
