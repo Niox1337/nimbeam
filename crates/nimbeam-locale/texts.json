@@ -1323,6 +1323,8 @@
     "Agent needs an answer",
     "Agent finishes",
     "Pull request needs attention",
+    "Send failed checks to the agent",
+    "The thread goes on by itself, at most three times for each pull request",
     "Dock badge",
     "Taskbar badge",
     "Confirm @section",

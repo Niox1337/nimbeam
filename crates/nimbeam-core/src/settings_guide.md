@@ -35,6 +35,7 @@ pins: order of pinned threads by id
 confirm_delete, confirm_quit: ask first
 notify_asks, notify_ends: notify when an agent asks or ends
 notify_pulls: watch the pull requests of threads for failed checks and new comments
+fix_checks: failed checks start a turn of the agent of the thread, at most 3 for each pull request, needs notify_pulls, off by default
 resume_after_limit: go on once by itself when the limit that stopped a turn resets
 compact_after: compact a context that is at least half full after so many minutes of silence, 0 for never
 time_limit: workflows, scores and scheduled turns start nothing new after so many minutes, 0 for no limit

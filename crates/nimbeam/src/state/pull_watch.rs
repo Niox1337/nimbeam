@@ -10,6 +10,10 @@ const FIRST_NS: u64 = 20_000_000_000;
 const RUNNING_NS: u64 = 60_000_000_000;
 const CALM_NS: u64 = 300_000_000_000;
 const REFUSED_NS: u64 = 900_000_000_000;
+/// How long failed checks wait for the ones that still run.
+const PATIENCE_NS: u64 = 600_000_000_000;
+/// How often failed checks of one pull request go back to the agent by themselves.
+const ATTEMPTS: u8 = 3;
 
 /// When each thread asks about its pull request again, and the threads that may have a new one.
 #[derive(Default)]
@@ -19,6 +23,8 @@ pub struct PullWatches {
     pub new: Vec<(u64, u64)>,
     /// The repositories in which the user created pull requests.
     pub created: HashMap<u64, String>,
+    /// The threads whose agents get the failed checks, and when.
+    pub fixes: HashMap<u64, u64>,
 }
 
 pub enum WatchReply {
@@ -131,9 +137,23 @@ fn heard(
     let wait = if report.running { RUNNING_NS } else { CALM_NS };
     s.pull.watches.due_ns.insert(id, now + wait);
     let before = watch.clone();
-    let (failed, commented) = watch.hear(report);
+    let running = report.running;
+    let (mut failed, commented) = watch.hear(report);
+    let fixes = &mut s.pull.watches.fixes;
+    if let Some(due) = fixes.get_mut(&id).filter(|_| !running) {
+        *due = now
+    }
     if *watch == before {
         return;
+    }
+    if failed
+        && s.settings.prefs.fix_checks
+        && watch.handed < ATTEMPTS
+        && t.inbox.place == Place::Active
+        && t.mode != Mode::ReadOnly
+    {
+        fixes.insert(id, if running { now + PATIENCE_NS } else { now });
+        failed = false
     }
     let body = if failed {
         t!("Checks of pull request #{number} failed", number)
@@ -154,6 +174,61 @@ fn heard(
         title,
         body,
     })
+}
+
+/// Sends failed checks to the agents of threads that are at rest.
+pub fn fix_checks(s: &mut State, dir: &str, now: u64) {
+    for (id, due) in s.pull.watches.fixes.clone() {
+        let found = s.stage.find(id).filter(|_| s.settings.prefs.fix_checks);
+        let failed = found.filter(|&i| {
+            let t = &s.stage.threads[i];
+            let watch = t.pull.as_ref();
+            t.inbox.place == Place::Active && watch.is_some_and(|w| !w.checks.is_empty())
+        });
+        let Some(i) = failed else {
+            s.pull.watches.fixes.remove(&id);
+            continue;
+        };
+        let writes = s.current == Some(id) && s.composer.has_prompt();
+        let rests = s.stage.threads[i].queue.is_empty()
+            && news_for(s, id) != Some(News::Asks)
+            && !s.stage.busy(id)
+            && s.git.thread != Some(id)
+            && !s.project.preparing(id)
+            && !is_cut_off(&s.stage.threads[i].folder);
+        if due > now || writes || !rests {
+            deadline(&mut s.cue.due_ns, now, 30_000);
+            continue;
+        }
+        s.pull.watches.fixes.remove(&id);
+        let t = &mut s.stage.threads[i];
+        let setup = t.setup();
+        let Some(watch) = t.pull.as_mut() else {
+            continue;
+        };
+        let before = watch.clone();
+        let text = PullWatch {
+            comments: vec![],
+            ..before.clone()
+        }
+        .request();
+        watch.checks.clear();
+        watch.handed += 1;
+        let cue = Cue {
+            prompt: Prompt {
+                text,
+                ..Prompt::default()
+            },
+            setup,
+            trigger: Trigger::Instant(s.now_ms),
+            ..Cue::default()
+        };
+        if add_cue(s, dir, i, cue) {
+            s.cue.due_ns = 1
+        } else {
+            s.stage.threads[i].pull = Some(before)
+        }
+    }
 }
 
 /// Asks about the watched pull requests one after another. Returns when to ask again.
@@ -244,4 +319,51 @@ pub fn watch_pulls(
         return None;
     }
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_helper::*;
+    use super::*;
+    use nimbeam_core::PullCheck;
+
+    #[test]
+    fn failed_checks_go_back_to_the_agent_at_most_three_times() -> Result {
+        let temp = TempDir::new()?;
+        let dir = &temp.timeline();
+        let mut s = sample();
+        s.stage.available = vec![s.setup.lead()];
+        s.settings.prefs.fix_checks = true;
+        s.current = None;
+        let id = s.stage.threads[0].id;
+        s.stage.threads[0].pull = Some(PullWatch {
+            repo: "github.com/a/b".into(),
+            number: 7,
+            ..PullWatch::default()
+        });
+        let fails = |s: &mut State, head: &str, running, now| {
+            let report = PullReport {
+                open: true,
+                head: head.into(),
+                failed: vec![PullCheck {
+                    name: "Tests".into(),
+                    link: String::new(),
+                }],
+                running,
+                ..PullReport::default()
+            };
+            heard(s, id, "github.com/a/b", 7, Ok(report), now);
+            fix_checks(s, dir, now)
+        };
+        fails(&mut s, "a", true, 1);
+        assert!(s.stage.threads[0].cues.is_empty());
+        for (k, head) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            fails(&mut s, head, false, 2);
+            fails(&mut s, head, false, 3);
+            let cues = std::mem::take(&mut s.stage.threads[0].cues);
+            assert_eq!(cues.len(), usize::from(k < 3));
+            assert_eq!(s.unread.contains_key(&id), k == 3);
+        }
+        Ok(())
+    }
 }

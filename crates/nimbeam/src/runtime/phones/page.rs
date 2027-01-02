@@ -75,7 +75,9 @@ impl PhoneWork {
                 EntryKind::Prompt => {
                     let text = prompt(&item.text);
                     let text = match item.from {
-                        Some(id) => format!("{}\n\n{text}", t!("From {name}", name = s.sender(id))),
+                        Some(id) => {
+                            format!("{}\n\n{text}", t!("From {name}", name = s.sender(t, id)))
+                        }
                         None => text,
                     };
                     vec![Block::line(Kind::Prompt, text)]

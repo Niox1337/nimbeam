@@ -179,6 +179,11 @@
           "default": true,
           "description": "Watch the pull requests of threads and send a notification for failed checks and new comments."
         },
+        "fix_checks": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send failed checks of a watched pull request to the agent of its thread, at most three times for each pull request."
+        },
         "resume_after_limit": {
           "type": "boolean",
           "default": false,

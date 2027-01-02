@@ -44,7 +44,11 @@ impl State {
     }
 
     /// The name of the thread a prompt comes from.
-    pub fn sender(&self, id: u64) -> &str {
+    /// Who wrote a prompt of the thread `own`. An agent can also write to itself.
+    pub fn sender(&self, own: &Thread, id: u64) -> &str {
+        if own.id == id {
+            return own.conductor.label();
+        }
         let i = self.stage.find(id);
         i.map_or(t!("Another thread"), |i| &self.stage.threads[i].title)
     }

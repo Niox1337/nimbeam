@@ -34,7 +34,7 @@ pub fn pending_prompts(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
             let held = drag.is_some_and(|d| d.ticket == item.id);
             let mut text = headline(&item.prompt.request(), 100);
             if let Some(id) = item.prompt.from {
-                text = format!("{}: {text}", s.sender(id))
+                text = format!("{}: {text}", s.sender(t, id))
             }
             ui.key(item.id, |ui| {
                 let show = ui.local("show", || false);

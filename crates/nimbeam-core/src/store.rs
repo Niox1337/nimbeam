@@ -122,6 +122,8 @@ pub struct Prefs {
     pub notify_ends: bool,
     /// Whether to notify about failed checks and new comments of open pull requests.
     pub notify_pulls: bool,
+    /// Whether failed checks of a pull request go back to the agent of its thread by themselves.
+    pub fix_checks: bool,
     pub badge: bool,
     /// Whether paired phones may connect.
     pub phones: bool,
@@ -175,6 +177,7 @@ impl Default for Prefs {
             notify_asks: true,
             notify_ends: true,
             notify_pulls: true,
+            fix_checks: false,
             badge: true,
             phones: false,
             relay: false,

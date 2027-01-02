@@ -174,6 +174,7 @@ When the workflow has a single last step, the chat goes on in the session of tha
 | `notify_asks` | boolean | `true` | Send a notification when an agent needs an answer. |
 | `notify_ends` | boolean | `true` | Send a notification when work finishes or stops with an error. |
 | `notify_pulls` | boolean | `true` | Watch the pull requests of threads through the GitHub CLI and send a notification for failed checks and new comments. |
+| `fix_checks` | boolean | `false` | Send failed checks of a watched pull request to the agent of its thread, at most three times for each pull request. Needs `notify_pulls`. |
 | `resume_after_limit` | boolean | `false` | Continue a turn that a usage limit stopped when the limit resets, once for each turn. |
 | `compact_after` | integer | `0` | Compact the context of a thread that has been silent for so many minutes, once it is at least half full. `0` turns it off. |
 | `time_limit` | integer | `0` | Minutes after which workflows, scores and scheduled turns start nothing new. Steps that run may finish. `0` turns it off. |

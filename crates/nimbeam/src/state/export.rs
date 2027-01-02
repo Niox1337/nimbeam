@@ -59,7 +59,11 @@ pub fn markdown_thread(t: &Thread) -> String {
         let agent = e.agent.label();
         let _ = match e.kind {
             EntryKind::Prompt if e.from.is_some() => {
-                let head = t!("Another thread to {agent}", agent);
+                let head = if e.from == Some(t.id) {
+                    t!("From {name}", name = agent)
+                } else {
+                    t!("Another thread to {agent}", agent)
+                };
                 writeln!(out, "\n## {head}\n\n{}", e.text)
             }
             EntryKind::Prompt => {

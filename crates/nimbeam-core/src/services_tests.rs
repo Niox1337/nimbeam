@@ -93,6 +93,8 @@ fn an_action_in_the_app_needs_its_fields() {
         json!({"do":"send","thread":7}),
         json!({"do":"open"}),
         json!({"do":"new","prompt":"Go","agent":"Nobody"}),
+        json!({"do":"wake","prompt":"Look"}),
+        json!({"do":"wake","prompt":"Look","minutes":0}),
         json!({"do":"quit"}),
     ] {
         assert!(parse(bad).is_err());

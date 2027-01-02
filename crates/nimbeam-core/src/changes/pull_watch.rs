@@ -22,6 +22,8 @@ pub struct PullWatch {
     pub told: Vec<String>,
     pub checks: Vec<PullCheck>,
     pub comments: Vec<PullComment>,
+    /// How often failed checks went back to the agent by themselves.
+    pub handed: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]

@@ -239,6 +239,9 @@ fn hand(s: &mut State, over: bool) {
     {
         watch.checks.clear();
         watch.comments.clear();
+        if over {
+            watch.handed = 0
+        }
         s.stage.saves.push(s.stage.threads[i].id)
     }
 }

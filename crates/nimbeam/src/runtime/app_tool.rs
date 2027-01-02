@@ -88,6 +88,9 @@ pub(super) fn approval(
             );
             Some(ask(t!("Send to thread"), detail, setup.mode))
         }
+        AppAction::Wake(..) if seat.part.is_some() => {
+            return Err("A part of a score has no later turn.".into());
+        }
         _ => None,
     })
 }
@@ -251,6 +254,27 @@ fn act(
                 "The prompt was sent."
             }
             .into())
+        }
+        AppAction::Wake(minutes, text) => {
+            let i = place(s, seat.thread, seat.thread)?;
+            let t = &mut s.stage.threads[i];
+            let before = t.cues.clone();
+            t.cues.retain(|c| c.prompt.from != Some(seat.thread));
+            let cue = Cue {
+                prompt: Prompt {
+                    text,
+                    from: Some(seat.thread),
+                    ..Prompt::default()
+                },
+                setup: t.setup(),
+                trigger: Trigger::Instant(s.now_ms + minutes * 60_000),
+                ..Cue::default()
+            };
+            if !add_cue(s, dir, i, cue) {
+                s.stage.threads[i].cues = before;
+                return Err("The time could not be saved.".into());
+            }
+            Ok(format!("You get a turn in {minutes} min. End this one."))
         }
         shown => {
             if s.file.open() || s.in_settings || s.current != Some(seat.thread) {
@@ -575,5 +599,28 @@ mod tests {
         let last = t.entries.iter().rfind(|e| e.from.is_some()).unwrap();
         assert_eq!((last.from, t.mode), (Some(42), Mode::Ask));
         assert!(t.cues.is_empty() && s.stage.busy(7));
+    }
+
+    #[test]
+    fn an_agent_has_one_later_turn_with_the_permissions_of_then() {
+        let mut s = with_other();
+        let dir = crate::state::test_helper::TempDir::new().unwrap();
+        let own = s.stage.find(7).unwrap();
+        s.stage.threads[own].folder = dir.0.clone();
+        let mut wake = |minutes| {
+            let action = AppAction::Wake(minutes, "Look at the checks".into());
+            act(&mut s, &dir.0, (seat(7), Mode::Bypass), action).unwrap()
+        };
+        wake(90);
+        wake(10);
+        let cues = &s.stage.threads[own].cues;
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].trigger, Trigger::Instant(42 + 600_000));
+        s.stage.threads[own].mode = Mode::Ask;
+        s.now_ms += 600_000;
+        crate::run_cues(&mut s, &dir.0, 1);
+        let t = &s.stage.threads[own];
+        assert!(t.cues.is_empty() && t.mode == Mode::Ask && s.stage.busy(7));
+        assert_eq!(t.entries.last().unwrap().from, Some(7));
     }
 }

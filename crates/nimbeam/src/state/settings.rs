@@ -113,6 +113,7 @@ impl Section {
                 "Agent needs an answer",
                 "Agent finishes",
                 "Pull request needs attention",
+                "Send failed checks to the agent",
                 "Dock badge",
                 "Taskbar badge",
                 "Confirm @section",
@@ -376,6 +377,7 @@ pub enum Preference {
     ResumeAfterLimit,
     HoldReplies,
     FindQuestions,
+    FixChecks,
     Waiting,
     KeepAwake,
     Updates,
@@ -613,6 +615,7 @@ pub fn preference(s: &mut State, action: Preference) {
         }
         Preference::Suggest => prefs.suggest = !prefs.suggest,
         Preference::FindQuestions => prefs.find_questions = !prefs.find_questions,
+        Preference::FixChecks => prefs.fix_checks = !prefs.fix_checks,
         Preference::Waiting => prefs.modules.waiting = !prefs.modules.waiting,
         Preference::HoldReplies => prefs.hold_replies = !prefs.hold_replies,
         Preference::ResumeAfterLimit => prefs.resume_after_limit = !prefs.resume_after_limit,

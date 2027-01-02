@@ -1661,9 +1661,11 @@
     "Hold long replies at the start": "长回复停在开头",
     "The question stays at the top while you read its answer": "阅读回答时，提问固定在顶部",
     "Find questions in replies": "识别回复里的提问",
+    "The thread goes on by itself, at most three times for each pull request": "对话自动继续，每个拉取请求最多三次",
     "A reply that ends with a question waits for your answer": "以提问结尾的回复会标为等你回答",
     "Needs no answer": "不用回答",
     "Waiting for you": "等你回答",
-    "{agent} asks you something": "{agent} 有问题问你"
+    "{agent} asks you something": "{agent} 有问题问你",
+    "Send failed checks to the agent": "检查失败自动交给智能体"
   }
 }

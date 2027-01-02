@@ -392,6 +392,19 @@ fn general_rows(ui: &mut Ui<'_>, s: &State, look: &Look) {
         p.notify_pulls,
         || Preference::Pulls,
     );
+    if p.notify_pulls {
+        let r = switch_row(
+            ui,
+            look,
+            t!("Send failed checks to the agent"),
+            p.fix_checks,
+        );
+        let hint = t!("The thread goes on by itself, at most three times for each pull request");
+        hint_label(ui, look, &r, hint, "");
+        if r.changed() {
+            s.send(Msg::Preference(Preference::FixChecks))
+        }
+    }
     let badge = if cfg!(target_os = "macos") {
         t!("Dock badge")
     } else {

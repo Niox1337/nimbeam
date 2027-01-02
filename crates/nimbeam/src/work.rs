@@ -495,6 +495,7 @@ impl Work {
         check_cues(s, &mut self.cue_reads, &self.notify);
         resume_limited(s, &self.dir, now);
         if !s.finding {
+            fix_checks(s, &self.dir, now);
             compact_quiet(s, &self.dir, now)
         }
         inbox_work(s, &self.dir, now);

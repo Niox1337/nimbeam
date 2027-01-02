@@ -60,6 +60,7 @@
     "notify_asks": false,
     "notify_ends": false,
     "notify_pulls": false,
+    "fix_checks": true,
     "resume_after_limit": true,
     "compact_after": 30,
     "time_limit": 60,
