@@ -146,7 +146,6 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
         Some(Focus::Thread(id, _)) => Some(id),
         _ => s.timeline.reveal,
     };
-    let mut pending_focus = ui.local("sidebar_pending_focus", || None::<SidebarKey>);
     let mut focused_row = None;
     let mut revealed_in_view = false;
     let mut menu_rect = None;
@@ -158,6 +157,7 @@ pub fn sidebar(ui: &mut Ui<'_>, s: &mut State, look: &Look) {
         .pt(0)
         .gap(8)
         .children(|ui| {
+            let mut pending_focus = ui.local("sidebar_pending_focus", || None::<SidebarKey>);
             sidebar_header(ui, s, look);
             sidebar_pages(ui, s, look);
             if items.is_empty() {

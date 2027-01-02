@@ -740,3 +740,19 @@ fn the_view_stops_at_the_start_of_a_long_reply() {
         assert!(h.find(Role::Label, "The end.").is_some());
     }
 }
+
+#[test]
+fn the_arrow_keys_move_between_the_rows_of_the_sidebar() {
+    use cpui::Key;
+    let mut h = window_of(sample(), 1080., 720.);
+    let mut press = |key| {
+        h.key(key);
+        h.settle();
+        let row = h.focused().expect("focus");
+        row.name().unwrap_or_default().to_owned()
+    };
+    assert!((0..20).any(|_| press(Key::Tab) == "Explain the cache"));
+    assert_eq!(press(Key::Down), "Write the release notes");
+    assert_eq!(press(Key::Down), "Fix the parser");
+    assert_eq!(press(Key::Up), "Write the release notes");
+}
